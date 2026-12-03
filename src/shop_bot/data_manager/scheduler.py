@@ -2,8 +2,10 @@ import asyncio
 import logging
 import json
 import os
+import re
+from collections import defaultdict
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram import Bot
@@ -14,8 +16,6 @@ from shop_bot.data_manager import database
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import backup_manager
-from shop_bot.data_manager import auto_renew_ledger
-from shop_bot.data_manager import key_write_guard
 
 from shop_bot.modules import remnawave_api
 from shop_bot.modules import telegram_reachability
@@ -23,8 +23,11 @@ from shop_bot.bot import keyboards
 
 CHECK_INTERVAL_SECONDS = 300
 NOTIFY_BEFORE_HOURS = {72, 48, 24, 1}
+EXPIRED_KEY_GRACE = timedelta(hours=48)
+MISSING_KEY_GRACE = timedelta(minutes=10)
 AUTO_RENEW_RETRY_COOLDOWN_HOURS = 6
 notified_users = {}
+_auto_renew_attempts: dict[int, datetime] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +42,6 @@ _last_backup_run_at: datetime | None = None
 _last_resource_collect_at: datetime | None = None
 _last_resource_alert_at: dict[tuple[str, str, str], datetime] = {}
 _last_sync_keys_with_panels_at: datetime | None = None
-_last_sync_with_panels_at: datetime | None = None
 _last_dual_traffic_limits_at: datetime | None = None
 DUAL_LIMIT_DEFAULT_INTERVAL_SECONDS = 120
 
@@ -276,7 +278,7 @@ async def check_traffic_boost_resets(bot: Bot):
       - основной пул (если тариф лимитный): сброс used traffic на Remnawave,
         лимит возвращается к `plans.traffic_limit_bytes`, докупленный буст сгорает,
         `traffic_limit_strategy` остаётся MONTH_ROLLING;
-      - LTE-пул (если задан эффективный лимит: `plans.lte_limit_bytes` либо дефолт хоста): новый расчётный период —
+      - LTE-пул (если задан `plans.lte_limit_bytes`): новый расчётный период —
         baseline переустанавливается, докупленный LTE-буст сгорает;
       - для безлимитного основного пула панель не трогаем — крутим только LTE
         и дату следующего сброса;
@@ -469,12 +471,10 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                         main_limit = base + int(k.get("traffic_boost_bytes") or 0)
                 # LTE-лимит тарифа читается независимо от основного: тариф может быть
                 # безлимитным по основному пулу и иметь отдельный LTE-лимит.
-                # Эффективный лимит: собственный лимит тарифа либо дефолт хоста (наследование).
                 try:
-                    plan_lte_limit = int(database.resolve_plan_lte_limit_bytes(plan) or 0)
+                    plan_lte_limit = int((plan or {}).get("lte_limit_bytes") or 0)
                 except Exception:
                     plan_lte_limit = 0
-                lte_limit_inherited = bool(plan) and plan_lte_limit > 0 and int((plan or {}).get("lte_limit_bytes") or 0) <= 0
 
                 # LTE-учёт только если у тарифа задан лимит И на хосте есть активный
                 # сквад класса 'lte'. Безлимит и хост без сквада — не ходим в панель
@@ -547,34 +547,10 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                 lte = database.get_key_lte_state(key_id_for_usage)
                 if plan_lte_limit > 0 and int(lte.get("lte_limit_bytes") or 0) != plan_lte_limit:
                     # Пересинхронизация базового лимита из тарифа на каждом проходе, чтобы
-                    # изменение plans.lte_limit_bytes (или дефолта хоста) долетало до выданных ключей.
+                    # изменение plans.lte_limit_bytes долетало до выданных ключей.
                     # Докупленный буст при этом не трогаем.
-                    limit_synced = True
-                    if lte_limit_inherited and int(lte.get("lte_limit_bytes") or 0) <= 0:
-                        # Лимит у ключа впервые появился через наследование от хоста: такой ключ
-                        # выдан без LTE-сквада (при создании лимит тарифа был 0), и учёт без
-                        # сквада означал бы «лимит есть, премиум-нод нет». Добавляем сквад один раз:
-                        # пока он не добавлен, лимит в состоянии ключа не фиксируется, и
-                        # следующий проход повторит попытку. Ключ с отключённым доступом пропускаем —
-                        # сквад ему вернёт обычный путь включения.
-                        if (k.get("remote_access_state") or "enabled") == "enabled":
-                            try:
-                                limit_synced = bool(await remnawave_api.add_squad_to_user(
-                                    str(user_uuid), str(lte_squad.get("squad_uuid") or ""), host_name=host_name,
-                                    email=key_email,
-                                ))
-                            except Exception as e:
-                                limit_synced = False
-                                logger.warning(
-                                    "Scheduler[dual-limits]: не удалось добавить LTE-сквад ключу key_id=%s "
-                                    "при унаследованном лимите хоста '%s': %s",
-                                    key_id_for_usage, host_name, e,
-                                )
-                        else:
-                            limit_synced = False
-                    if limit_synced:
-                        database.update_key_lte_state(key_id_for_usage, lte_limit_bytes=plan_lte_limit)
-                        lte["lte_limit_bytes"] = plan_lte_limit
+                    database.update_key_lte_state(key_id_for_usage, lte_limit_bytes=plan_lte_limit)
+                    lte["lte_limit_bytes"] = plan_lte_limit
 
                 # --- Точка отсчёта (baseline) LTE-расхода ---
                 # Панель хранит расход по нодам накопительно, поэтому сравнивать лимит нужно
@@ -632,7 +608,6 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                     lte_squad = database.get_squad_by_class(host_name, "lte")
                 except Exception:
                     lte_squad = None
-                key_email_state = k.get("key_email") or k.get("email") or None
                 current_state = k.get("remote_access_state") or "enabled"
                 was_lte_disabled = current_state in ("disabled_premium_squad", "disabled_premium")
 
@@ -660,8 +635,7 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                         # ничего не делает, если сквад уже снят, и чинит расхождение, если нет.
                         try:
                             await remnawave_api.remove_squad_from_user(
-                                str(user_uuid), lte_squad["squad_uuid"], host_name=host_name,
-                                email=key_email_state,
+                                str(user_uuid), lte_squad["squad_uuid"], host_name=host_name
                             )
                         except Exception as e:
                             logger.warning(
@@ -674,8 +648,7 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                     if desired_state == "disabled_premium_squad":
                         # Точечное отключение LTE-сквада — Base-сквад (безлимит) остаётся активным.
                         ok = await remnawave_api.remove_squad_from_user(
-                            str(user_uuid), lte_squad["squad_uuid"], host_name=host_name,
-                            email=key_email_state,
+                            str(user_uuid), lte_squad["squad_uuid"], host_name=host_name
                         )
                     elif desired_state == "disabled_main" or desired_state == "disabled_premium":
                         ok = await remnawave_api.disable_user(str(user_uuid), host_name=host_name)
@@ -683,8 +656,7 @@ async def enforce_dual_traffic_limits(bot: Bot | None = None):
                         # desired_state == "enabled": восстанавливаем доступ.
                         if current_state == "disabled_premium_squad" and lte_squad:
                             ok = await remnawave_api.add_squad_to_user(
-                                str(user_uuid), lte_squad["squad_uuid"], host_name=host_name,
-                                email=key_email_state,
+                                str(user_uuid), lte_squad["squad_uuid"], host_name=host_name
                             )
                         else:
                             ok = await remnawave_api.enable_user(str(user_uuid), host_name=host_name)
@@ -922,173 +894,231 @@ async def check_inactive_usage_reminders(bot: Bot):
             logger.error(f"Scheduler: Ошибка напоминания о неиспользовании трафика для key_id={key.get('key_id')}: {e}", exc_info=True)
 
 
-async def sync_keys_with_panels():
-    logger.debug("Scheduler: Запускаю синхронизацию с Remnawave API...")
-    total_affected_records = 0
+def _sync_datetime(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return date.astimezone(timezone.utc) if date.tzinfo else date.replace(tzinfo=timezone.utc)
 
-    squads = rw_repo.list_squads()
-    if not squads:
-        logger.debug("Scheduler: Сквады Remnawave не настроены. Синхронизация пропущена.")
+
+def _sync_key_ref(key: dict) -> str:
+    return str(key.get("remnawave_user_uuid") or key.get("xui_client_uuid") or key.get("short_uuid") or "").strip()
+
+
+def _sync_remote_expiry(user: dict) -> datetime | None:
+    return _sync_datetime(user.get("expireAt") or user.get("expiryDate"))
+
+
+def _update_synced_key(key: dict, user: dict) -> None:
+    expiry = _sync_remote_expiry(user)
+    local_expiry = _sync_datetime(key.get("expiry_date") or key.get("expire_at"))
+    url = remnawave_api.extract_subscription_url(user) or user.get("subscription_url")
+    ref = remnawave_api.panel_user_ref_from_payload(user)
+    needs_update = (
+        key.get("missing_from_server_at")
+        or (expiry and (not local_expiry or abs(expiry - local_expiry) > timedelta(seconds=1)))
+        or (url and url != (key.get("subscription_url") or key.get("connection_string")))
+        or (ref and ref != _sync_key_ref(key))
+    )
+    if needs_update and rw_repo.get_key_by_id(key["key_id"]) == key:
+        database.update_key_fields(
+            key["key_id"],
+            remnawave_user_uuid=ref or None,
+            expire_at_ms=int(expiry.timestamp() * 1000) if expiry else None,
+            subscription_url=url,
+            missing_from_server_at=None,
+        )
+
+
+async def _reconcile_panel_key(
+    key: dict, remote_user: dict | None, *, email: str, read_host: str, write_host: str,
+    now: datetime, complete_snapshot: bool,
+) -> None:
+    key_id = key["key_id"]
+    user_ref = _sync_key_ref(key)
+    if remote_user is None:
+        if not complete_snapshot:
+            return
+        remote_user = await remnawave_api.find_user_for_sync(read_host, email=email, user_ref=user_ref)
+        if rw_repo.get_key_by_id(key_id) != key:
+            return
+        if remote_user is None:
+            missing_since = _sync_datetime(key.get("missing_from_server_at"))
+            if missing_since is None:
+                database.update_key_fields(key_id, missing_from_server_at=now.strftime("%Y-%m-%d %H:%M:%S"))
+                return
+            if now - missing_since < MISSING_KEY_GRACE:
+                return
+            remote_user = await remnawave_api.find_user_for_sync(read_host, email=email, user_ref=user_ref)
+            if rw_repo.get_key_by_id(key_id) != key:
+                return
+            if remote_user is None:
+                if database.delete_key_by_id(key_id):
+                    logger.info("Scheduler: Ключ key_id=%s удалён из БД после повторного подтверждения 404.", key_id)
+                return
+
+    remote_email = remnawave_api.panel_user_email(remote_user)
+    if remote_email and email and remote_email != email:
+        # The stored identifier is present, but the key's identity is ambiguous.
         return
 
+    expiry = _sync_remote_expiry(remote_user)
+    if not complete_snapshot or expiry is None or now - expiry < EXPIRED_KEY_GRACE:
+        _update_synced_key(key, remote_user)
+        return
+
+    remote_ref = remnawave_api.panel_user_ref_from_payload(remote_user)
+    if not remote_ref or (
+        email and remote_email != email
+        and remnawave_api.normalize_panel_user_ref(user_ref) not in remnawave_api.panel_user_refs(remote_user)
+    ):
+        return
+
+    # Re-read the same account immediately before DELETE to catch renewals since the scan.
+    verified = await remnawave_api.find_user_for_sync(write_host, email=email, user_ref=remote_ref)
+    if rw_repo.get_key_by_id(key_id) != key or verified is None:
+        return
+    if remnawave_api.normalize_panel_user_ref(remote_ref) not in remnawave_api.panel_user_refs(verified):
+        return
+    verified_expiry = _sync_remote_expiry(verified)
+    if verified_expiry is None or now - verified_expiry < EXPIRED_KEY_GRACE:
+        _update_synced_key(key, verified)
+        return
+    verified_ref = remnawave_api.panel_user_ref_from_payload(verified)
+    if not await remnawave_api.delete_user_on_host(write_host, verified_ref):
+        return
+    if rw_repo.get_key_by_id(key_id) == key and database.delete_key_by_id(key_id):
+        logger.info("Scheduler: Просроченный ключ key_id=%s удалён после 48 часов.", key_id)
+
+
+async def sync_keys_with_panels():
+    squads = rw_repo.list_squads()
+    if not squads:
+        return
+    keys = rw_repo.get_all_keys()
+
+    panel_by_host = {}
+    scan_hosts = {}
+    squad_hosts = defaultdict(dict)
+    complete_snapshot = True
     for squad in squads:
-        host_name = (squad.get('host_name') or squad.get('name') or '').strip() or 'unknown'
-        squad_uuid = (squad.get('squad_uuid') or squad.get('squadUuid') or '').strip()
-        if not squad_uuid:
-            logger.warning("Scheduler: Сквад '%s' не имеет squad_uuid — пропускаю синхронизацию.", host_name)
-            continue
-
+        host = rw_repo.normalize_host_name(squad.get("host_name") or squad.get("name"))
         try:
-            remote_users = await remnawave_api.list_users(host_name=host_name, squad_uuid=squad_uuid, size=1000)
+            panel = remnawave_api.panel_base_url(host)
+        except remnawave_api.RemnawaveAPIError as exc:
+            logger.warning("Scheduler: Не удалось определить панель хоста '%s': %s", host, exc)
+            complete_snapshot = False
+            continue
+        panel_by_host[host] = panel
+        scan_hosts.setdefault(panel, host)
+        squad_uuid = (squad.get("squad_uuid") or squad.get("squadUuid") or "").strip()
+        if squad_uuid:
+            squad_hosts[panel][squad_uuid] = host
+
+    read_hosts = {}
+    users_by_email = defaultdict(dict)
+    users_by_ref = defaultdict(dict)
+    cross_panel_refs = set()
+    ambiguous_emails = set()
+    for panel, host in scan_hosts.items():
+        try:
+            users = await remnawave_api.list_users(host)
         except Exception as exc:
-            logger.error("Scheduler: Не удалось получить пользователей Remnawave для '%s': %s", host_name, exc)
+            logger.warning("Scheduler: Не удалось выгрузить пользователей панели для '%s': %s", host, exc)
+            complete_snapshot = False
+            continue
+        read_hosts[panel] = host
+        for user in users:
+            email = remnawave_api.panel_user_email(user)
+            if email:
+                if panel in users_by_email[email]:
+                    ambiguous_emails.add((panel, email))
+                users_by_email[email][panel] = user
+            for ref in remnawave_api.panel_user_refs(user):
+                users_by_ref[panel][ref] = user
+                if not ref.isdigit():
+                    cross_panel_refs.add(ref)
+
+    now = datetime.now(timezone.utc)
+    known_emails = set()
+    known_refs = defaultdict(set)
+    for key in keys:
+        email = (key.get("key_email") or key.get("email") or "").strip().lower()
+        user_ref = remnawave_api.normalize_panel_user_ref(_sync_key_ref(key))
+        short_ref = str(key.get("short_uuid") or "").strip()
+        host = rw_repo.normalize_host_name(key.get("host_name"))
+        panel = panel_by_host.get(host)
+        if email:
+            known_emails.add(email)
+        known_refs[panel].update(ref for ref in (user_ref, short_ref) if ref)
+        if not email and not user_ref:
             continue
 
-        remote_by_email: dict[str, tuple[str, dict]] = {}
-        for remote_user in remote_users or []:
-            raw_email = (remote_user.get('email') or remote_user.get('accountEmail') or '').strip()
-            if not raw_email:
-                continue
-            remote_by_email[raw_email.lower()] = (raw_email, remote_user)
+        matches = users_by_email.get(email, {})
+        panel_refs = users_by_ref[panel]
+        remote_user = matches.get(panel) or panel_refs.get(user_ref) or panel_refs.get(short_ref)
+        found_elsewhere = remote_user is None and (
+            matches or user_ref in cross_panel_refs or short_ref in cross_panel_refs
+        )
+        if len(matches) > 1 or (panel, email) in ambiguous_emails or found_elsewhere:
+            # A key found elsewhere stays linked to its configured host.
+            if key.get("missing_from_server_at") and rw_repo.get_key_by_id(key["key_id"]) == key:
+                database.update_key_fields(key["key_id"], missing_from_server_at=None)
+            continue
+        if panel not in read_hosts:
+            continue
+        try:
+            await _reconcile_panel_key(
+                key, remote_user, email=email, read_host=read_hosts[panel], write_host=host,
+                now=now, complete_snapshot=complete_snapshot,
+            )
+        except Exception as exc:
+            logger.warning("Scheduler: Не удалось сверить ключ key_id=%s: %s", key["key_id"], exc)
 
-        keys_in_db = rw_repo.get_keys_for_host(host_name) or []
-        now = datetime.now()
+    if not complete_snapshot:
+        return
 
-        for db_key in keys_in_db:
-            raw_email = (db_key.get('key_email') or db_key.get('email') or '').strip()
-            normalized_email = raw_email.lower()
-            if not raw_email:
-                continue
-
-            remote_entry = remote_by_email.pop(normalized_email, None)
-            remote_email = None
-            remote_user = None
-            if remote_entry:
-                remote_email, remote_user = remote_entry
-
-            expiry_raw = db_key.get('expiry_date') or db_key.get('expire_at')
-            try:
-                expiry_date = datetime.fromisoformat(str(expiry_raw)) if expiry_raw else None
-            except Exception:
-                try:
-                    expiry_date = datetime.fromisoformat(str(expiry_raw).replace('Z', '+00:00'))
-                except Exception:
-                    expiry_date = None
-
-            if expiry_date and expiry_date < now - timedelta(days=5):
-                logger.debug(
-                    "Scheduler: Ключ '%s' (host '%s') просрочен более 5 дней. Удаляю пользователя из Remnawave и БД.",
-                    raw_email,
-                    host_name,
-                )
-                try:
-                    await remnawave_api.delete_client_on_host(host_name, remote_email or raw_email)
-                except Exception as exc:
-                    logger.error(
-                        "Scheduler: Не удалось удалить пользователя '%s' из Remnawave: %s",
-                        raw_email,
-                        exc,
-                    )
-                if rw_repo.delete_key_by_email(raw_email):
-                    total_affected_records += 1
-                continue
-
-            if remote_user:
-                expire_value = remote_user.get('expireAt') or remote_user.get('expiryDate')
-                remote_dt = None
-                if expire_value:
-                    try:
-                        remote_dt = datetime.fromisoformat(str(expire_value).replace('Z', '+00:00'))
-                    except Exception:
-                        remote_dt = None
-                local_ms = int(expiry_date.timestamp() * 1000) if expiry_date else None
-                remote_ms = int(remote_dt.timestamp() * 1000) if remote_dt else None
-                subscription_url = remnawave_api.extract_subscription_url(remote_user)
-                local_subscription = db_key.get('subscription_url') or db_key.get('connection_string')
-
-                needs_update = False
-                if remote_ms is not None and local_ms is not None and abs(remote_ms - local_ms) > 1000:
-                    needs_update = True
-                if subscription_url and subscription_url != local_subscription:
-                    needs_update = True
-
-                if needs_update:
-                    if rw_repo.update_key_status_from_server(raw_email, remote_user):
-                        total_affected_records += 1
-                        logger.debug(
-                            "Scheduler: Обновлён ключ '%s' на основе данных Remnawave (host '%s').",
-                            raw_email,
-                            host_name,
-                        )
-            else:
-                logger.warning(
-                    "Scheduler: Ключ '%s' (host '%s') отсутствует в Remnawave. Помечаю как отсутствующий (не удаляю) в локальной БД.",
-                    raw_email,
-                    host_name,
-                )
-                if rw_repo.update_key_status_from_server(raw_email, None):
-                    total_affected_records += 1
-
-        if remote_by_email:
-            for normalized_email, (remote_email, remote_user) in remote_by_email.items():
-                import re
-
-                match = re.search(r"user(\d+)", remote_email)
-                user_id = int(match.group(1)) if match else None
-                if not user_id:
-                    logger.warning(
-                        "Scheduler: Осиротевший пользователь '%s' в Remnawave не содержит user_id — пропускаю.",
-                        remote_email,
-                    )
-                    continue
-
-                if not rw_repo.get_user(user_id):
-                    logger.warning(
-                        "Scheduler: Осиротевший пользователь '%s' ссылается на несуществующего user_id=%s.",
-                        remote_email,
-                        user_id,
-                    )
-                    continue
-
-                if rw_repo.get_key_by_email(remote_email):
-                    continue
-
-                payload = dict(remote_user)
-                payload.setdefault('host_name', host_name)
-                payload.setdefault('squad_uuid', squad_uuid)
-                payload.setdefault('squadUuid', squad_uuid)
-
-                new_id = rw_repo.record_key_from_payload(
-                    user_id=user_id,
-                    payload=payload,
-                    host_name=host_name,
-                    description=payload.get('description'),
-                    tag=payload.get('tag'),
-                )
-                if new_id:
-                    total_affected_records += 1
-                    logger.info(
-                        "Scheduler: Привязал осиротевшего пользователя '%s' (host '%s') к user_id=%s как key_id=%s.",
-                        remote_email,
-                        host_name,
-                        user_id,
-                        new_id,
-                    )
-                else:
-                    logger.warning(
-                        "Scheduler: Не удалось привязать осиротевшего пользователя '%s' (host '%s').",
-                        remote_email,
-                        host_name,
-                    )
-
-    logger.debug(
-        "Scheduler: Синхронизация с Remnawave API завершена. Затронуто записей: %s.",
-        total_affected_records,
-    )
+    # Preserve recovery of legacy users, choosing a host only for unambiguous squad membership.
+    for email, matches in users_by_email.items():
+        if email in known_emails or len(matches) != 1:
+            continue
+        panel, user = next(iter(matches.items()))
+        if (panel, email) in ambiguous_emails or remnawave_api.panel_user_refs(user) & known_refs[panel]:
+            continue
+        match = re.fullmatch(r"user(\d+)(?:[-_][a-z0-9_-]+)?@[^@]+", email)
+        expiry = _sync_remote_expiry(user)
+        if not match or not expiry or now - expiry >= EXPIRED_KEY_GRACE:
+            continue
+        user_id = int(match.group(1))
+        member_squads = remnawave_api.panel_user_squad_uuids(user) & squad_hosts[panel].keys()
+        ref = remnawave_api.panel_user_ref_from_payload(user)
+        if len(member_squads) != 1 or not rw_repo.get_user(user_id) or rw_repo.get_key_by_email(email):
+            continue
+        squad_uuid = next(iter(member_squads))
+        host = squad_hosts[panel][squad_uuid]
+        new_id = database.add_new_key(
+            user_id=user_id,
+            host_name=host,
+            remnawave_user_uuid=ref,
+            key_email=email,
+            expiry_timestamp_ms=int(expiry.timestamp() * 1000),
+            squad_uuid=squad_uuid,
+            short_uuid=user.get("shortUuid"),
+            subscription_url=remnawave_api.extract_subscription_url(user),
+            traffic_limit_bytes=user.get("trafficLimitBytes"),
+            traffic_limit_strategy=user.get("trafficLimitStrategy"),
+            description=user.get("description"),
+            tag=user.get("tag"),
+        )
+        if new_id:
+            logger.info("Scheduler: Восстановлена привязка key_id=%s к user_id=%s.", new_id, user_id)
 
 
 async def _maybe_sync_keys_with_panels():
-    """sync_keys_with_panels is expensive (list all users on each host).
+    """sync_keys_with_panels is expensive (list all users on each panel).
 
     If it runs too often, it can delay bot responses. Throttle it.
     """
@@ -1166,6 +1196,7 @@ async def _notify_auto_renew_no_balance(
 
 
 async def check_auto_renewals(bot: Bot):
+    global _auto_renew_attempts
     if not _is_true(rw_repo.get_setting("auto_renew_globally_enabled") or "false"):
         return
 
@@ -1183,20 +1214,15 @@ async def check_auto_renewals(bot: Bot):
     now = datetime.now()
 
     for key in keys:
-        # Текущий ключ всегда доводится до конца, новый при остановке службы не начинаем.
-        if key_write_guard.is_shutting_down():
-            logger.info("Auto-renew: служба останавливается, остальные ключи пропущены.")
-            break
         try:
             key_id = int(key["key_id"])
             user_id = int(key["user_id"])
             key_name = key.get("user_key_name") or None
 
-            # Журнал попыток лежит в БД: перезапуск процесса не сбрасывает кулдаун.
-            last_attempt_age = await asyncio.to_thread(auto_renew_ledger.last_attempt_age_seconds, key_id)
-            if last_attempt_age is not None and last_attempt_age < AUTO_RENEW_RETRY_COOLDOWN_HOURS * 3600:
+            last_attempt = _auto_renew_attempts.get(key_id)
+            if last_attempt and (now - last_attempt).total_seconds() < AUTO_RENEW_RETRY_COOLDOWN_HOURS * 3600:
                 continue
-            await asyncio.to_thread(auto_renew_ledger.record_attempt, key_id)
+            _auto_renew_attempts[key_id] = now
 
             meta = _parse_origin_meta_from_description(key.get("description"))
             plan = None
@@ -1221,36 +1247,19 @@ async def check_auto_renewals(bot: Bot):
             plan_days = int(plan.get("duration_days") or 0)
             days_to_add = plan_days if plan_days > 0 else (plan_months * 30 if plan_months > 0 else 30)
 
-            host_name = key.get("host_name")
-            email = key.get("key_email") or key.get("email")
-            expire_str = key.get("expire_at") or key.get("expiry_date")
-            exp_dt = _parse_dt_safe(expire_str) or now
-            base_ms = max(int(exp_dt.timestamp() * 1000), int(now.timestamp() * 1000))
-            new_expiry_ms = base_ms + days_to_add * 86400000
-            charge_id = auto_renew_ledger.make_charge_id(key_id, int(exp_dt.timestamp()))
-
-            # Списание и запись о нём в одной транзакции, до обращения к панели.
-            outcome = await asyncio.to_thread(
-                auto_renew_ledger.charge,
-                charge_id=charge_id,
-                key_id=key_id,
-                user_id=user_id,
-                host_name=host_name,
-                email=email,
-                price=price,
-                days=days_to_add,
-                plan_id=_try_int(plan.get("plan_id")),
-                target_ms=new_expiry_ms,
-            )
-            if outcome == "no_balance":
+            if not rw_repo.deduct_from_balance(user_id, price):
                 logger.info(f"Auto-renew: пользователь {user_id}, ключ {key_id} — нехватка баланса ({price:.2f}).")
                 await _notify_auto_renew_no_balance(bot, user_id, key_id, price, key_name)
                 continue
-            if outcome == auto_renew_ledger.STATE_APPLIED:
-                logger.info(f"Auto-renew: ключ {key_id}: продление {charge_id} уже применено, повторное списание не выполняется.")
-                continue
 
+            host_name = key.get("host_name")
+            email = key.get("key_email") or key.get("email")
             try:
+                expire_str = key.get("expire_at") or key.get("expiry_date")
+                exp_dt = _parse_dt_safe(expire_str) or now
+                base_ms = max(int(exp_dt.timestamp() * 1000), int(now.timestamp() * 1000))
+                new_expiry_ms = base_ms + days_to_add * 86400000
+
                 result = await remnawave_api.create_or_update_key_on_host(
                     host_name=host_name,
                     email=email,
@@ -1259,35 +1268,26 @@ async def check_auto_renewals(bot: Bot):
                     traffic_limit_bytes=int(plan.get("traffic_limit_bytes") or 0),
                     traffic_limit_strategy=database.remnawave_traffic_limit_strategy_for_plan(plan),
                     plan_id=plan.get("plan_id"),
-                    raise_on_error=True,
-                    payment_id=charge_id,
                 )
-            except remnawave_api.RemnawaveAPIError as exc:
-                if exc.ambiguous:
-                    # Панель могла применить продление: деньги остаются в записи `charged`,
-                    # решение примет сверка по сроку в панели.
-                    logger.error(f"Auto-renew: исход продления ключа {key_id} неизвестен ({exc}); сверка решит судьбу списания.")
+                if result:
+                    effective_ms = result.get("expiry_timestamp_ms") or new_expiry_ms
+                    rw_repo.update_key_fields(key_id, expire_at_ms=int(effective_ms))
+                    try:
+                        database.apply_key_monthly_reset_fields(key_id, plan, restart_cycle=False)
+                    except Exception:
+                        logger.warning(
+                            f"Auto-renew: не удалось обновить политику сброса трафика ключа {key_id}",
+                            exc_info=True,
+                        )
+                    _auto_renew_attempts.pop(key_id, None)
+                    logger.info(f"Auto-renew: ключ {key_id} продлён на {days_to_add} дн. (пользователь {user_id}).")
+                    await _notify_auto_renew_success(bot, user_id, key_id, price, days_to_add, key_name)
                 else:
-                    if await asyncio.to_thread(auto_renew_ledger.refund, charge_id):
-                        logger.error(f"Auto-renew: панель отклонила продление ключа {key_id}: {exc}. Средства возвращены.")
-                continue
+                    rw_repo.add_to_balance(user_id, price)
+                    logger.error(f"Auto-renew: Remnawave API вернул None для ключа {key_id}. Средства возвращены.")
             except Exception as exc:
-                logger.error(f"Auto-renew: ошибка продления ключа {key_id}: {exc}; сверка решит судьбу списания.", exc_info=True)
-                continue
-
-            effective_ms = (result or {}).get("expiry_timestamp_ms") or new_expiry_ms
-            rw_repo.update_key_fields(key_id, expire_at_ms=int(effective_ms))
-            try:
-                database.apply_key_monthly_reset_fields(key_id, plan, restart_cycle=False)
-            except Exception:
-                logger.warning(
-                    f"Auto-renew: не удалось обновить политику сброса трафика ключа {key_id}",
-                    exc_info=True,
-                )
-            await asyncio.to_thread(auto_renew_ledger.mark_applied, charge_id)
-            await asyncio.to_thread(auto_renew_ledger.clear_attempt, key_id)
-            logger.info(f"Auto-renew: ключ {key_id} продлён на {days_to_add} дн. (пользователь {user_id}).")
-            await _notify_auto_renew_success(bot, user_id, key_id, price, days_to_add, key_name)
+                rw_repo.add_to_balance(user_id, price)
+                logger.error(f"Auto-renew: ошибка продления ключа {key_id}: {exc}", exc_info=True)
         except Exception as exc:
             logger.error(f"Auto-renew: ошибка обработки ключа {key.get('key_id')}: {exc}", exc_info=True)
 
@@ -1423,18 +1423,6 @@ async def periodic_subscription_check(bot_controller: BotController):
         logger.info(f"Scheduler: Цикл завершён. Следующая проверка через {CHECK_INTERVAL_SECONDS} сек.")
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
 
-
-async def _maybe_sync_keys_with_panels():
-    """Sync with Remnawave panels is expensive; throttle to reduce bot latency."""
-    global _last_sync_with_panels_at
-    now = datetime.now()
-    if _last_sync_with_panels_at and (now - _last_sync_with_panels_at).total_seconds() < SYNC_KEYS_WITH_PANELS_INTERVAL_SECONDS:
-        return
-    try:
-        await sync_keys_with_panels()
-        _last_sync_with_panels_at = now
-    except Exception as e:
-        logger.error(f"Scheduler: Ошибка sync_keys_with_panels: {e}", exc_info=True)
 
 async def _maybe_run_periodic_speedtests():
     global _last_speedtests_run_at
