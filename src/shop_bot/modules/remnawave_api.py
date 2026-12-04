@@ -11,6 +11,7 @@ import asyncio
 
 import httpx
 
+from shop_bot.data_manager import key_write_guard
 from shop_bot.data_manager import remnawave_repository as rw_repo
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,18 @@ except Exception:
 
 
 class RemnawaveAPIError(RuntimeError):
-    """Base error for Remnawave API interactions."""
+    """Base error for Remnawave API interactions.
+
+    `ambiguous=True` значит «результат запроса неизвестен»: запрос мог дойти до панели и
+    примениться, а ответ потерялся (таймаут чтения, обрыв сети). Ошибка с кодом от панели
+    или отказ до отправки запроса не двусмысленны.
+    """
+
+    ambiguous = False
+
+
+class RemnawaveAmbiguousError(RemnawaveAPIError):
+    ambiguous = True
 
 
 # Remnawave backend-contract: enable/disable уже в нужном состоянии — HTTP 400.
@@ -83,6 +95,10 @@ def _inflight_semaphore() -> asyncio.Semaphore:
         return sem
 
 
+# Ошибки до отправки запроса: панель его не получала, повторять безопасно.
+_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
 async def _client_request(client: httpx.AsyncClient, **kwargs) -> httpx.Response:
     """Один HTTP-запрос к панели с лимитом параллелизма.
 
@@ -95,9 +111,13 @@ async def _client_request(client: httpx.AsyncClient, **kwargs) -> httpx.Response
         async with sem:
             return await client.request(**kwargs)
     except httpx.TimeoutException as e:
-        raise RemnawaveAPIError(f"Remnawave API timeout: {e}") from e
+        if isinstance(e, _NOT_SENT_ERRORS):
+            raise RemnawaveAPIError(f"Remnawave API timeout: {e}") from e
+        raise RemnawaveAmbiguousError(f"Remnawave API timeout: {e}") from e
     except httpx.TransportError as e:
-        raise RemnawaveAPIError(f"Remnawave API transport error: {e}") from e
+        if isinstance(e, _NOT_SENT_ERRORS):
+            raise RemnawaveAPIError(f"Remnawave API transport error: {e}") from e
+        raise RemnawaveAmbiguousError(f"Remnawave API transport error: {e}") from e
 
 
 async def gather_limited(coros, *, limit: int | None = None, return_exceptions: bool = True):
@@ -466,6 +486,40 @@ def _user_patch_identifier(user_ref: str) -> dict[str, Any]:
     if _classify_panel_user_ref(stored) == "id":
         return {"id": int(stored)}
     return {"uuid": stored}
+
+
+def _patch_identifier_for_user(user_payload: dict[str, Any] | None, fallback_ref: str) -> dict[str, Any]:
+    """Идентификатор для `PATCH /api/users` по пользователю, найденному на панели.
+
+    Контракт 3.3.2+ принимает только `id` или `username`. В базе у старых ключей может
+    лежать UUID времён 2.x: по нему панель пользователя не отдаёт и PATCH отклоняет
+    (400 'At least one of username, id must be provided'). Поэтому, если пользователь
+    найден (по email/username), берём идентификатор из его актуального payload.
+    """
+    numeric = _panel_numeric_user_id(user_payload)
+    if numeric:
+        return {"id": int(numeric)}
+    if isinstance(user_payload, dict):
+        uuid_val = str(user_payload.get("uuid") or "").strip()
+        if uuid_val:
+            return {"uuid": uuid_val}
+        username = str(user_payload.get("username") or "").strip()
+        if username:
+            return {"username": username}
+    return _user_patch_identifier(fallback_ref)
+
+
+def _user_absence_is_confirmed(user_ref: str, email: str | None) -> bool:
+    """Можно ли считать пользователя отсутствующим после неудачного поиска.
+
+    Числовой id / shortUuid и username из email — поддерживаемые lookup'ы, их 404 значит
+    «нет такого пользователя». Старый UUID без email проверить на 3.x нечем (GET даёт 400):
+    это «неизвестно», а не «нет».
+    """
+    kind = _classify_panel_user_ref(user_ref)
+    if kind in ("id", "short"):
+        return True
+    return bool(_username_from_email(email))
 
 
 def _panel_hwid_devices_path(user_ref: str) -> tuple[str, tuple[int, ...]]:
@@ -919,7 +973,8 @@ async def ensure_user(
     data = response.json() or {}
     result = data.get("response") if isinstance(data, dict) else None
     if not result:
-        raise RemnawaveAPIError("Remnawave API returned unexpected payload")
+        # PATCH уже мог примениться, поэтому исход неизвестен.
+        raise RemnawaveAmbiguousError("Remnawave API returned unexpected payload")
 
     action = "создан" if method == "POST" else "обновлён"
     logger.info(
@@ -935,65 +990,6 @@ async def ensure_user(
 
 
 
-def panel_base_url(host_name: str) -> str:
-    """Return the effective API URL, including the legacy global configuration."""
-    return _load_config_for_host(host_name)["base_url"]
-
-
-def panel_user_email(user: dict[str, Any]) -> str:
-    return str(user.get("email") or user.get("accountEmail") or "").strip().lower()
-
-
-def normalize_panel_user_ref(value: str) -> str:
-    ref = value.strip()
-    return ref.lower() if _classify_panel_user_ref(ref) == "uuid" else ref
-
-
-def panel_user_refs(user: dict[str, Any]) -> set[str]:
-    return {
-        normalize_panel_user_ref(str(value))
-        for value in (panel_user_ref_from_payload(user), user.get("uuid"), user.get("shortUuid"))
-        if value
-    }
-
-
-async def find_user_for_sync(
-    host_name: str, *, email: str, user_ref: str
-) -> dict[str, Any] | None:
-    """Resolve a key on its panel. Only a supported lookup can confirm absence."""
-    lookups = []
-    if user_ref:
-        path, expected = _panel_user_get_path(user_ref)
-        lookups.append((path, expected, True))
-    if email:
-        lookups.append((f"/api/users/by-email/{quote(email, safe='')}", (200, 404), False))
-        username = _username_from_email(email)
-        if username:
-            lookups.append((f"/api/users/by-username/{quote(username)}", (200, 404), True))
-
-    confirmed_missing = False
-    for path, expected, supports_absence in lookups:
-        response = await _request_for_host(host_name, "GET", path, expected_status=expected)
-        if response.status_code == 404:
-            confirmed_missing = confirmed_missing or supports_absence
-        if response.status_code != 200:
-            continue
-        payload = response.json()
-        if not supports_absence and isinstance(payload, dict) and payload.get("response") == []:
-            continue
-        user = _extract_user_from_api_payload(payload)
-        if not user or not panel_user_ref_from_payload(user):
-            raise RemnawaveAPIError("Unexpected user response during synchronization")
-        actual_email = panel_user_email(user)
-        if actual_email and email and actual_email != email:
-            raise RemnawaveAPIError("User email does not match the local key")
-        return user
-
-    if not confirmed_missing:
-        raise RemnawaveAPIError("Could not confirm user absence")
-    return None
-
-
 async def list_users(
     host_name: str,
     squad_uuid: str | None = None,
@@ -1001,49 +997,186 @@ async def list_users(
     *,
     max_pages: int = 100000,
 ) -> list[dict[str, Any]]:
-    """Read all pages of GET /api/users. Raise on an incomplete snapshot."""
-    size = min(max(size or 1000, 1), 1000)
-    users = []
-    seen = set()
-    for _ in range(max_pages):
-        response = await _request_for_host(
-            host_name, "GET", "/api/users", params={"start": len(users), "size": size}
-        )
-        payload = response.json()
-        body = payload.get("response") if isinstance(payload, dict) else None
-        if not isinstance(body, dict):
-            raise RemnawaveAPIError("Unexpected user list response")
-        page = body.get("users")
-        total = body.get("total")
-        if not isinstance(page, list) or type(total) is not int or total < 0:
-            raise RemnawaveAPIError("Unexpected user list response")
-        for user in page:
-            ref = panel_user_ref_from_payload(user)
-            if not ref or ref in seen:
-                raise RemnawaveAPIError("User list pagination returned an invalid or duplicate user")
-            users.append(user)
-            seen.add(ref)
-        if len(users) == total:
-            if squad_uuid:
-                return [user for user in users if squad_uuid in panel_user_squad_uuids(user)]
+    """List users from Remnawave.
+
+    IMPORTANT:
+    - Some Remnawave deployments paginate /api/users and may return only the first N records.
+    - Historically the bot used size=500 and then удалял локальные ключи, если они не попадали в первую страницу.
+    - Этот helper пытается забрать *все* страницы (фактически «без лимита»), но с защитой от бесконечных циклов
+      (детект дубликатов + max_pages).
+
+    Args:
+        host_name: Remnawave host name.
+        squad_uuid: If provided, request users for this squad (server-side) and also apply a defensive filter.
+        size: Подсказка размера страницы. Если None — параметр size не отправляется, используется дефолт панели.
+        max_pages: Страховочный лимит числа запросов/страниц (на случай, если API отдаёт бесконечную ленту).
+
+    Returns:
+        A list of user dicts.
+    """
+
+    def _extract_users_from_payload(payload: Any) -> list[dict[str, Any]]:
+        raw_users: Any = []
+        if isinstance(payload, dict):
+            body = payload.get("response") if isinstance(payload.get("response"), dict) else payload
+            raw_users = body.get("users") or body.get("data") or body.get("items") or body.get("list") or []
+        if not isinstance(raw_users, list):
+            return []
+        return [u for u in raw_users if isinstance(u, dict)]
+
+    def _filter_by_squad(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not squad_uuid:
             return users
-        if not page or len(users) > total:
-            break
-    raise RemnawaveAPIError("Incomplete Remnawave user list")
+        filtered: list[dict[str, Any]] = []
+        for user in users:
+            squads = user.get("activeInternalSquads") or user.get("internalSquads") or []
+            if isinstance(squads, list):
+                for item in squads:
+                    if isinstance(item, dict):
+                        if item.get("uuid") == squad_uuid:
+                            filtered.append(user)
+                            break
+                    elif isinstance(item, str) and item == squad_uuid:
+                        filtered.append(user)
+                        break
+            elif isinstance(squads, str) and squads == squad_uuid:
+                filtered.append(user)
+        return filtered
 
+    async def _fetch(params: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+        resp = await _request_for_host(host_name, "GET", "/api/users", params=params, expected_status=(200,))
+        payload = resp.json() or {}
+        users = _extract_users_from_payload(payload)
+        return users, len(users)
 
-def panel_user_squad_uuids(user: dict[str, Any]) -> set[str]:
-    squads = user.get("activeInternalSquads") or user.get("internalSquads") or []
-    if isinstance(squads, str):
-        return {squads}
-    if not isinstance(squads, list):
-        return set()
-    return {
-        str(item.get("uuid") or "") if isinstance(item, dict) else str(item)
-        for item in squads
-    }
+    # Normalize size hint ("без лимита" достигается пагинацией до последней страницы).
+    # Если size=None — не отправляем size, чтобы не упираться в произвольные верхние ограничения.
+    page_size: int | None
+    base_params: dict[str, Any] = {}
+    if size is None:
+        page_size = None
+    else:
+        try:
+            page_size = int(size)
+        except Exception:
+            page_size = None
+        if page_size is None or page_size <= 0:
+            page_size = None
+        else:
+            base_params["size"] = page_size
+    if squad_uuid:
+        base_params["squadUuid"] = squad_uuid
 
+    all_users: list[dict[str, Any]] = []
+    seen: set[str] = set()
 
+    def _uid(u: dict[str, Any]) -> str:
+        return str(u.get("uuid") or u.get("id") or u.get("email") or u.get("accountEmail") or "")
+
+    def _append_new(page_users: list[dict[str, Any]]) -> int:
+        added = 0
+        for u in _filter_by_squad(page_users):
+            ident = _uid(u)
+            if not ident:
+                # If we can't identify, still append but don't use for duplicate detection.
+                all_users.append(u)
+                added += 1
+                continue
+            if ident in seen:
+                continue
+            seen.add(ident)
+            all_users.append(u)
+            added += 1
+        return added
+
+    # 1) First page without any pagination params (most APIs treat it as the first page)
+    first_page_users, first_len = await _fetch(dict(base_params))
+    _append_new(first_page_users)
+
+    if first_len <= 0:
+        return all_users
+
+    # If size wasn't provided, we infer the page size from the first page.
+    if page_size is None:
+        page_size = max(1, first_len)
+
+    # If it clearly fits in one page — return (works reliably only when size is known)
+    if size is not None and first_len < page_size:
+        return all_users
+
+    # 2) Try to detect pagination style: 0-based (page=1 is second page) or 1-based (page=2 is second page)
+    #    If pagination params are ignored, the second request will return duplicates; we detect that.
+    page_param = "page"
+
+    async def _try_paged(start_page: int) -> bool:
+        """Return True if paging seems to work (we got new users)."""
+        params = dict(base_params)
+        params[page_param] = start_page
+        users, _len = await _fetch(params)
+        added = _append_new(users)
+        if added <= 0:
+            return False
+
+        # Continue paging
+        current_page = start_page + 1
+        pages_done = 2  # first page + one paged request
+        while pages_done < max_pages:
+            params = dict(base_params)
+            params[page_param] = current_page
+            users, page_len = await _fetch(params)
+            added2 = _append_new(users)
+            pages_done += 1
+            if page_len < page_size:
+                break
+            if added2 <= 0:
+                break
+            current_page += 1
+        return True
+
+    paged_ok = False
+    # Try 0-based style: page=1 is the next page
+    paged_ok = await _try_paged(1)
+    if not paged_ok:
+        # Try 1-based style: page=2 is the next page
+        paged_ok = await _try_paged(2)
+
+    if paged_ok:
+        return all_users
+
+    # 3) Fallback: try offset-style pagination (offset/skip/from). Different deployments use different names.
+    offset_param_candidates = ("offset", "skip", "from")
+    for offset_param in offset_param_candidates:
+        params = dict(base_params)
+        params[offset_param] = page_size  # next page
+        users, page_len = await _fetch(params)
+        added = _append_new(users)
+        if added <= 0:
+            continue
+
+        # Continue offset paging
+        offset = page_size * 2
+        pages_done = 2
+        while pages_done < max_pages:
+            params = dict(base_params)
+            params[offset_param] = offset
+            users, page_len = await _fetch(params)
+            added2 = _append_new(users)
+            pages_done += 1
+            if page_len < page_size:
+                break
+            if added2 <= 0:
+                break
+            offset += page_size
+        return all_users
+
+    # Pagination seems unsupported/ignored; return what we have (first page).
+    logger.warning(
+        "Remnawave[%s]: /api/users выглядит как ограниченный список (>= %s записей), "
+        "но пагинация не сработала. Возвращаю только первую страницу.",
+        host_name,
+        page_size,
+    )
+    return all_users
 async def delete_user(user_uuid: str) -> bool:
     """Глобальный вариант (устарел): удаление без привязки к хосту.
     Сохраняется для обратной совместимости, но предпочтительно использовать host-specific путь ниже.
@@ -1195,17 +1328,33 @@ async def enable_user(user_uuid: str, *, host_name: str) -> bool:
         return False
 
 
-async def set_user_active_squads(user_uuid: str, squad_uuids: list[str], *, host_name: str) -> bool:
+async def set_user_active_squads(
+    user_uuid: str,
+    squad_uuids: list[str],
+    *,
+    host_name: str,
+    email: str | None = None,
+    panel_user: dict[str, Any] | None = None,
+) -> bool:
     """PATCH /api/users — установить полный список activeInternalSquads пользователя.
 
     В отличие от enable_user/disable_user (которые полностью открывают/закрывают доступ на хосте),
     это позволяет точечно управлять членством в конкретном сквада (например, отключить только
     LTE-сквад, оставив Base-сквад активным — двухпуловая схема).
+
+    Для ключей со старым UUID (хранится в базе с времён 2.x) идентификатор берётся из
+    payload пользователя, найденного по email/username: `panel_user` можно передать, если
+    он уже получен, иначе поиск выполняется здесь.
     """
     if not user_uuid:
         return False
     try:
-        payload: dict[str, Any] = _user_patch_identifier(user_uuid)
+        if panel_user is None and _classify_panel_user_ref(user_uuid) != "id" and email:
+            panel_user = await lookup_panel_user(user_uuid, email=email, host_name=host_name)
+        if panel_user is not None:
+            payload: dict[str, Any] = _patch_identifier_for_user(panel_user, user_uuid)
+        else:
+            payload = _user_patch_identifier(user_uuid)
         payload["activeInternalSquads"] = list(dict.fromkeys(squad_uuids or []))
         await _request_for_host(host_name, "PATCH", "/api/users", json_payload=payload, expected_status=(200, 201))
         logger.info(
@@ -1245,12 +1394,32 @@ def extract_active_squad_uuids(user_payload: dict[str, Any] | None) -> list[str]
     return result
 
 
-async def remove_squad_from_user(user_uuid: str, squad_uuid: str, *, host_name: str) -> bool:
-    """Убрать конкретный сквад из activeInternalSquads пользователя, не трогая остальные сквады."""
+async def remove_squad_from_user(
+    user_uuid: str, squad_uuid: str, *, host_name: str, email: str | None = None
+) -> bool:
+    """Убрать конкретный сквад из activeInternalSquads пользователя, не трогая остальные сквады.
+
+    `email` нужен ключам со старым UUID: по UUID панель 3.x пользователя не отдаёт, и без
+    поиска по email/username функция раньше принимала «пользователь не найден» за «сквад уже
+    снят», возвращала успех, а в базе фиксировалось отключение, которого на панели не было.
+    """
     if not user_uuid or not squad_uuid:
         return False
     try:
-        current = await get_user_by_uuid(user_uuid, host_name=host_name)
+        current = await lookup_panel_user(user_uuid, email=email, host_name=host_name)
+        if current is None:
+            if _user_absence_is_confirmed(user_uuid, email):
+                logger.warning(
+                    "Remnawave[%s]: пользователь %s не найден на панели — снимать сквад %s не с кого",
+                    host_name, user_uuid, squad_uuid,
+                )
+                return True
+            logger.error(
+                "Remnawave[%s]: не удалось найти пользователя %s (UUID без email) — "
+                "сквад %s не снят, состояние не меняем",
+                host_name, user_uuid, squad_uuid,
+            )
+            return False
         current_squads = extract_active_squad_uuids(current)
         if squad_uuid not in current_squads:
             logger.info(
@@ -1259,7 +1428,9 @@ async def remove_squad_from_user(user_uuid: str, squad_uuid: str, *, host_name: 
             )
             return True  # уже отсутствует — идемпотентно
         new_squads = [s for s in current_squads if s != squad_uuid]
-        return await set_user_active_squads(user_uuid, new_squads, host_name=host_name)
+        return await set_user_active_squads(
+            user_uuid, new_squads, host_name=host_name, email=email, panel_user=current
+        )
     except Exception as e:
         logger.error(
             "Remnawave[%s]: не удалось убрать сквад %s у пользователя %s: %s",
@@ -1268,17 +1439,27 @@ async def remove_squad_from_user(user_uuid: str, squad_uuid: str, *, host_name: 
         return False
 
 
-async def add_squad_to_user(user_uuid: str, squad_uuid: str, *, host_name: str) -> bool:
+async def add_squad_to_user(
+    user_uuid: str, squad_uuid: str, *, host_name: str, email: str | None = None
+) -> bool:
     """Добавить конкретный сквад в activeInternalSquads пользователя, не трогая остальные сквады."""
     if not user_uuid or not squad_uuid:
         return False
     try:
-        current = await get_user_by_uuid(user_uuid, host_name=host_name)
+        current = await lookup_panel_user(user_uuid, email=email, host_name=host_name)
+        if current is None:
+            logger.error(
+                "Remnawave[%s]: не удалось найти пользователя %s — сквад %s не добавлен",
+                host_name, user_uuid, squad_uuid,
+            )
+            return False
         current_squads = extract_active_squad_uuids(current)
         if squad_uuid in current_squads:
             return True  # уже присутствует — идемпотентно
         new_squads = current_squads + [squad_uuid]
-        return await set_user_active_squads(user_uuid, new_squads, host_name=host_name)
+        return await set_user_active_squads(
+            user_uuid, new_squads, host_name=host_name, email=email, panel_user=current
+        )
     except Exception as e:
         logger.error(
             "Remnawave[%s]: не удалось добавить сквад %s пользователю %s: %s",
@@ -2069,6 +2250,244 @@ def extract_subscription_url(user_payload: dict[str, Any] | None) -> str | None:
 
 
 
+def _expire_str_to_ms(value: Any) -> int | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+async def _read_panel_expiry_ms(host_name: str, email: str) -> tuple[bool, int | None]:
+    """Свежий срок пользователя в панели: (найден ли пользователь, срок в мс).
+
+    Ошибки панели не глотаются: при дельте неверная база молча отняла бы период.
+    """
+    normalized = _normalize_email_for_remnawave(email)
+    user = await get_user_by_email(normalized, host_name=host_name)
+    if not user:
+        username = _normalize_username_for_remnawave(email.split("@")[0])
+        if username:
+            user = await get_user_by_username(username, host_name=host_name)
+    if not isinstance(user, dict):
+        return False, None
+    return True, _expire_str_to_ms(user.get("expireAt") or user.get("expire_at"))
+
+
+async def _resolve_other_started(lock_key: str, payment_id: str, panel_ms: int | None) -> None:
+    """Под замком закрыть чужие записи `started` по тому же ключу.
+
+    Если срок в панели уже достиг их цели, PATCH применился (запись становится `done`),
+    иначе он не применялся, и запись удаляется: повтор того платежа посчитает срок заново
+    от актуального значения и добавит дни ровно один раз.
+    """
+    others = await asyncio.to_thread(key_write_guard.extensions_started_for_lock, lock_key, payment_id)
+    for rec in others:
+        if panel_ms is not None and panel_ms >= int(rec["target_ms"]):
+            await asyncio.to_thread(key_write_guard.extension_done, rec["payment_id"], panel_ms)
+        else:
+            await asyncio.to_thread(key_write_guard.extension_delete, rec["payment_id"])
+
+
+async def _plan_delta_target(
+    *,
+    host_name: str,
+    email: str,
+    payment_id: str,
+    days: int,
+    absolute_ms: int | None,
+    lock_key: str,
+) -> tuple[int, bool]:
+    """Целевой срок по идемпотентной дельте: (target_ms, created_started_record)."""
+    _found, panel_ms = await _read_panel_expiry_ms(host_name, email)
+    await _resolve_other_started(lock_key, payment_id, panel_ms)
+    rec = await asyncio.to_thread(key_write_guard.extension_get, payment_id)
+    if rec and rec["state"] == "done":
+        return max(panel_ms or 0, int(rec["target_ms"])), False
+    if rec and rec["state"] == "started" and panel_ms is not None and panel_ms >= int(rec["target_ms"]):
+        await asyncio.to_thread(key_write_guard.extension_done, payment_id, panel_ms)
+        return panel_ms, False
+    now_ms = int(time.time() * 1000)
+    target_ms = max(absolute_ms or 0, max(panel_ms or 0, now_ms) + int(days) * 86400000)
+    source = "autorenew" if payment_id.startswith("autorenew:") else "payment"
+    await asyncio.to_thread(key_write_guard.extension_start, payment_id, lock_key, target_ms, source, int(days))
+    return target_ms, True
+
+
+async def _write_key_on_host(
+    *,
+    host_name: str,
+    email: str,
+    squad: dict,
+    squad_uuid: str,
+    extra_squad_uuids: list[str],
+    days_to_add: int | None,
+    expiry_timestamp_ms: int | None,
+    description: str | None,
+    tag: str | None,
+    traffic_limit_bytes: int | None,
+    traffic_limit_strategy: str | None,
+    hwid_device_limit: int | None,
+    payment_id: str | None,
+    delta_on: bool,
+) -> dict:
+    tracking_new = False
+    if delta_on:
+        lock_key = key_write_guard.make_lock_key(host_name, _normalize_email_for_remnawave(email))
+        target_ms, tracking_new = await _plan_delta_target(
+            host_name=host_name,
+            email=email,
+            payment_id=payment_id,
+            days=int(days_to_add),
+            absolute_ms=expiry_timestamp_ms,
+            lock_key=lock_key,
+        )
+        target_dt = datetime.fromtimestamp(target_ms / 1000, tz=timezone.utc)
+    elif expiry_timestamp_ms is not None:
+        target_dt = datetime.fromtimestamp(expiry_timestamp_ms / 1000, tz=timezone.utc)
+    else:
+        days = days_to_add if days_to_add is not None else int(rw_repo.get_setting('default_extension_days') or 30)
+        if days == 0:
+            days = 1
+
+        # IMPORTANT: extend from the current expiry date (if it's in the future),
+        # otherwise extend from "now". This prevents losing remaining days when user renews early.
+        base_dt = datetime.now(timezone.utc)
+        try:
+            # На Remnawave 3.x by-email снят (всегда 404), поэтому после email нужен
+            # lookup по username, как в ensure_user; иначе срок считается от «сейчас».
+            existing = await lookup_panel_user(None, email=email, host_name=host_name)
+        except Exception:
+            existing = None
+        if isinstance(existing, dict):
+            expire_at_str = existing.get('expireAt') or existing.get('expire_at') or existing.get('expire_at_str')
+            if expire_at_str:
+                try:
+                    exp_dt = datetime.fromisoformat(str(expire_at_str).replace('Z', '+00:00'))
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                    if exp_dt > base_dt:
+                        base_dt = exp_dt
+                except Exception:
+                    pass
+
+        target_dt = base_dt + timedelta(days=days)
+    traffic_limit_bytes_effective = traffic_limit_bytes if traffic_limit_bytes is not None else squad.get('default_traffic_limit_bytes')
+    traffic_limit_strategy_effective = traffic_limit_strategy if traffic_limit_strategy is not None else (squad.get('default_traffic_strategy') or 'NO_RESET')
+
+    try:
+        user_payload = await ensure_user(
+            host_name=host_name,
+            email=email,
+            squad_uuid=squad_uuid,
+            expire_at=target_dt,
+            traffic_limit_bytes=traffic_limit_bytes_effective,
+            traffic_limit_strategy=traffic_limit_strategy_effective,
+            description=description,
+            tag=tag,
+            username=email.split('@')[0] if email else None,
+            hwid_device_limit=hwid_device_limit,
+            extra_squad_uuids=extra_squad_uuids or None,
+        )
+    except RemnawaveAPIError as exc:
+        # Однозначный отказ: PATCH не применялся, запись `started` больше не нужна.
+        # Таймаут или обрыв (ambiguous) и любые другие исключения (в том числе отмена
+        # задачи) оставляют `started`: исход решит сравнение со сроком в панели.
+        if tracking_new and not exc.ambiguous:
+            try:
+                key_write_guard.extension_delete(payment_id)
+            except Exception:
+                logger.exception("Remnawave: не удалось удалить запись продления %s", payment_id)
+        raise
+
+    subscription_url = extract_subscription_url(user_payload) or ''
+    expire_at_str = user_payload.get('expireAt')
+    try:
+        expire_dt = datetime.fromisoformat(expire_at_str.replace('Z', '+00:00')) if expire_at_str else target_dt
+    except Exception:
+        expire_dt = target_dt
+    expiry_ts_ms = int(expire_dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+    if delta_on:
+        try:
+            await asyncio.to_thread(key_write_guard.extension_done, payment_id, expiry_ts_ms)
+        except Exception:
+            logger.exception("Remnawave: не удалось перевести продление %s в done", payment_id)
+        await asyncio.to_thread(
+            key_write_guard.label_transaction_extension,
+            payment_id,
+            {"state": "done", "target_ms": expiry_ts_ms, "days": int(days_to_add), "host_name": host_name},
+        )
+
+    return {
+        'client_uuid': str(user_payload.get('uuid') or user_payload.get('id') or ''),
+        'short_uuid': user_payload.get('shortUuid'),
+        'email': email,
+        'host_name': squad.get('host_name') or host_name,
+        'squad_uuid': squad_uuid,
+        'subscription_url': subscription_url,
+        'traffic_limit_bytes': user_payload.get('trafficLimitBytes'),
+        'traffic_limit_strategy': user_payload.get('trafficLimitStrategy'),
+        'expiry_timestamp_ms': expiry_ts_ms,
+        'connection_string': subscription_url,
+    }
+
+
+# Состояния доступа ключа, при которых LTE-сквад снят осознанно (лимит LTE исчерпан).
+# Источник правды — vpn_keys.remote_access_state, его же читают планировщик и fulfillment.
+_LTE_SQUAD_SUPPRESSED_STATES = frozenset({"disabled_premium_squad", "disabled_premium"})
+
+
+def _existing_key_on_host(host_name: str, email: str) -> dict | None:
+    """Локальная запись ключа по email, если она числится на этом же хосте (иначе None)."""
+    key = rw_repo.get_key_by_email(email)
+    if not key:
+        return None
+    key_host = str(key.get("host_name") or "").strip().lower()
+    if not key_host or key_host != str(host_name or "").strip().lower():
+        return None
+    return key
+
+
+def _lte_squad_suppressed(key: dict | None) -> bool:
+    """LTE-сквад снят осознанно: лимит LTE исчерпан (`disabled_premium_squad` / `disabled_premium`)."""
+    return str((key or {}).get("remote_access_state") or "").strip() in _LTE_SQUAD_SUPPRESSED_STATES
+
+
+def _lte_squad_wanted_for_existing_key(host_name: str, email: str) -> bool:
+    """Нужен ли LTE-сквад существующему ключу, когда вызов не знает ни `plan_id`, ни `include_lte_squad`.
+
+    Тариф берётся только из description ключа (`allow_host_fallback=False`): так же, как в
+    планировщике, который учитывает LTE лишь у ключей с `plan_id`. Ключ без тарифа не получает
+    сквад, который никто не будет учитывать. Ключ в `disabled_premium_squad` /
+    `disabled_premium` сквад не получает: продление не должно обходить исчерпанный LTE-лимит
+    (ту же проверку `create_or_update_key_on_host` применяет и к явному `plan_id`). Один запрос
+    ключа и один запрос тарифа за вызов.
+    """
+    try:
+        key = _existing_key_on_host(host_name, email)
+        if not key or _lte_squad_suppressed(key):
+            return False
+        plan = rw_repo.resolve_plan_for_key(key, allow_host_fallback=False)
+        return bool(plan) and int(rw_repo.resolve_plan_lte_limit_bytes(plan) or 0) > 0
+    except Exception as exc:
+        logger.warning("Remnawave: не удалось определить LTE-сквад по ключу %s/%s: %s", host_name, email, exc)
+        return False
+
+
+def _lte_squad_blocked_by_exhausted_limit(host_name: str, email: str) -> bool:
+    """True, если ключ найден и сейчас в `disabled_premium_squad` / `disabled_premium`."""
+    try:
+        return _lte_squad_suppressed(_existing_key_on_host(host_name, email))
+    except Exception as exc:
+        logger.warning("Remnawave: не удалось прочитать состояние ключа %s/%s: %s", host_name, email, exc)
+        return False
+
+
 async def create_or_update_key_on_host(
     host_name: str,
     email: str,
@@ -2084,28 +2503,46 @@ async def create_or_update_key_on_host(
     include_lte_squad: bool | None = None,
     raise_on_error: bool = False,
     payment_id: str | None = None,
-    **_extra_kwargs: Any,
 ) -> dict | None:
     """Legacy совместимость: создаёт/обновляет пользователя Remnawave и возвращает данные по ключу.
 
-    `payment_id` принимается для совместимости с платёжным обработчиком (используется только для
-    логирования/трассировки). Неизвестные keyword-аргументы игнорируются с предупреждением,
-    чтобы рассинхрон версий между вызывающим кодом и этим модулем не приводил к TypeError
-    и откату уже оплаченного платежа.
-
     Двухпуловая схема (host_squads): помимо базового `squad_uuid` хоста (legacy-поле на xui_hosts),
     пользователь также добавляется в активный сквад класса 'lte' этого хоста (если он настроен),
-    когда это уместно — то есть когда `include_lte_squad=True` ЛИБО у переданного `plan_id` задан
-    `lte_limit_bytes > 0`. Если явной информации нет (plan_id не передан и include_lte_squad не задан),
-    поведение как раньше — только базовый сквад (без регрессии для старых вызовов).
+    когда это уместно — то есть когда `include_lte_squad=True` ЛИБО у переданного `plan_id`
+    эффективный LTE-лимит > 0 (свой `lte_limit_bytes` или дефолт хоста).
+
+    Если не заданы ни `include_lte_squad`, ни `plan_id`, тариф определяется по уже существующему
+    ключу (`_lte_squad_wanted_for_existing_key`): панель перезаписывает `activeInternalSquads`
+    целиком, и без этого любое продление «без тарифа» снимало бы LTE-сквад. Явные аргументы
+    приоритетнее вывода по ключу. Новый ключ, ключ вне локальной БД, триал, подарок и бонусный
+    ключ без `plan_id` в description остаются только с базовым сквадом.
+
+    Ключ в `disabled_premium_squad` / `disabled_premium` (LTE исчерпан) не получает сквад ни при
+    выводе по ключу, ни при явном `plan_id`: продление не обходит лимит даже до следующего прохода
+    планировщика. Порядок в fulfillment это допускает: ни продление, ни смена тарифа, ни покупка
+    не сбрасывают `remote_access_state` и baseline LTE (доступ возвращают планировщик после
+    ежемесячного сброса или нового лимита, докупка LTE и сброс основного пула), поэтому проверка
+    не блокирует легитимный возврат. Явный `include_lte_squad=True` приоритетнее проверки
+    (по коду src/ его не передаёт ни один вызов).
+
+    Что становится с вызовами без `plan_id` (все вызовы в src/):
+      * существующий ключ с тарифом, LTE-лимит > 0 — LTE-сквад сохраняется (раньше снимался):
+        `bot/admin_router/key_quick_ops.py` (продление админом), `bot/admin_router/keys.py`
+        (+/- дни), `data_manager/remnawave_repository.py::_sync_key_expiry_ms`,
+        `webhook_server/app.py` (смена срока ключа в админке), `bot/user_router/referral_bonus.py`
+        (бонус продлевает ключ реферера с тарифом), `bot/user_router/fulfillment.py` при `plan_id`
+        вне metadata платежа;
+      * существующий ключ без `plan_id` в description (старый, триал, подарок, бонусный) —
+        как раньше, только базовый сквад;
+      * новые ключи (email ещё нет в БД): `admin_router/gifts.py`, `gift_catcher.py`,
+        `key_view.py` (триал), `webhook_server/app.py` (создание ключа, подарок) — без изменений;
+      * перенос ключа на другой хост (`key_view.py`, `plan_id` может быть None): ключ в БД
+        числится на старом хосте, вывод не применяется — как раньше.
+    Вызовы с явным `plan_id` (`fulfillment.py`, `scheduler.py` автопродление, `app.py` смена
+    тарифа, `key_view.py` перенос с тарифом) работают как прежде, кроме ключа в
+    `disabled_premium_squad` / `disabled_premium`: ему сквад не возвращается, его вернёт
+    планировщик, когда расход станет ниже лимита (в том числе после смены тарифа на больший лимит).
     """
-    if _extra_kwargs:
-        logger.warning(
-            "Remnawave: create_or_update_key_on_host получил неизвестные аргументы %s (игнорируются)",
-            sorted(_extra_kwargs.keys()),
-        )
-    if payment_id:
-        logger.info("Remnawave: create_or_update_key_on_host %s/%s payment_id=%s", host_name, email, payment_id)
     try:
         squad = rw_repo.get_squad(host_name)
         if not squad:
@@ -2129,9 +2566,16 @@ async def create_or_update_key_on_host(
             if plan_id is not None:
                 try:
                     plan = rw_repo.get_plan_by_id(int(plan_id))
-                    want_lte = bool(plan) and int(plan.get('lte_limit_bytes') or 0) > 0
+                    want_lte = bool(plan) and int(rw_repo.resolve_plan_lte_limit_bytes(plan) or 0) > 0
                 except Exception:
                     want_lte = False
+                # Оплаченное продление не обходит исчерпанный LTE-лимит: ключу в
+                # disabled_premium_squad сквад возвращает только планировщик (или докупка).
+                # Явный include_lte_squad=True эту проверку не проходит; по коду его никто не передаёт.
+                if want_lte and _lte_squad_blocked_by_exhausted_limit(host_name, email):
+                    want_lte = False
+            else:
+                want_lte = _lte_squad_wanted_for_existing_key(host_name, email)
 
         extra_squad_uuids: list[str] = []
         if want_lte:
@@ -2144,70 +2588,47 @@ async def create_or_update_key_on_host(
             except Exception as e:
                 logger.warning("Remnawave: не удалось определить LTE-сквад для хоста '%s': %s", host_name, e)
 
-        if expiry_timestamp_ms is not None:
-            target_dt = datetime.fromtimestamp(expiry_timestamp_ms / 1000, tz=timezone.utc)
-        else:
-            days = days_to_add if days_to_add is not None else int(rw_repo.get_setting('default_extension_days') or 30)
-            if days == 0:
-                days = 1
-
-            # IMPORTANT: extend from the current expiry date (if it's in the future),
-            # otherwise extend from "now". This prevents losing remaining days when user renews early.
-            base_dt = datetime.now(timezone.utc)
-            try:
-                existing = await get_user_by_email(email, host_name=host_name)
-            except Exception:
-                existing = None
-            if isinstance(existing, dict):
-                expire_at_str = existing.get('expireAt') or existing.get('expire_at') or existing.get('expire_at_str')
-                if expire_at_str:
-                    try:
-                        exp_dt = datetime.fromisoformat(str(expire_at_str).replace('Z', '+00:00'))
-                        if exp_dt.tzinfo is None:
-                            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-                        if exp_dt > base_dt:
-                            base_dt = exp_dt
-                    except Exception:
-                        pass
-
-            target_dt = base_dt + timedelta(days=days)
-        traffic_limit_bytes_effective = traffic_limit_bytes if traffic_limit_bytes is not None else squad.get('default_traffic_limit_bytes')
-        traffic_limit_strategy_effective = traffic_limit_strategy if traffic_limit_strategy is not None else (squad.get('default_traffic_strategy') or 'NO_RESET')
-
-        user_payload = await ensure_user(
+        pid = str(payment_id).strip() if payment_id else ""
+        lock_scope = key_write_guard.get_lock_scope()
+        delta_on = bool(
+            pid
+            and days_to_add is not None
+            and int(days_to_add) > 0
+            and key_write_guard.get_delta_scope() == "payments"
+        )
+        # Дельта без замка небезопасна: срок читается и записывается одним шагом под замком.
+        use_lock = delta_on or lock_scope == "all" or (lock_scope == "payments" and bool(pid))
+        write_kwargs = dict(
             host_name=host_name,
             email=email,
+            squad=squad,
             squad_uuid=squad_uuid,
-            expire_at=target_dt,
-            traffic_limit_bytes=traffic_limit_bytes_effective,
-            traffic_limit_strategy=traffic_limit_strategy_effective,
+            extra_squad_uuids=extra_squad_uuids,
+            days_to_add=days_to_add,
+            expiry_timestamp_ms=expiry_timestamp_ms,
             description=description,
             tag=tag,
-            username=email.split('@')[0] if email else None,
+            traffic_limit_bytes=traffic_limit_bytes,
+            traffic_limit_strategy=traffic_limit_strategy,
             hwid_device_limit=hwid_device_limit,
-            extra_squad_uuids=extra_squad_uuids or None,
+            payment_id=pid or None,
+            delta_on=delta_on,
         )
+        if not use_lock:
+            with key_write_guard.track_inflight():
+                return await _write_key_on_host(**write_kwargs)
 
-        subscription_url = extract_subscription_url(user_payload) or ''
-        expire_at_str = user_payload.get('expireAt')
+        lock_key = key_write_guard.make_lock_key(host_name, _normalize_email_for_remnawave(email))
+        lock = await key_write_guard.acquire_lock(
+            lock_key, context=f"payment_id={pid or '-'} host={host_name}"
+        )
         try:
-            expire_dt = datetime.fromisoformat(expire_at_str.replace('Z', '+00:00')) if expire_at_str else target_dt
-        except Exception:
-            expire_dt = target_dt
-        expiry_ts_ms = int(expire_dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
-
-        return {
-            'client_uuid': str(user_payload.get('uuid') or user_payload.get('id') or ''),
-            'short_uuid': user_payload.get('shortUuid'),
-            'email': email,
-            'host_name': squad.get('host_name') or host_name,
-            'squad_uuid': squad_uuid,
-            'subscription_url': subscription_url,
-            'traffic_limit_bytes': user_payload.get('trafficLimitBytes'),
-            'traffic_limit_strategy': user_payload.get('trafficLimitStrategy'),
-            'expiry_timestamp_ms': expiry_ts_ms,
-            'connection_string': subscription_url,
-        }
+            with key_write_guard.track_inflight():
+                return await _write_key_on_host(**write_kwargs)
+        finally:
+            # Синхронно: при отмене задачи await в finally снова бросил бы CancelledError.
+            if lock.acquired:
+                key_write_guard.release_lock(lock.lock_key, lock.owner)
     except RemnawaveAPIError as exc:
         logger.error("Remnawave: ошибка create_or_update_key_on_host %s/%s: %s", host_name, email, exc)
         if raise_on_error:
