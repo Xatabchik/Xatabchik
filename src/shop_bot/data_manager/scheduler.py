@@ -2,8 +2,9 @@ import asyncio
 import logging
 import json
 import os
+import re
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram import Bot
@@ -32,6 +33,14 @@ logger = logging.getLogger(__name__)
 
 SPEEDTEST_INTERVAL_SECONDS = 8 * 3600
 SYNC_KEYS_WITH_PANELS_INTERVAL_SECONDS = 30 * 60  # heavy operation; don't run every 5 minutes
+MISSING_KEY_GRACE = timedelta(minutes=10)
+EXPIRED_PANEL_KEY_GRACE = timedelta(hours=48)
+_ORPHAN_CURRENT_EMAIL_RE = re.compile(r"^(\d{1,15})-\d{1,12}@[^\s@]+$")
+_ORPHAN_LEGACY_EMAIL_RE = re.compile(r"^user(\d{1,15})(?:[-_][a-z0-9_-]{0,64})?@[^\s@]+$")
+_SYNC_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 INACTIVE_USAGE_REMINDER_INTERVAL_SECONDS = 8 * 3600
 FIRST_INACTIVE_REMINDER_DELAY_SECONDS = 8 * 3600
 _last_speedtests_run_at: datetime | None = None
@@ -922,169 +931,619 @@ async def check_inactive_usage_reminders(bot: Bot):
             logger.error(f"Scheduler: Ошибка напоминания о неиспользовании трафика для key_id={key.get('key_id')}: {e}", exc_info=True)
 
 
-async def sync_keys_with_panels():
-    logger.debug("Scheduler: Запускаю синхронизацию с Remnawave API...")
-    total_affected_records = 0
+def _sync_ref_key(value) -> str:
+    text = str(value or "").strip()
+    if not text or text.lower() == "none":
+        return ""
+    if _SYNC_UUID_RE.fullmatch(text):
+        return text.lower()
+    return text
 
-    squads = rw_repo.list_squads()
+
+def _sync_email(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _sync_parse_utc(value) -> datetime | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _sync_stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _key_email(key: dict) -> str:
+    return _sync_email(key.get("key_email") or key.get("email"))
+
+
+def _key_identity(key: dict | None) -> dict | None:
+    if not key or not key.get("key_id"):
+        return None
+    email = _key_email(key)
+    host_name = str(key.get("host_name") or "").strip()
+    if not email or not host_name:
+        return None
+    return {
+        "key_id": int(key["key_id"]),
+        "email": email,
+        "host_name": host_name,
+        "remnawave_user_uuid": str(key.get("remnawave_user_uuid") or "").strip() or None,
+        "expire_at": str(key.get("expire_at") or key.get("expiry_date") or "").strip() or None,
+        "missing_from_server_at": str(key.get("missing_from_server_at") or "").strip() or None,
+    }
+
+
+def _expected_from_identity(identity: dict) -> dict:
+    return {
+        "expected_email": identity["email"],
+        "expected_host_name": identity["host_name"],
+        "expected_remnawave_user_uuid": identity["remnawave_user_uuid"],
+        "expected_expire_at": identity["expire_at"],
+        "expected_missing_from_server_at": identity["missing_from_server_at"],
+    }
+
+
+def _key_ref_keys(key: dict) -> set[str]:
+    refs = set()
+    for value in (key.get("remnawave_user_uuid"), key.get("xui_client_uuid"), key.get("short_uuid")):
+        ref = _sync_ref_key(value)
+        if ref:
+            refs.add(ref)
+    return refs
+
+
+def _panel_email(user: dict) -> str:
+    return _sync_email(user.get("email") or user.get("accountEmail"))
+
+
+def _panel_ref_keys(user: dict) -> set[str]:
+    refs = set()
+    for value in (
+        remnawave_api.panel_user_ref_from_payload(user),
+        user.get("uuid"),
+        user.get("shortUuid"),
+        user.get("id"),
+    ):
+        ref = _sync_ref_key(value)
+        if ref:
+            refs.add(ref)
+    return refs
+
+
+def _panel_group_key(squad: dict) -> str:
+    url = str(squad.get("remnawave_base_url") or "").strip().rstrip("/").lower()
+    if url:
+        return "url:" + url
+    return "host:" + rw_repo.normalize_host_name(squad.get("host_name") or "")
+
+
+def _local_expire_ms(identity: dict) -> int | None:
+    parsed = _sync_parse_utc(identity.get("expire_at"))
+    if parsed is None:
+        return None
+    return int(parsed.timestamp() * 1000)
+
+
+def _orphan_user_id(email: str) -> int | None:
+    match = _ORPHAN_CURRENT_EMAIL_RE.fullmatch(email) or _ORPHAN_LEGACY_EMAIL_RE.fullmatch(email)
+    if not match:
+        return None
+    user_id = int(match.group(1))
+    return user_id if user_id > 0 else None
+
+
+def _squad_host_map(squads: list[dict]) -> dict[str, set[str]]:
+    mapping: dict[str, set[str]] = {}
+    for squad in squads:
+        host = rw_repo.normalize_host_name(squad.get("host_name") or "")
+        if not host:
+            continue
+        base = str(squad.get("squad_uuid") or "").strip()
+        if base:
+            mapping.setdefault(base, set()).add(host)
+        try:
+            rows = database.get_host_squads(host, only_active=True) or []
+        except Exception:
+            logger.warning("Scheduler: не удалось прочитать сквады хоста '%s'", host, exc_info=True)
+            continue
+        for row in rows:
+            squad_uuid = str(row.get("squad_uuid") or "").strip()
+            if squad_uuid:
+                mapping.setdefault(squad_uuid, set()).add(host)
+    return mapping
+
+
+def _index_panel_users(users: list[dict]) -> tuple[dict[str, list[dict]], dict[str, dict | None]]:
+    by_email: dict[str, list[dict]] = {}
+    by_ref: dict[str, dict | None] = {}
+    for user in users:
+        email = _panel_email(user)
+        if email:
+            by_email.setdefault(email, []).append(user)
+        for ref in _panel_ref_keys(user):
+            if ref not in by_ref:
+                by_ref[ref] = user
+            elif by_ref[ref] is not user:
+                by_ref[ref] = None
+    return by_email, by_ref
+
+
+def _match_panel_user(key: dict, by_email: dict[str, list[dict]], by_ref: dict[str, dict | None]) -> tuple[str, dict | None]:
+    email = _key_email(key)
+    email_hits = by_email.get(email, []) if email else []
+    if len(email_hits) > 1:
+        return "ambiguous", None
+    ref_hits: list[dict] = []
+    ambiguous_ref = False
+    for ref in _key_ref_keys(key):
+        if ref not in by_ref:
+            continue
+        found = by_ref[ref]
+        if found is None:
+            ambiguous_ref = True
+            continue
+        if all(found is not item for item in ref_hits):
+            ref_hits.append(found)
+    if ambiguous_ref or len(ref_hits) > 1:
+        return "ambiguous", None
+    email_user = email_hits[0] if len(email_hits) == 1 else None
+    ref_user = ref_hits[0] if len(ref_hits) == 1 else None
+    if email_user is not None and ref_user is not None and email_user is not ref_user:
+        return "ambiguous", None
+    user = email_user or ref_user
+    if user is None:
+        return "missing", None
+    remote_email = _panel_email(user)
+    if remote_email != email:
+        return "ambiguous", None
+    return "match", user
+
+
+def _log_sync_write(key_id: int, result: bool | None) -> None:
+    if result is None:
+        logger.warning("Scheduler: сверка key_id=%s не записана из-за ошибки БД", key_id)
+    elif result is False:
+        logger.info("Scheduler: сверка key_id=%s пропущена, строка ключа уже изменилась", key_id)
+
+
+def _apply_panel_identity(key: dict, user: dict, identity: dict) -> None:
+    fields: dict = {}
+    new_ref = remnawave_api.panel_user_ref_from_payload(user).strip()
+    if new_ref and new_ref != (identity["remnawave_user_uuid"] or ""):
+        fields["remnawave_user_uuid"] = new_ref
+    short_uuid = str(user.get("shortUuid") or "").strip()
+    if short_uuid and short_uuid != str(key.get("short_uuid") or "").strip():
+        fields["short_uuid"] = short_uuid
+    subscription = remnawave_api.extract_subscription_url(user) or ""
+    local_subscription = str(key.get("subscription_url") or key.get("connection_string") or "")
+    if subscription and subscription != local_subscription:
+        fields["subscription_url"] = subscription
+    expiry = _sync_parse_utc(user.get("expireAt") or user.get("expiryDate"))
+    if expiry is not None:
+        remote_ms = int(expiry.timestamp() * 1000)
+        local_ms = _local_expire_ms(identity)
+        if local_ms is None or abs(remote_ms - local_ms) > 1000:
+            fields["expire_at_ms"] = remote_ms
+    if identity["missing_from_server_at"]:
+        fields["missing_from_server_at"] = None
+    if not fields:
+        return
+    result = database.update_key_from_panel_if_unchanged(
+        identity["key_id"],
+        **_expected_from_identity(identity),
+        **fields,
+    )
+    _log_sync_write(identity["key_id"], result)
+
+
+def _clear_missing(identity: dict) -> None:
+    if not identity["missing_from_server_at"]:
+        return
+    result = database.update_key_from_panel_if_unchanged(
+        identity["key_id"],
+        **_expected_from_identity(identity),
+        missing_from_server_at=None,
+    )
+    _log_sync_write(identity["key_id"], result)
+
+
+def _mark_missing(identity: dict, now: datetime) -> None:
+    if identity["missing_from_server_at"]:
+        return
+    result = database.update_key_from_panel_if_unchanged(
+        identity["key_id"],
+        **_expected_from_identity(identity),
+        missing_from_server_at=_sync_stamp(now),
+    )
+    _log_sync_write(identity["key_id"], result)
+
+
+def _delete_local_if_unchanged(identity: dict) -> bool:
+    result = database.delete_key_by_id_if_unchanged(
+        identity["key_id"],
+        **_expected_from_identity(identity),
+    )
+    if result is True:
+        logger.info(
+            "Scheduler: ключ key_id=%s удалён из БД после подтверждённого отсутствия на панели",
+            identity["key_id"],
+        )
+        return True
+    _log_sync_write(identity["key_id"], result)
+    return False
+
+
+async def _reconcile_absence(identity: dict, key: dict, host: str, now: datetime) -> None:
+    try:
+        exists = await remnawave_api.panel_user_exists(
+            user_ref=identity["remnawave_user_uuid"],
+            email=identity["email"],
+            host_name=host,
+        )
+    except Exception:
+        logger.warning(
+            "Scheduler: не удалось подтвердить отсутствие key_id=%s",
+            identity["key_id"],
+            exc_info=True,
+        )
+        _clear_missing(identity)
+        return
+    if exists is True:
+        try:
+            found = await remnawave_api.lookup_panel_user(
+                identity["remnawave_user_uuid"],
+                email=identity["email"],
+                host_name=host,
+            )
+        except Exception:
+            logger.warning(
+                "Scheduler: пользователь key_id=%s есть на панели, но повторное чтение не удалось",
+                identity["key_id"],
+                exc_info=True,
+            )
+            _clear_missing(identity)
+            return
+        if isinstance(found, dict) and _panel_email(found) == identity["email"]:
+            _apply_panel_identity(key, found, identity)
+            return
+        _clear_missing(identity)
+        return
+    if exists is not False:
+        _clear_missing(identity)
+        return
+    if not identity["missing_from_server_at"]:
+        _mark_missing(identity, now)
+        return
+    missing_since = _sync_parse_utc(identity["missing_from_server_at"])
+    if missing_since is None or now - missing_since < MISSING_KEY_GRACE:
+        return
+    _delete_local_if_unchanged(identity)
+
+
+async def _reconcile_expired(key: dict, user: dict, identity: dict, host: str, now: datetime) -> None:
+    snapshot_expiry = _sync_parse_utc(user.get("expireAt") or user.get("expiryDate"))
+    if snapshot_expiry is None or now - snapshot_expiry < EXPIRED_PANEL_KEY_GRACE:
+        _apply_panel_identity(key, user, identity)
+        return
+    snapshot_ref = remnawave_api.panel_user_ref_from_payload(user).strip()
+    if not snapshot_ref:
+        return
+    try:
+        verified = await remnawave_api.lookup_panel_user(
+            snapshot_ref,
+            email=identity["email"],
+            host_name=host,
+        )
+    except Exception:
+        logger.warning(
+            "Scheduler: повторное чтение key_id=%s перед удалением не удалось",
+            identity["key_id"],
+            exc_info=True,
+        )
+        return
+    if not isinstance(verified, dict):
+        try:
+            exists = await remnawave_api.panel_user_exists(
+                user_ref=snapshot_ref,
+                email=identity["email"],
+                host_name=host,
+            )
+        except Exception:
+            logger.warning(
+                "Scheduler: не удалось подтвердить исчезновение просроченного key_id=%s",
+                identity["key_id"],
+                exc_info=True,
+            )
+            return
+        if exists is False:
+            _delete_local_if_unchanged(identity)
+        return
+    if _panel_email(verified) != identity["email"]:
+        logger.warning(
+            "Scheduler: key_id=%s перед удалением указывает на другой email, удаление отменено",
+            identity["key_id"],
+        )
+        return
+    verified_ref = remnawave_api.panel_user_ref_from_payload(verified).strip()
+    if verified_ref != snapshot_ref:
+        logger.warning(
+            "Scheduler: key_id=%s перед удалением сменил id панели, удаление отменено",
+            identity["key_id"],
+        )
+        return
+    verified_expiry = _sync_parse_utc(verified.get("expireAt") or verified.get("expiryDate"))
+    if (
+        verified_expiry is None
+        or abs((verified_expiry - snapshot_expiry).total_seconds()) > 1
+        or now - verified_expiry < EXPIRED_PANEL_KEY_GRACE
+    ):
+        if isinstance(verified, dict):
+            _apply_panel_identity(key, verified, identity)
+        return
+    fresh = rw_repo.get_key_by_id(identity["key_id"])
+    if _key_identity(fresh) != identity:
+        logger.info("Scheduler: key_id=%s изменился перед удалением просроченного пользователя", identity["key_id"])
+        return
+    try:
+        deleted = await remnawave_api.delete_user_on_host(host, verified_ref)
+    except Exception:
+        logger.warning(
+            "Scheduler: не удалось удалить пользователя панели для key_id=%s",
+            identity["key_id"],
+            exc_info=True,
+        )
+        return
+    if not deleted:
+        return
+    if not _delete_local_if_unchanged(identity):
+        logger.error(
+            "Scheduler: пользователь панели key_id=%s удалён, локальная строка уже изменилась и сохранена",
+            identity["key_id"],
+        )
+
+
+def _recover_orphans(
+    users: list[dict],
+    by_email: dict[str, list[dict]],
+    email_panels: dict[str, set[str]],
+    panel_key: str,
+    known_emails: set[str],
+    known_refs: set[str],
+    squad_map: dict[str, set[str]],
+    now: datetime,
+) -> None:
+    for user in users:
+        email = _panel_email(user)
+        if not email or email in known_emails or len(by_email.get(email, [])) != 1:
+            continue
+        if email_panels.get(email) != {panel_key}:
+            continue
+        user_id = _orphan_user_id(email)
+        if user_id is None or not rw_repo.get_user(user_id) or rw_repo.get_key_by_email(email):
+            continue
+        refs = _panel_ref_keys(user)
+        if not refs or refs & known_refs:
+            continue
+        expiry = _sync_parse_utc(user.get("expireAt") or user.get("expiryDate"))
+        if expiry is None or now - expiry >= EXPIRED_PANEL_KEY_GRACE:
+            continue
+        hosts: set[str] = set()
+        known_member: list[str] = []
+        for squad_uuid in remnawave_api.extract_active_squad_uuids(user):
+            squad_hosts = squad_map.get(squad_uuid) or set()
+            if not squad_hosts:
+                continue
+            known_member.append(squad_uuid)
+            hosts.update(squad_hosts)
+        if len(hosts) != 1 or not known_member:
+            continue
+        host = next(iter(hosts))
+        chosen = ""
+        try:
+            rows = database.get_host_squads(host, only_active=True) or []
+        except Exception:
+            logger.warning("Scheduler: не удалось выбрать сквад осиротевшего пользователя на '%s'", host, exc_info=True)
+            continue
+        for row in rows:
+            squad_uuid = str(row.get("squad_uuid") or "").strip()
+            if str(row.get("squad_class") or "").lower() == "base" and squad_uuid in known_member:
+                chosen = squad_uuid
+                break
+        if not chosen:
+            chosen = known_member[0]
+        ref = remnawave_api.panel_user_ref_from_payload(user).strip()
+        if not ref:
+            continue
+        new_id = rw_repo.record_key_from_payload(
+            user_id=user_id,
+            payload={
+                "uuid": ref,
+                "email": email,
+                "expireAt": user.get("expireAt") or user.get("expiryDate"),
+                "shortUuid": user.get("shortUuid"),
+                "subscriptionUrl": remnawave_api.extract_subscription_url(user),
+                "squad_uuid": chosen,
+            },
+            host_name=host,
+        )
+        if not new_id:
+            continue
+        known_emails.add(email)
+        known_refs.update(refs)
+        logger.info(
+            "Scheduler: восстановлена привязка key_id=%s к user_id=%s на хосте '%s'",
+            new_id,
+            user_id,
+            host,
+        )
+
+
+async def _reconcile_panel_key(
+    key: dict,
+    identity: dict,
+    host: str,
+    *,
+    by_email: dict[str, list[dict]],
+    by_ref: dict[str, dict | None],
+    email_panels: dict[str, set[str]],
+    panel_key: str,
+    complete: bool,
+    now: datetime,
+) -> None:
+    kind, user = _match_panel_user(key, by_email, by_ref)
+    elsewhere = any(item != panel_key for item in email_panels.get(identity["email"], ()))
+    if kind == "ambiguous":
+        _clear_missing(identity)
+        return
+    if kind == "match" and user is not None:
+        if elsewhere or not complete:
+            _apply_panel_identity(key, user, identity)
+            return
+        await _reconcile_expired(key, user, identity, host, now)
+        return
+    if not complete:
+        return
+    if elsewhere:
+        _clear_missing(identity)
+        return
+    await _reconcile_absence(identity, key, host, now)
+
+
+def _read_user_snapshot(listed, scan_host: str) -> tuple[list[dict], bool]:
+    if (
+        isinstance(listed, tuple)
+        and len(listed) == 2
+        and isinstance(listed[0], list)
+        and isinstance(listed[1], bool)
+    ):
+        return [user for user in listed[0] if isinstance(user, dict)], listed[1]
+    logger.warning(
+        "Scheduler: снимок панели хоста '%s' без признака полноты, удаления пропущены",
+        scan_host,
+    )
+    users = listed if isinstance(listed, list) else []
+    return [user for user in users if isinstance(user, dict)], False
+
+
+async def sync_keys_with_panels():
+    """Сверить локальные ключи со снимком панели.
+
+    Снимок обновляет id, срок и ссылку. Удаление локальной строки — после двух
+    подтверждённых отсутствий с паузой не меньше MISSING_KEY_GRACE и только по
+    полному снимку. Пользователь, просроченный на панели дольше
+    EXPIRED_PANEL_KEY_GRACE, удаляется после повторного чтения того же id.
+    Выдача ключа, LTE и сквады этой функцией не меняются.
+    """
+    logger.debug("Scheduler: Запускаю синхронизацию с Remnawave API...")
+    squads = rw_repo.list_squads() or []
     if not squads:
         logger.debug("Scheduler: Сквады Remnawave не настроены. Синхронизация пропущена.")
         return
 
+    panels: dict[str, dict] = {}
     for squad in squads:
-        host_name = (squad.get('host_name') or squad.get('name') or '').strip() or 'unknown'
-        squad_uuid = (squad.get('squad_uuid') or squad.get('squadUuid') or '').strip()
-        if not squad_uuid:
-            logger.warning("Scheduler: Сквад '%s' не имеет squad_uuid — пропускаю синхронизацию.", host_name)
+        host = rw_repo.normalize_host_name(squad.get("host_name") or "")
+        if not host:
             continue
+        bucket = panels.setdefault(_panel_group_key(squad), {"hosts": [], "scan_host": host})
+        if host not in bucket["hosts"]:
+            bucket["hosts"].append(host)
 
+    snapshots: dict[str, dict] = {}
+    for panel_key, bucket in panels.items():
+        scan_host = bucket["scan_host"]
         try:
-            remote_users = await remnawave_api.list_users(host_name=host_name, squad_uuid=squad_uuid, size=1000)
+            listed = await remnawave_api.list_users(scan_host, size=1000, return_completeness=True)
         except Exception as exc:
-            logger.error("Scheduler: Не удалось получить пользователей Remnawave для '%s': %s", host_name, exc)
+            logger.warning(
+                "Scheduler: не удалось выгрузить пользователей панели хоста '%s': %s",
+                scan_host,
+                exc,
+            )
+            snapshots[panel_key] = {"users": [], "complete": False}
             continue
+        users, complete = _read_user_snapshot(listed, scan_host)
+        snapshots[panel_key] = {"users": users, "complete": complete}
 
-        remote_by_email: dict[str, tuple[str, dict]] = {}
-        for remote_user in remote_users or []:
-            raw_email = (remote_user.get('email') or remote_user.get('accountEmail') or '').strip()
-            if not raw_email:
-                continue
-            remote_by_email[raw_email.lower()] = (raw_email, remote_user)
+    email_panels: dict[str, set[str]] = {}
+    for panel_key, snap in snapshots.items():
+        for user in snap["users"]:
+            email = _panel_email(user)
+            if email:
+                email_panels.setdefault(email, set()).add(panel_key)
 
-        keys_in_db = rw_repo.get_keys_for_host(host_name) or []
-        now = datetime.now()
+    keys_by_host: dict[str, list] = {}
+    known_emails: set[str] = set()
+    known_refs: set[str] = set()
+    for key in rw_repo.get_all_keys() or []:
+        host = rw_repo.normalize_host_name(key.get("host_name") or "")
+        keys_by_host.setdefault(host, []).append(key)
+        email = _key_email(key)
+        if email:
+            known_emails.add(email)
+        known_refs.update(_key_ref_keys(key))
 
-        for db_key in keys_in_db:
-            raw_email = (db_key.get('key_email') or db_key.get('email') or '').strip()
-            normalized_email = raw_email.lower()
-            if not raw_email:
-                continue
-
-            remote_entry = remote_by_email.pop(normalized_email, None)
-            remote_email = None
-            remote_user = None
-            if remote_entry:
-                remote_email, remote_user = remote_entry
-
-            expiry_raw = db_key.get('expiry_date') or db_key.get('expire_at')
-            try:
-                expiry_date = datetime.fromisoformat(str(expiry_raw)) if expiry_raw else None
-            except Exception:
+    now = datetime.now(timezone.utc)
+    squad_map = _squad_host_map(squads)
+    for panel_key, bucket in panels.items():
+        snap = snapshots.get(panel_key) or {"users": [], "complete": False}
+        by_email, by_ref = _index_panel_users(snap["users"])
+        seen_key_ids: set[int] = set()
+        for host in bucket["hosts"]:
+            for key in keys_by_host.get(host, []):
+                identity = _key_identity(key)
+                if identity is None or identity["key_id"] in seen_key_ids:
+                    continue
+                seen_key_ids.add(identity["key_id"])
                 try:
-                    expiry_date = datetime.fromisoformat(str(expiry_raw).replace('Z', '+00:00'))
+                    await _reconcile_panel_key(
+                        key,
+                        identity,
+                        host,
+                        by_email=by_email,
+                        by_ref=by_ref,
+                        email_panels=email_panels,
+                        panel_key=panel_key,
+                        complete=bool(snap["complete"]),
+                        now=now,
+                    )
                 except Exception:
-                    expiry_date = None
-
-            if expiry_date and expiry_date < now - timedelta(days=5):
-                logger.debug(
-                    "Scheduler: Ключ '%s' (host '%s') просрочен более 5 дней. Удаляю пользователя из Remnawave и БД.",
-                    raw_email,
-                    host_name,
-                )
-                try:
-                    await remnawave_api.delete_client_on_host(host_name, remote_email or raw_email)
-                except Exception as exc:
-                    logger.error(
-                        "Scheduler: Не удалось удалить пользователя '%s' из Remnawave: %s",
-                        raw_email,
-                        exc,
-                    )
-                if rw_repo.delete_key_by_email(raw_email):
-                    total_affected_records += 1
-                continue
-
-            if remote_user:
-                expire_value = remote_user.get('expireAt') or remote_user.get('expiryDate')
-                remote_dt = None
-                if expire_value:
-                    try:
-                        remote_dt = datetime.fromisoformat(str(expire_value).replace('Z', '+00:00'))
-                    except Exception:
-                        remote_dt = None
-                local_ms = int(expiry_date.timestamp() * 1000) if expiry_date else None
-                remote_ms = int(remote_dt.timestamp() * 1000) if remote_dt else None
-                subscription_url = remnawave_api.extract_subscription_url(remote_user)
-                local_subscription = db_key.get('subscription_url') or db_key.get('connection_string')
-
-                needs_update = False
-                if remote_ms is not None and local_ms is not None and abs(remote_ms - local_ms) > 1000:
-                    needs_update = True
-                if subscription_url and subscription_url != local_subscription:
-                    needs_update = True
-
-                if needs_update:
-                    if rw_repo.update_key_status_from_server(raw_email, remote_user):
-                        total_affected_records += 1
-                        logger.debug(
-                            "Scheduler: Обновлён ключ '%s' на основе данных Remnawave (host '%s').",
-                            raw_email,
-                            host_name,
-                        )
-            else:
-                logger.warning(
-                    "Scheduler: Ключ '%s' (host '%s') отсутствует в Remnawave. Помечаю как отсутствующий (не удаляю) в локальной БД.",
-                    raw_email,
-                    host_name,
-                )
-                if rw_repo.update_key_status_from_server(raw_email, None):
-                    total_affected_records += 1
-
-        if remote_by_email:
-            for normalized_email, (remote_email, remote_user) in remote_by_email.items():
-                import re
-
-                match = re.search(r"user(\d+)", remote_email)
-                user_id = int(match.group(1)) if match else None
-                if not user_id:
                     logger.warning(
-                        "Scheduler: Осиротевший пользователь '%s' в Remnawave не содержит user_id — пропускаю.",
-                        remote_email,
+                        "Scheduler: сверка key_id=%s не выполнена",
+                        identity["key_id"],
+                        exc_info=True,
                     )
-                    continue
-
-                if not rw_repo.get_user(user_id):
-                    logger.warning(
-                        "Scheduler: Осиротевший пользователь '%s' ссылается на несуществующего user_id=%s.",
-                        remote_email,
-                        user_id,
-                    )
-                    continue
-
-                if rw_repo.get_key_by_email(remote_email):
-                    continue
-
-                payload = dict(remote_user)
-                payload.setdefault('host_name', host_name)
-                payload.setdefault('squad_uuid', squad_uuid)
-                payload.setdefault('squadUuid', squad_uuid)
-
-                new_id = rw_repo.record_key_from_payload(
-                    user_id=user_id,
-                    payload=payload,
-                    host_name=host_name,
-                    description=payload.get('description'),
-                    tag=payload.get('tag'),
-                )
-                if new_id:
-                    total_affected_records += 1
-                    logger.info(
-                        "Scheduler: Привязал осиротевшего пользователя '%s' (host '%s') к user_id=%s как key_id=%s.",
-                        remote_email,
-                        host_name,
-                        user_id,
-                        new_id,
-                    )
-                else:
-                    logger.warning(
-                        "Scheduler: Не удалось привязать осиротевшего пользователя '%s' (host '%s').",
-                        remote_email,
-                        host_name,
-                    )
-
-    logger.debug(
-        "Scheduler: Синхронизация с Remnawave API завершена. Затронуто записей: %s.",
-        total_affected_records,
-    )
+        if not snap["complete"]:
+            continue
+        try:
+            _recover_orphans(
+                snap["users"],
+                by_email,
+                email_panels,
+                panel_key,
+                known_emails,
+                known_refs,
+                squad_map,
+                now,
+            )
+        except Exception:
+            logger.warning(
+                "Scheduler: восстановление осиротевших пользователей хоста '%s' не выполнено",
+                bucket["scan_host"],
+                exc_info=True,
+            )
+    logger.debug("Scheduler: Синхронизация с Remnawave API завершена.")
 
 
 async def _maybe_sync_keys_with_panels():

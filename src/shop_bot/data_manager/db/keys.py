@@ -38,6 +38,8 @@ __all__ = (
     "add_new_key",
     "_apply_key_updates",
     "update_key_fields",
+    "update_key_from_panel_if_unchanged",
+    "delete_key_by_id_if_unchanged",
     "apply_key_monthly_reset_fields",
     "backfill_monthly_traffic_reset_for_existing_keys",
     "backfill_monthly_traffic_reset_for_host",
@@ -590,6 +592,130 @@ def update_key_fields(
     if remote_access_state is not None:
         updates["remote_access_state"] = remote_access_state
     return _apply_key_updates(key_id, updates)
+
+
+def _panel_sync_identity_clause(
+    *,
+    expected_email: str,
+    expected_host_name: str,
+    expected_remnawave_user_uuid: str | None,
+    expected_expire_at: str | None,
+    expected_missing_from_server_at: str | None,
+) -> tuple[str, list[Any]]:
+    """Предикат «строка ключа не изменилась с момента чтения сверкой».
+
+    Имена колонок фиксированы. Значения только связанными параметрами.
+    `IS` отличает NULL от строки, поэтому пустое поле сравнивается как NULL.
+    """
+    clause = (
+        "email = ? COLLATE NOCASE AND TRIM(host_name) = TRIM(?) "
+        "AND remnawave_user_uuid IS ? AND expire_at IS ? AND missing_from_server_at IS ?"
+    )
+    params: list[Any] = [
+        expected_email,
+        expected_host_name,
+        expected_remnawave_user_uuid or None,
+        expected_expire_at or None,
+        expected_missing_from_server_at or None,
+    ]
+    return clause, params
+
+
+def update_key_from_panel_if_unchanged(
+    key_id: int,
+    *,
+    expected_email: str,
+    expected_host_name: str,
+    expected_remnawave_user_uuid: str | None,
+    expected_expire_at: str | None,
+    expected_missing_from_server_at: str | None,
+    remnawave_user_uuid: str | None = None,
+    short_uuid: str | None = None,
+    expire_at_ms: int | None = None,
+    subscription_url: str | None = None,
+    missing_from_server_at: Any = _UNSET,
+) -> bool | None:
+    """Записать поля сверки с панелью, только если идентичность ключа прежняя.
+
+    True — строка обновлена. False — ключ уже изменился, запись не делалась.
+    None — ошибка БД, тоже без записи.
+    """
+    updates: dict[str, Any] = {}
+    if remnawave_user_uuid is not None:
+        updates["remnawave_user_uuid"] = remnawave_user_uuid
+    if short_uuid is not None:
+        updates["short_uuid"] = short_uuid
+    if subscription_url is not None:
+        updates["subscription_url"] = subscription_url
+    if expire_at_ms is not None:
+        expire_str = _to_datetime_str(expire_at_ms)
+        if not expire_str:
+            return False
+        updates["expire_at"] = expire_str
+    if missing_from_server_at is not _UNSET:
+        updates["missing_from_server_at"] = missing_from_server_at
+    if not updates:
+        return False
+    updates["updated_at"] = _now_str()
+    identity_sql, identity_params = _panel_sync_identity_clause(
+        expected_email=expected_email,
+        expected_host_name=expected_host_name,
+        expected_remnawave_user_uuid=expected_remnawave_user_uuid,
+        expected_expire_at=expected_expire_at,
+        expected_missing_from_server_at=expected_missing_from_server_at,
+    )
+    columns = ", ".join(f"{column} = ?" for column in updates)
+    values = list(updates.values()) + [key_id, *identity_params]
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"UPDATE vpn_keys SET {columns} WHERE key_id = ? AND {identity_sql}",
+                tuple(values),
+            )
+            return cursor.rowcount > 0
+    except sqlite3.Error as e:
+        logging.error("Failed to update key %s from panel sync: %s", key_id, e)
+        return None
+
+
+def delete_key_by_id_if_unchanged(
+    key_id: int,
+    *,
+    expected_email: str,
+    expected_host_name: str,
+    expected_remnawave_user_uuid: str | None,
+    expected_expire_at: str | None,
+    expected_missing_from_server_at: str | None,
+) -> bool | None:
+    """Удалить ключ и связанные строки, только если идентичность с чтения не изменилась.
+
+    Связанные строки удаляются после успешного удаления самого ключа и в той же
+    транзакции. True — удалён. False — строка уже другая. None — ошибка БД.
+    """
+    identity_sql, identity_params = _panel_sync_identity_clause(
+        expected_email=expected_email,
+        expected_host_name=expected_host_name,
+        expected_remnawave_user_uuid=expected_remnawave_user_uuid,
+        expected_expire_at=expected_expire_at,
+        expected_missing_from_server_at=expected_missing_from_server_at,
+    )
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"DELETE FROM vpn_keys WHERE key_id = ? AND {identity_sql}",
+                (key_id, *identity_params),
+            )
+            if cursor.rowcount <= 0:
+                return False
+            cursor.execute("DELETE FROM user_gifts WHERE key_id = ? AND is_activated = 0", (key_id,))
+            cursor.execute("DELETE FROM key_node_usage_snapshots WHERE key_id = ?", (key_id,))
+            cursor.execute("DELETE FROM key_lte_state WHERE key_id = ?", (key_id,))
+            return True
+    except sqlite3.Error as e:
+        logging.error("Failed to delete unchanged key %s: %s", key_id, e)
+        return None
 
 
 def apply_key_monthly_reset_fields(
