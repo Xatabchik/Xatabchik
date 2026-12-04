@@ -996,7 +996,8 @@ async def list_users(
     size: int | None = None,
     *,
     max_pages: int = 100000,
-) -> list[dict[str, Any]]:
+    return_completeness: bool = False,
+) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], bool]:
     """List users from Remnawave.
 
     IMPORTANT:
@@ -1010,9 +1011,11 @@ async def list_users(
         squad_uuid: If provided, request users for this squad (server-side) and also apply a defensive filter.
         size: Подсказка размера страницы. Если None — параметр size не отправляется, используется дефолт панели.
         max_pages: Страховочный лимит числа запросов/страниц (на случай, если API отдаёт бесконечную ленту).
+        return_completeness: вместе со списком вернуть, удалось ли дочитать снимок до короткой страницы.
+            Без флага возвращается прежний список.
 
     Returns:
-        A list of user dicts.
+        Список пользователей. При return_completeness — пара (список, снимок полный).
     """
 
     def _extract_users_from_payload(payload: Any) -> list[dict[str, Any]]:
@@ -1069,6 +1072,13 @@ async def list_users(
 
     all_users: list[dict[str, Any]] = []
     seen: set[str] = set()
+    snapshot_complete = False
+    saw_short_tail = False
+
+    def _finish(complete: bool):
+        if return_completeness:
+            return all_users, complete
+        return all_users
 
     def _uid(u: dict[str, Any]) -> str:
         return str(u.get("uuid") or u.get("id") or u.get("email") or u.get("accountEmail") or "")
@@ -1094,7 +1104,7 @@ async def list_users(
     _append_new(first_page_users)
 
     if first_len <= 0:
-        return all_users
+        return _finish(True)
 
     # If size wasn't provided, we infer the page size from the first page.
     if page_size is None:
@@ -1102,7 +1112,7 @@ async def list_users(
 
     # If it clearly fits in one page — return (works reliably only when size is known)
     if size is not None and first_len < page_size:
-        return all_users
+        return _finish(True)
 
     # 2) Try to detect pagination style: 0-based (page=1 is second page) or 1-based (page=2 is second page)
     #    If pagination params are ignored, the second request will return duplicates; we detect that.
@@ -1110,16 +1120,20 @@ async def list_users(
 
     async def _try_paged(start_page: int) -> bool:
         """Return True if paging seems to work (we got new users)."""
+        nonlocal snapshot_complete, saw_short_tail
         params = dict(base_params)
         params[page_param] = start_page
-        users, _len = await _fetch(params)
+        users, page_len = await _fetch(params)
         added = _append_new(users)
         if added <= 0:
+            if page_len < page_size:
+                saw_short_tail = True
             return False
 
         # Continue paging
         current_page = start_page + 1
         pages_done = 2  # first page + one paged request
+        clean = False
         while pages_done < max_pages:
             params = dict(base_params)
             params[page_param] = current_page
@@ -1127,10 +1141,12 @@ async def list_users(
             added2 = _append_new(users)
             pages_done += 1
             if page_len < page_size:
+                clean = True
                 break
             if added2 <= 0:
                 break
             current_page += 1
+        snapshot_complete = clean
         return True
 
     paged_ok = False
@@ -1141,7 +1157,7 @@ async def list_users(
         paged_ok = await _try_paged(2)
 
     if paged_ok:
-        return all_users
+        return _finish(snapshot_complete)
 
     # 3) Fallback: try offset-style pagination (offset/skip/from). Different deployments use different names.
     offset_param_candidates = ("offset", "skip", "from")
@@ -1151,11 +1167,14 @@ async def list_users(
         users, page_len = await _fetch(params)
         added = _append_new(users)
         if added <= 0:
+            if page_len < page_size:
+                saw_short_tail = True
             continue
 
         # Continue offset paging
         offset = page_size * 2
         pages_done = 2
+        clean = False
         while pages_done < max_pages:
             params = dict(base_params)
             params[offset_param] = offset
@@ -1163,20 +1182,26 @@ async def list_users(
             added2 = _append_new(users)
             pages_done += 1
             if page_len < page_size:
+                clean = True
                 break
             if added2 <= 0:
                 break
             offset += page_size
-        return all_users
+        return _finish(clean)
 
     # Pagination seems unsupported/ignored; return what we have (first page).
-    logger.warning(
-        "Remnawave[%s]: /api/users выглядит как ограниченный список (>= %s записей), "
-        "но пагинация не сработала. Возвращаю только первую страницу.",
-        host_name,
-        page_size,
-    )
-    return all_users
+    # Короткая пустая следующая страница доказывает конец списка. Полный повтор
+    # той же страницы — нет: удалять ключи по такому снимку нельзя.
+    if not saw_short_tail:
+        logger.warning(
+            "Remnawave[%s]: /api/users выглядит как ограниченный список (>= %s записей), "
+            "но пагинация не сработала. Возвращаю только первую страницу.",
+            host_name,
+            page_size,
+        )
+    return _finish(saw_short_tail)
+
+
 async def delete_user(user_uuid: str) -> bool:
     """Глобальный вариант (устарел): удаление без привязки к хосту.
     Сохраняется для обратной совместимости, но предпочтительно использовать host-specific путь ниже.
