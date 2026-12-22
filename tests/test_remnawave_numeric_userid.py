@@ -105,6 +105,51 @@ def test_get_user_by_uuid_v3_nan_is_not_an_error(monkeypatch):
     assert calls == [f"/api/users/{PANEL_UUID}"]
 
 
+def test_uuid_path_is_not_retried_after_v3_nan(monkeypatch):
+    """После первого 400 NaN хост помечается как 3.x: UUID в {userId} больше не шлём."""
+    transport, calls = _v3_transport()
+    monkeypatch.setattr(api, "_request_for_host", transport)
+
+    first = asyncio.run(api.lookup_panel_user(PANEL_UUID, email=EMAIL, host_name="test-host"))
+    assert first["id"] == 42
+    assert [c[0] for c in calls].count(f"/api/users/{PANEL_UUID}") == 1
+    assert api.uuid_path_rejected("test-host") is True
+
+    calls.clear()
+    second = asyncio.run(api.lookup_panel_user(PANEL_UUID, email=EMAIL, host_name="test-host"))
+    assert second["id"] == 42
+    paths = [c[0] for c in calls]
+    assert f"/api/users/{PANEL_UUID}" not in paths
+    assert any("/by-username/" in p for p in paths)
+
+    calls.clear()
+    devices = asyncio.run(
+        api.get_hwid_devices_for_user(PANEL_UUID, host_name="test-host", email=EMAIL)
+    )
+    assert devices == [{"hwid": "dev-1"}]
+    paths = [c[0] for c in calls]
+    assert f"/api/hwid/devices/{PANEL_UUID}" not in paths
+    assert f"/api/hwid/devices/{PANEL_USER_ID}" in paths
+
+
+def test_uuid_path_memo_is_per_host(monkeypatch):
+    transport, calls = _v3_transport()
+    monkeypatch.setattr(api, "_request_for_host", transport)
+    asyncio.run(api.get_user_by_uuid(PANEL_UUID, host_name="test-host"))
+    assert api.uuid_path_rejected("test-host") is True
+    assert api.uuid_path_rejected("other-host") is False
+    assert api.uuid_path_rejected(None) is False
+
+    async def v2_transport(host_name, method, path, **kw):
+        calls.append((path, kw.get("expected_status")))
+        assert host_name == "other-host"
+        return _Resp({"response": {"uuid": PANEL_UUID}}, 200)
+
+    monkeypatch.setattr(api, "_request_for_host", v2_transport)
+    user = asyncio.run(api.get_user_by_uuid(PANEL_UUID, host_name="other-host"))
+    assert user["uuid"] == PANEL_UUID
+
+
 def test_get_user_by_uuid_v2_still_works(monkeypatch):
     async def transport(host_name, method, path, **kw):
         assert path == f"/api/users/{PANEL_UUID}"

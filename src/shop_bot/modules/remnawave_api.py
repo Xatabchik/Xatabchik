@@ -461,6 +461,38 @@ def panel_user_ref_from_payload(user: dict[str, Any] | None) -> str:
     ).strip()
 
 
+# Хосты (ключ — имя хоста, "" для инстанса по умолчанию), где `{userId}` в пути уже
+# ответил 400 NaN на UUID: панель 3.x, повторный запрос с UUID бессмыслен и только
+# засоряет лог панели ZodValidationException при каждом открытии списка ключей.
+_uuid_path_rejected_hosts: set[str] = set()
+
+
+def _host_memo_key(host_name: str | None) -> str:
+    return str(host_name or "").strip().lower()
+
+
+def uuid_path_rejected(host_name: str | None = None) -> bool:
+    """Известно ли, что хост не принимает UUID в сегменте `{userId}` (3.x)."""
+    return _host_memo_key(host_name) in _uuid_path_rejected_hosts
+
+
+def _remember_uuid_path_rejected(host_name: str | None) -> None:
+    key = _host_memo_key(host_name)
+    if key in _uuid_path_rejected_hosts:
+        return
+    _uuid_path_rejected_hosts.add(key)
+    logger.info(
+        "Remnawave: хост '%s' не принимает UUID в /api/users/{userId} (3.x) — "
+        "дальше ищем пользователя по username/short-uuid/числовому id",
+        key or "<default>",
+    )
+
+
+def reset_uuid_path_memo() -> None:
+    """Сбросить память о хостах 3.x (для тестов и смены панели)."""
+    _uuid_path_rejected_hosts.clear()
+
+
 def _panel_user_get_path(user_ref: str) -> tuple[str, tuple[int, ...]]:
     """Путь GET пользователя и допустимые статусы (3.x ждёт число, UUID даёт 400 NaN)."""
     stored = (user_ref or "").strip()
@@ -538,11 +570,16 @@ async def get_user_by_uuid(user_uuid: str, *, host_name: str | None = None) -> d
     stored = (user_uuid or "").strip()
     if not stored:
         return None
+    is_uuid = _classify_panel_user_ref(stored) == "uuid"
+    if is_uuid and uuid_path_rejected(host_name):
+        return None
     path, expected = _panel_user_get_path(stored)
     if host_name:
         response = await _request_for_host(host_name, "GET", path, expected_status=expected)
     else:
         response = await _request("GET", path, expected_status=expected)
+    if is_uuid and response.status_code == 400:
+        _remember_uuid_path_rejected(host_name)
     if response.status_code != 200:
         return None
     return _extract_user_from_api_payload(response.json())
@@ -590,24 +627,39 @@ async def panel_user_exists(
     False только после 404 на поддерживаемом lookup (id / shortUuid / username)
     либо 404 UUID на 2.x — никогда из одного 404 by-email.
     """
+    exists, _user = await panel_user_state(user_ref=user_ref, email=email, host_name=host_name)
+    return exists
+
+
+async def panel_user_state(
+    *,
+    user_ref: str | None = None,
+    email: str | None = None,
+    host_name: str | None = None,
+) -> tuple[bool | None, dict[str, Any] | None]:
+    """То же, что panel_user_exists, но вместе с найденным payload пользователя.
+
+    Payload нужен вызывающему, чтобы переписать в БД устаревший UUID 2.x на
+    актуальный числовой id 3.x и больше не ходить в панель по UUID.
+    """
     try:
         found = await lookup_panel_user(user_ref, email=email, host_name=host_name)
         if found:
-            return True
+            return True, found
         stored = (user_ref or "").strip()
         kind = _classify_panel_user_ref(stored)
         if _username_from_email(email):
             # lookup уже сходил в by-username и получил 404 — на 3.x это «нет пользователя».
-            return False
+            return False, None
         if kind in ("id", "short"):
-            return False
+            return False, None
         # UUID без email: 400 на 3.x ≠ удаление; 404 на 2.x тоже None без статуса.
         # Без поддерживаемого lookup не удаляем локальный ключ.
-        return None
+        return None, None
     except RemnawaveAPIError:
-        return None
+        return None, None
     except Exception:
-        return None
+        return None, None
 
 
 def _extract_hwid_devices_payload(payload: Any) -> Any:
@@ -625,10 +677,15 @@ async def _get_hwid_devices_by_ref(user_ref: str, *, host_name: str | None = Non
     path, expected = _panel_hwid_devices_path(user_ref)
     if not path:
         return 0, None
+    is_uuid = _classify_panel_user_ref(user_ref) == "uuid"
+    if is_uuid and uuid_path_rejected(host_name):
+        return 400, None
     if host_name:
         response = await _request_for_host(host_name, "GET", path, expected_status=expected)
     else:
         response = await _request("GET", path, expected_status=expected)
+    if is_uuid and response.status_code == 400:
+        _remember_uuid_path_rejected(host_name)
     if response.status_code != 200:
         return response.status_code, None
     return response.status_code, _extract_hwid_devices_payload(response.json())
