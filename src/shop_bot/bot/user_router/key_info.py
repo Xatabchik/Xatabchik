@@ -58,6 +58,58 @@ async def _remnawave_key_exists(key_data: dict) -> bool | None:
         return None
 
 
+async def _panel_user_state_for_key(key_data: dict) -> tuple[bool | None, dict | None]:
+    """То же, что _remnawave_key_exists, плюс payload найденного пользователя панели."""
+    try:
+        return await remnawave_api.panel_user_state(
+            user_ref=key_data.get('remnawave_user_uuid') or key_data.get('xui_client_uuid'),
+            email=key_data.get('key_email') or key_data.get('email'),
+            host_name=key_data.get('host_name'),
+        )
+    except Exception:
+        return None, None
+
+
+def _refresh_panel_ref(key: dict, user_payload: dict | None) -> None:
+    """Переписать устаревший UUID 2.x на числовой id 3.x, если панель отдала пользователя.
+
+    Иначе каждое открытие списка ключей шлёт GET /api/users/{uuid}, и панель 3.x
+    пишет в лог ZodValidationException «expected number, received NaN». Запись
+    идёт только при совпадении email и только если строка ключа не изменилась.
+    """
+    if not isinstance(user_payload, dict):
+        return
+    try:
+        key_id = int(key.get("key_id") or 0)
+    except (TypeError, ValueError):
+        return
+    if not key_id:
+        return
+    stored_ref = str(key.get("remnawave_user_uuid") or "").strip()
+    new_ref = remnawave_api.panel_user_ref_from_payload(user_payload).strip()
+    if not new_ref or new_ref == stored_ref or not new_ref.isdigit():
+        return
+    local_email = str(key.get("key_email") or key.get("email") or "").strip().lower()
+    remote_email = str(user_payload.get("email") or user_payload.get("accountEmail") or "").strip().lower()
+    if not local_email or remote_email != local_email:
+        return
+    host_name = str(key.get("host_name") or "").strip()
+    if not host_name:
+        return
+    try:
+        database.update_key_from_panel_if_unchanged(
+            key_id,
+            expected_email=local_email,
+            expected_host_name=host_name,
+            expected_remnawave_user_uuid=stored_ref or None,
+            expected_expire_at=str(key.get("expire_at") or key.get("expiry_date") or "").strip() or None,
+            expected_missing_from_server_at=str(key.get("missing_from_server_at") or "").strip() or None,
+            remnawave_user_uuid=new_ref,
+        )
+    except Exception:
+        pass
+
+
 
 
 def _extract_connected_devices(user_payload: dict | None) -> int:
@@ -658,8 +710,8 @@ async def sync_user_keys_with_remnawave(user_id: int) -> int:
             return None
 
     async def _check(key: dict):
-        exists = await _remnawave_key_exists(key)
-        return key, exists
+        exists, user_payload = await _panel_user_state_for_key(key)
+        return key, exists, user_payload
 
     tasks = [_check(k) for k in keys]
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -668,10 +720,13 @@ async def sync_user_keys_with_remnawave(user_id: int) -> int:
     for item in results:
         if isinstance(item, Exception):
             continue
-        key, exists = item
+        key, exists, user_payload = item
         key_id = key.get("key_id")
         if not key_id:
             continue
+
+        if exists is True:
+            _refresh_panel_ref(key, user_payload)
 
         # exists: True / False / None (None => API error; ничего не делаем)
         if exists is False:
