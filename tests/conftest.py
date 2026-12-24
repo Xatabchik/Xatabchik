@@ -47,6 +47,11 @@ def reset_rate_limiters():
         handlers._EMAIL_AUTH_HITS.clear()
         handlers._SUPPORT_HITS.clear()
         handlers._SUPPORT_LAST.clear()
+    # Память «хост 3.x не принимает UUID» тоже процессная: без сброса тест,
+    # ожидающий запрос по UUID, зависит от того, что успели вызвать соседи.
+    remnawave_api = sys.modules.get("shop_bot.modules.remnawave_api")
+    if remnawave_api is not None:
+        remnawave_api.reset_uuid_path_memo()
     yield
 
 
