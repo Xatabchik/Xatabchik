@@ -1,0 +1,145 @@
+<div id="site-home-links" class="site-home-links">
+    <button type="button" class="site-home-tile" data-site-hash="subscriptions">
+        <span class="material-symbols-rounded">key</span>
+        <span>Подписки</span>
+    </button>
+    <button type="button" class="site-home-tile" data-site-hash="gifts">
+        <span class="material-symbols-rounded">card_giftcard</span>
+        <span>Подарки</span>
+    </button>
+    <button type="button" class="site-home-tile" data-site-hash="notifications">
+        <span class="material-symbols-rounded">info</span>
+        <span>Уведомления</span>
+        <b id="site-home-notification-badge" class="site-notification-badge" hidden></b>
+    </button>
+    <button type="button" class="site-home-tile" data-site-hash="settings">
+        <span class="material-symbols-rounded">settings</span>
+        <span>Настройки</span>
+    </button>
+    <a class="site-home-tile" href="/">
+        <span class="material-symbols-rounded">public</span>
+        <span>На сайт</span>
+    </a>
+</div>
+
+<div id="notifications-page" class="site-cabinet-page" hidden>
+    <header class="site-cabinet-head">
+        <button type="button" class="site-cabinet-back" data-site-hash="">
+            <span class="material-symbols-rounded">arrow_back</span>
+        </button>
+        <h1>Уведомления</h1>
+        <span class="site-cabinet-head-spacer"></span>
+    </header>
+    <main class="site-cabinet-main">
+        <button type="button" id="site-notifications-read-all" class="site-cabinet-secondary">
+            <span class="material-symbols-rounded">check</span>
+            Отметить прочитанными
+        </button>
+        <div id="site-notifications-status" class="site-cabinet-muted">Загрузка...</div>
+        <div id="site-notifications-list" class="site-cabinet-list"></div>
+    </main>
+</div>
+
+<div id="gifts-page" class="site-cabinet-page" hidden>
+    <header class="site-cabinet-head">
+        <button type="button" class="site-cabinet-back" data-site-hash="">
+            <span class="material-symbols-rounded">arrow_back</span>
+        </button>
+        <h1>Подарки</h1>
+        <span class="site-cabinet-head-spacer"></span>
+    </header>
+    <main class="site-cabinet-main">
+        <section class="site-settings-card glass-card">
+            <p class="site-cabinet-muted">Купите подписку в подарок и отправьте ссылку. Получатель активирует её в один клик.</p>
+            <button type="button" id="site-gift-buy" class="site-cabinet-primary">
+                <span class="material-symbols-rounded">card_giftcard</span>
+                Подарить подписку
+            </button>
+            <button type="button" id="site-gift-other-pay" class="site-cabinet-secondary">Другие способы оплаты</button>
+        </section>
+        <div id="site-gifts-status" class="site-cabinet-muted">Загрузка...</div>
+        <div id="site-gifts-list" class="site-cabinet-list"></div>
+    </main>
+</div>
+
+<div id="settings-page" class="site-cabinet-page" hidden>
+    <header class="site-cabinet-head">
+        <button type="button" class="site-cabinet-back" data-site-hash="">
+            <span class="material-symbols-rounded">arrow_back</span>
+        </button>
+        <h1>Настройки</h1>
+        <span class="site-cabinet-head-spacer"></span>
+    </header>
+    <main class="site-cabinet-main">
+        <section class="site-settings-card glass-card">
+            <strong>Контакты</strong>
+            <div class="site-settings-row">
+                <div>
+                    <p class="site-cabinet-muted">Email</p>
+                    <strong id="site-settings-email">Загрузка...</strong>
+                </div>
+                <button type="button" id="site-settings-profile" class="site-cabinet-secondary">Изменить</button>
+            </div>
+            <div class="site-settings-row">
+                <div>
+                    <p class="site-cabinet-muted">Telegram</p>
+                    <strong id="site-settings-telegram">Загрузка...</strong>
+                </div>
+            </div>
+        </section>
+        <section class="site-settings-card glass-card" id="site-settings-password-card" hidden>
+            <strong>Пароль</strong>
+            <form id="site-settings-password" class="site-settings-form">
+                <label>Текущий пароль
+                    <input type="password" name="current_password" autocomplete="current-password" required>
+                </label>
+                <label>Новый пароль
+                    <input type="password" name="new_password" autocomplete="new-password" minlength="5" required>
+                </label>
+                <label>Повторите пароль
+                    <input type="password" name="confirm_password" autocomplete="new-password" minlength="5" required>
+                </label>
+                <button type="submit" class="site-cabinet-primary">Обновить пароль</button>
+            </form>
+        </section>
+        <section class="site-settings-card glass-card">
+            <div class="site-settings-row">
+                <div>
+                    <strong>Напоминания об окончании</strong>
+                    <p class="site-cabinet-muted">Сообщения в боте, когда срок ключа подходит к концу.</p>
+                </div>
+                <button type="button" id="site-expiry-toggle" class="site-switch" aria-pressed="true">
+                    <span></span>
+                </button>
+            </div>
+        </section>
+        <section class="site-settings-card glass-card">
+            <div class="site-settings-row">
+                <div>
+                    <strong>Безопасность</strong>
+                    <p class="site-cabinet-muted">Завершить другие сессии. Этот браузер остаётся в кабинете.</p>
+                </div>
+            </div>
+            <button type="button" id="site-close-sessions" class="site-cabinet-secondary site-settings-wide">Завершить</button>
+        </section>
+        <section class="site-settings-card glass-card">
+            <div class="site-settings-row">
+                <div>
+                    <strong>Поддержка</strong>
+                    <p class="site-cabinet-muted">Поможем с подключением и оплатой.</p>
+                </div>
+                <button type="button" class="site-cabinet-secondary" data-site-hash="support">Написать</button>
+            </div>
+        </section>
+        <section class="site-settings-card glass-card">
+            <div class="site-settings-row">
+                <div>
+                    <strong>Промокод</strong>
+                    <p class="site-cabinet-muted">Скидка применяется при покупке или продлении ключа.</p>
+                </div>
+                <button type="button" id="site-settings-promo" class="site-cabinet-secondary">Ввести промокод</button>
+            </div>
+        </section>
+        <button type="button" id="site-settings-logout" class="site-cabinet-danger">Выйти</button>
+    </main>
+</div>

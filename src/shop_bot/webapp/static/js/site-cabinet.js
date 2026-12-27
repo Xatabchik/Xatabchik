@@ -1,0 +1,551 @@
+/* Website cabinet sections transferred from the public-site cabinet. */
+(function () {
+    if (!document.body.classList.contains('website-cabinet')) return;
+
+    const SITE_HASHES = ['notifications', 'gifts', 'settings'];
+    const MINI_PAGES = [
+        'home-page', 'keys-page', 'finance-page', 'referral-page',
+        'purchase-page', 'renew-page', 'setup-page', 'support-page',
+    ];
+    const NAV_BY_HASH = {
+        notifications: 'nav-notifications',
+        gifts: 'nav-gifts',
+        settings: 'nav-settings',
+        pro: 'nav-settings',
+        bay: 'nav-buy',
+        rebay: 'nav-renew',
+        setup: 'nav-setup',
+        subscriptions: 'nav-keys',
+        keys: 'nav-keys',
+        earn: 'nav-referral',
+        ref: 'nav-referral',
+        referral: 'nav-referral',
+    };
+    const GIFT_STATUS = {
+        ready: 'Готов к отправке',
+        issuing: 'Активируется',
+        activated: 'Активирован',
+        cancelled: 'Отменён',
+    };
+    const EMAIL_ONLY_ID = 999000000000;
+
+    let giftPlans = [];
+    let notificationItems = [];
+    let hasActiveKeys = true;
+
+    function hashName() {
+        return (window.location.hash || '').replace('#', '');
+    }
+
+    function go(hash) {
+        window.location.hash = hash || '';
+    }
+
+    function hideMiniPages() {
+        MINI_PAGES.forEach((id) => {
+            const page = document.getElementById(id);
+            if (page) page.style.display = 'none';
+        });
+    }
+
+    function hideSitePages() {
+        SITE_HASHES.forEach((name) => {
+            const page = document.getElementById(name + '-page');
+            if (page) page.hidden = true;
+        });
+    }
+
+    function markNav(activeId) {
+        document.querySelectorAll('#bottom-nav .nav-tab').forEach((btn) => {
+            btn.classList.remove('text-primary');
+            btn.classList.add('text-gray-500');
+        });
+        const active = activeId && document.getElementById(activeId);
+        if (active) {
+            active.classList.remove('text-gray-500');
+            active.classList.add('text-primary');
+        }
+    }
+
+    function showMiniPage(id, navId) {
+        hideSitePages();
+        hideMiniPages();
+        const page = document.getElementById(id);
+        if (page) page.style.display = 'flex';
+        const nav = document.getElementById('bottom-nav');
+        if (nav) nav.style.display = 'flex';
+        markNav(navId);
+        if (id === 'keys-page' && typeof window._loadKeysPage === 'function') window._loadKeysPage();
+        if (id === 'referral-page' && typeof window._loadReferralPage === 'function') window._loadReferralPage();
+    }
+
+    function showSitePage(name) {
+        hideMiniPages();
+        hideSitePages();
+        const page = document.getElementById(name + '-page');
+        if (page) page.hidden = false;
+        const nav = document.getElementById('bottom-nav');
+        if (nav) nav.style.display = 'flex';
+        markNav(NAV_BY_HASH[name]);
+        if (name === 'notifications') loadNotifications();
+        if (name === 'gifts') loadGifts();
+        if (name === 'settings') loadSettings();
+    }
+
+    function applySiteHash() {
+        const hash = hashName();
+        if (hash === 'pro' || hash === 'settings') {
+            showSitePage('settings');
+            return;
+        }
+        if (SITE_HASHES.includes(hash)) {
+            showSitePage(hash);
+            return;
+        }
+        hideSitePages();
+        if (hash === 'subscriptions') {
+            showMiniPage('keys-page', 'nav-keys');
+            return;
+        }
+        if (hash === 'earn' || hash === 'ref') {
+            showMiniPage('referral-page', 'nav-referral');
+            return;
+        }
+        if (!hasActiveKeys && (hash === 'rebay' || hash === 'setup')) {
+            go('');
+            return;
+        }
+        if (NAV_BY_HASH[hash] && window.matchMedia('(min-width: 900px)').matches) {
+            markNav(NAV_BY_HASH[hash]);
+        }
+    }
+
+    function formatWhen(value) {
+        if (!value) return '';
+        const date = new Date(String(value).replace(' ', 'T'));
+        if (Number.isNaN(date.getTime())) return String(value);
+        return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function note(text) {
+        if (typeof showNotification === 'function') showNotification(text, 'error');
+    }
+
+    function okNote(text) {
+        if (typeof showNotification === 'function') showNotification(text, 'success');
+    }
+
+    function readKey() {
+        return 'xatab-notifications-read-' + (window.RENDERED_USER_ID || 'account');
+    }
+
+    function readIds() {
+        try {
+            return new Set(JSON.parse(localStorage.getItem(readKey()) || '[]'));
+        } catch (error) {
+            return new Set();
+        }
+    }
+
+    function setBadge(count) {
+        ['site-notification-badge', 'site-home-notification-badge'].forEach((id) => {
+            const badge = document.getElementById(id);
+            if (!badge) return;
+            badge.hidden = !count;
+            badge.textContent = count > 9 ? '9+' : String(count);
+        });
+    }
+
+    function renderNotificationRows() {
+        const status = document.getElementById('site-notifications-status');
+        const list = document.getElementById('site-notifications-list');
+        if (!status || !list) return;
+        const read = readIds();
+        list.replaceChildren();
+        if (!notificationItems.length) {
+            status.textContent = 'Пока нет уведомлений';
+            setBadge(0);
+            return;
+        }
+        status.textContent = '';
+        notificationItems.forEach((item) => {
+            const card = document.createElement('article');
+            card.className = 'site-cabinet-card glass-card' + (read.has(item.id) ? '' : ' is-unread');
+            if (!read.has(item.id)) {
+                const mark = document.createElement('span');
+                mark.className = 'site-notification-new';
+                mark.textContent = 'Новое';
+                card.append(mark);
+            }
+            const head = document.createElement('strong');
+            head.textContent = item.title || 'Уведомление';
+            const body = document.createElement('p');
+            body.textContent = item.message || '';
+            card.append(head, body);
+            if (item.created_at) {
+                const time = document.createElement('time');
+                time.textContent = formatWhen(item.created_at);
+                card.append(time);
+            }
+            list.append(card);
+        });
+        setBadge(notificationItems.filter((item) => !read.has(item.id)).length);
+    }
+
+    async function loadNotifications() {
+        const status = document.getElementById('site-notifications-status');
+        const list = document.getElementById('site-notifications-list');
+        if (!status || !list) return;
+        status.textContent = 'Загрузка...';
+        list.replaceChildren();
+        try {
+            const response = await window.apiFetch('/api/site/notifications');
+            if (response.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+            const data = await response.json();
+            notificationItems = data.notifications || [];
+            renderNotificationRows();
+        } catch (error) {
+            status.textContent = 'Не удалось загрузить уведомления';
+        }
+    }
+
+    function safeLink(link) {
+        if (!link) return '';
+        try {
+            const url = new URL(link, window.location.origin);
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+            if (!url.pathname.startsWith('/gift/')) return '';
+            return url.href;
+        } catch (error) {
+            return '';
+        }
+    }
+
+    function renderGiftCheckout() {
+        const buy = document.getElementById('site-gift-buy');
+        if (!buy || !giftPlans.length) return;
+        const form = document.createElement('form');
+        form.id = 'site-gift-checkout';
+        form.className = 'site-settings-form';
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', 'Тариф подарка');
+        giftPlans.forEach((plan, index) => {
+            const option = document.createElement('option');
+            option.value = String(index);
+            const price = Number(plan.price);
+            const priceText = Number.isFinite(price)
+                ? price.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')
+                : String(plan.price);
+            option.textContent = plan.host + ' · ' + plan.name + ' — ' + priceText + ' ₽';
+            select.append(option);
+        });
+        const submit = document.createElement('button');
+        submit.type = 'submit';
+        submit.className = 'site-cabinet-primary';
+        submit.textContent = 'Купить с баланса';
+        const message = document.createElement('p');
+        message.className = 'site-cabinet-muted';
+        message.setAttribute('role', 'status');
+        form.append(select, submit, message);
+        buy.replaceWith(form);
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const plan = giftPlans[Number(select.value)];
+            if (!plan) return;
+            submit.disabled = true;
+            select.disabled = true;
+            message.textContent = '';
+            try {
+                const response = await window.apiFetch('/api/create-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        plan_id: plan.id,
+                        host_name: plan.host,
+                        action: 'gift',
+                        payment_method: 'pay_balance',
+                        token: window.getAuthToken() || '',
+                    }),
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) {
+                    throw new Error(result.error || (typeof result.detail === 'string' ? result.detail : 'Не удалось оформить подарок'));
+                }
+                if (result.payment_url) {
+                    window.location.href = result.payment_url;
+                    return;
+                }
+                okNote('Подарок оформлен');
+                await loadGifts();
+            } catch (error) {
+                message.textContent = error.message || 'Не удалось оформить подарок';
+                submit.disabled = false;
+                select.disabled = false;
+            }
+        });
+    }
+
+    async function loadGifts() {
+        const status = document.getElementById('site-gifts-status');
+        const list = document.getElementById('site-gifts-list');
+        const checkout = document.getElementById('site-gift-checkout');
+        if (checkout) {
+            const restored = document.createElement('button');
+            restored.type = 'button';
+            restored.id = 'site-gift-buy';
+            restored.className = 'site-cabinet-primary';
+            restored.innerHTML = '<span class="material-symbols-rounded">card_giftcard</span> Подарить подписку';
+            checkout.replaceWith(restored);
+        }
+        const buy = document.getElementById('site-gift-buy');
+        if (!status || !list) return;
+        status.textContent = 'Загрузка...';
+        list.replaceChildren();
+        try {
+            const response = await window.apiFetch('/api/site/gifts');
+            if (response.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+            const data = await response.json();
+            giftPlans = data.plans || [];
+            if (buy) buy.disabled = !giftPlans.length;
+            const gifts = data.gifts || [];
+            if (!gifts.length) {
+                status.textContent = 'Пока вы не отправляли подарков';
+                return;
+            }
+            status.textContent = '';
+            gifts.forEach((gift) => {
+                const item = document.createElement('article');
+                item.className = 'site-cabinet-card glass-card';
+                const head = document.createElement('strong');
+                head.textContent = gift.plan_name || 'Подарок';
+                const body = document.createElement('p');
+                const days = gift.days ? gift.days + ' дн.' : '';
+                body.textContent = [days, formatWhen(gift.created_at)].filter(Boolean).join(' · ');
+                const state = document.createElement('p');
+                state.textContent = GIFT_STATUS[gift.status] || gift.status || '';
+                item.append(head, body, state);
+                const link = safeLink(gift.link);
+                if (link) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'site-cabinet-secondary';
+                    button.textContent = 'Скопировать ссылку';
+                    button.addEventListener('click', async () => {
+                        try {
+                            await navigator.clipboard.writeText(link);
+                            okNote('Ссылка на подарок скопирована');
+                        } catch (error) {
+                            note('Не удалось скопировать ссылку');
+                        }
+                    });
+                    item.append(button);
+                }
+                list.append(item);
+            });
+        } catch (error) {
+            status.textContent = 'Не удалось загрузить подарки';
+        }
+    }
+
+    function setSwitch(enabled) {
+        const toggle = document.getElementById('site-expiry-toggle');
+        if (!toggle) return;
+        toggle.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        toggle.classList.toggle('is-on', !!enabled);
+    }
+
+    async function loadSettings() {
+        const email = document.getElementById('site-settings-email');
+        const telegram = document.getElementById('site-settings-telegram');
+        const passwordCard = document.getElementById('site-settings-password-card');
+        const userId = Number(window.RENDERED_USER_ID || 0);
+        if (telegram) telegram.textContent = userId > 0 && userId < EMAIL_ONLY_ID ? 'Привязан' : 'Не привязан';
+        try {
+            const profile = await window.apiFetch('/api/user/profile-info', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: window.getAuthToken() }),
+            });
+            const info = await profile.json();
+            if (email) {
+                email.textContent = info.has_email_auth
+                    ? (info.auth_email || 'Почта указана')
+                    : 'Не указан';
+            }
+            if (passwordCard) passwordCard.hidden = !info.has_email_auth;
+            const profileBtn = document.getElementById('site-settings-profile');
+            if (profileBtn) profileBtn.hidden = !info.has_email_auth;
+        } catch (error) {
+            if (email) email.textContent = 'Не удалось загрузить профиль';
+        }
+        try {
+            const response = await window.apiFetch('/api/site/settings');
+            const data = await response.json();
+            setSwitch(!!data.expiry_notifications);
+        } catch (error) {
+            setSwitch(true);
+        }
+    }
+
+    function syncCookieToken() {
+        const match = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
+        if (match && typeof window.setAuthToken === 'function') {
+            window.setAuthToken(decodeURIComponent(match[2]));
+        }
+    }
+
+    async function refreshKeyRules() {
+        try {
+            const response = await window.apiFetch('/api/user-status');
+            const data = await response.json();
+            const keys = data.keys || [];
+            hasActiveKeys = keys.some((key) => key && key.status_text && key.status_text !== 'Истёк');
+        } catch (error) {
+            hasActiveKeys = true;
+        }
+        ['nav-renew', 'nav-setup', 'renew-btn', 'setup-btn'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el && window.matchMedia('(min-width: 900px)').matches) {
+                el.style.display = hasActiveKeys ? '' : 'none';
+            }
+        });
+        applySiteHash();
+    }
+
+    function bindDesktopLabels() {
+        if (!window.matchMedia('(min-width: 900px)').matches) return;
+        const keysLabel = document.querySelector('#nav-keys span:last-child');
+        if (keysLabel) keysLabel.textContent = 'Подписки';
+        const referralLabel = document.querySelector('#nav-referral span:last-child');
+        if (referralLabel) referralLabel.textContent = 'Партнёрка';
+    }
+
+    function bind() {
+        bindDesktopLabels();
+        const homeLinks = document.getElementById('site-home-links');
+        const homeMain = document.querySelector('#home-page main');
+        if (homeLinks && homeMain) homeMain.append(homeLinks);
+        document.querySelectorAll('[data-site-hash]').forEach((node) => {
+            node.addEventListener('click', () => {
+                const menu = document.getElementById('settings-menu');
+                if (menu) menu.classList.add('hidden');
+                const hash = node.getAttribute('data-site-hash') || '';
+                if (hash === 'support') {
+                    window.location.hash = 'support';
+                    return;
+                }
+                go(hash);
+            });
+        });
+        document.getElementById('gifts-page')?.addEventListener('click', (event) => {
+            const buy = event.target.closest('#site-gift-buy');
+            if (!buy) return;
+            if (!giftPlans.length) {
+                note('Нет доступных тарифов для подарка');
+                return;
+            }
+            renderGiftCheckout();
+        });
+        document.getElementById('site-gift-other-pay')?.addEventListener('click', () => {
+            go('bay');
+            setTimeout(() => {
+                if (typeof setPurchaseMode === 'function') setPurchaseMode('gift');
+            }, 50);
+        });
+        document.getElementById('site-notifications-read-all')?.addEventListener('click', () => {
+            localStorage.setItem(readKey(), JSON.stringify(notificationItems.map((item) => item.id)));
+            renderNotificationRows();
+        });
+        document.getElementById('site-settings-profile')?.addEventListener('click', () => {
+            if (typeof openEditProfileModal === 'function') openEditProfileModal();
+        });
+        document.getElementById('site-settings-promo')?.addEventListener('click', () => go('bay'));
+        document.getElementById('site-settings-password')?.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const current = form.elements.namedItem('current_password').value;
+            const next = form.elements.namedItem('new_password').value;
+            const confirm = form.elements.namedItem('confirm_password').value;
+            if (next !== confirm) {
+                note('Пароли не совпадают');
+                return;
+            }
+            try {
+                const response = await window.apiFetch('/api/user/profile/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        current_password: current,
+                        new_password: next,
+                        token: window.getAuthToken() || '',
+                    }),
+                });
+                const result = await response.json();
+                if (result.ok) {
+                    okNote('Пароль обновлён');
+                    form.reset();
+                } else {
+                    note(result.error || 'Не удалось обновить пароль');
+                }
+            } catch (error) {
+                note('Не удалось связаться с сервером');
+            }
+        });
+        document.getElementById('site-expiry-toggle')?.addEventListener('click', async () => {
+            const toggle = document.getElementById('site-expiry-toggle');
+            const next = toggle.getAttribute('aria-pressed') !== 'true';
+            try {
+                const response = await window.apiFetch('/api/site/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ expiry_notifications: next }),
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error('settings');
+                setSwitch(!!data.expiry_notifications);
+            } catch (error) {
+                note('Не удалось сохранить настройку');
+            }
+        });
+        document.getElementById('site-close-sessions')?.addEventListener('click', async () => {
+            try {
+                const response = await window.apiFetch('/api/site/close-sessions', {
+                    method: 'POST',
+                    headers: { 'X-Site-Action': 'close-sessions' },
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw new Error('sessions');
+                syncCookieToken();
+                okNote('Другие сессии завершены');
+            } catch (error) {
+                note('Не удалось завершить сессии');
+            }
+        });
+        const logout = () => {
+            window.removeAuthToken();
+            window.location.href = '/login';
+        };
+        document.getElementById('site-settings-logout')?.addEventListener('click', logout);
+        document.getElementById('site-nav-logout')?.addEventListener('click', logout);
+        window.addEventListener('hashchange', applySiteHash);
+        window.addEventListener('appReady', () => {
+            applySiteHash();
+            refreshKeyRules();
+            loadNotifications();
+        });
+        applySiteHash();
+        loadNotifications();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind);
+    } else {
+        bind();
+    }
+})();

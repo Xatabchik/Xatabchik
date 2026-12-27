@@ -61,12 +61,43 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert site.get("/api/user-status").status_code == 401
     assert site.get("/api/site/notifications").status_code == 401
     assert site.get("/api/site/gifts").status_code == 401
+    assert site.get("/api/site/settings").status_code == 401
     site.cookies.set("auth_token", token)
     cabinet = site.get("/cabinet")
     assert cabinet.status_code == 200
     assert 'id="profile-page"' in cabinet.text or 'id="home-page"' in cabinet.text
     assert "website-cabinet" in cabinet.text
     assert "На сайт" in cabinet.text
+    assert 'id="notifications-page"' in cabinet.text
+    assert 'id="settings-page"' in cabinet.text
+    assert 'id="gifts-page"' in cabinet.text
+    assert 'id="site-gift-buy"' in cabinet.text
+    assert 'id="site-notifications-read-all"' in cabinet.text
+    assert 'id="site-settings-password"' in cabinet.text
+    assert 'id="site-settings-promo"' in cabinet.text
+    assert 'data-site-hash="notifications"' in cabinet.text
+    assert 'data-site-hash="settings"' in cabinet.text
+    assert 'data-site-hash="subscriptions"' in cabinet.text
+    assert 'href="/"' in cabinet.text
+    assert "{{ logo_hidden" not in cabinet.text
+    assert "/static/js/site-cabinet.js" in cabinet.text
+    cabinet_js = site.get("/static/js/site-cabinet.js")
+    assert cabinet_js.status_code == 200
+    assert "pay_balance" in cabinet_js.text
+    assert "/api/user/profile/change-password" in cabinet_js.text
+    assert "Отметить прочитанными" not in cabinet_js.text
+    assert "xatab-notifications-read-" in cabinet_js.text
+    from shop_bot.webapp.handlers import app as mini_app
+
+    temp_db.update_setting("webapp_enabled", "true")
+    mini_cabinet = TestClient(mini_app)
+    mini_cabinet.cookies.set("auth_token", token)
+    mini_page = mini_cabinet.get("/")
+    assert mini_page.status_code == 200
+    assert 'id="home-page"' in mini_page.text
+    assert 'id="notifications-page"' not in mini_page.text
+    assert 'id="settings-page"' not in mini_page.text
+    assert "/static/js/site-cabinet.js" not in mini_page.text
     assert "Xatab VPN" in cabinet.text
     assert "SuperNet95" not in cabinet.text
     assert "{{ panel_brand_title }}" not in cabinet.text
@@ -74,6 +105,11 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert site.get("/api/user-status").status_code == 200
     assert site.get("/api/site/notifications").json() == {"notifications": []}
     assert site.get("/api/site/gifts").json()["gifts"] == []
+    assert site.get("/api/site/settings").status_code == 200
+    assert site.get("/api/site/settings").json() == {"expiry_notifications": True}
+    disabled = site.post("/api/site/settings", json={"expiry_notifications": False})
+    assert disabled.json() == {"expiry_notifications": False}
+    assert temp_db.is_subscription_expiry_notifications_enabled(21435) is False
     assert site.post("/api/site/close-sessions").status_code == 403
     response = site.post("/api/site/close-sessions", headers={"X-Site-Action": "close-sessions"})
     assert response.json() == {"ok": True}

@@ -29,11 +29,107 @@ from shop_bot.data_manager.remnawave_repository import (
     get_all_hosts,
     get_plans_for_host,
 )
+import hashlib
 import os
 from datetime import datetime
+from pathlib import Path
 import asyncio
 import traceback
 from shop_bot.modules import remnawave_api
+
+_WEBAPP_DIR = Path(__file__).resolve().parent.parent
+_SITE_SECTIONS = _WEBAPP_DIR / "site_templates" / "cabinet_sections.html"
+_SITE_CABINET_JS = _WEBAPP_DIR / "static" / "js" / "site-cabinet.js"
+
+_SITE_MENU = """
+                    <button type="button" class="site-menu-item" data-site-hash="notifications">
+                        <span class="material-symbols-rounded text-[16px] text-gray-400">info</span>
+                        <span class="text-[13px] font-medium">Уведомления</span>
+                    </button>
+                    <button type="button" class="site-menu-item" data-site-hash="gifts">
+                        <span class="material-symbols-rounded text-[16px] text-gray-400">card_giftcard</span>
+                        <span class="text-[13px] font-medium">Подарки</span>
+                    </button>
+                    <button type="button" class="site-menu-item" data-site-hash="settings">
+                        <span class="material-symbols-rounded text-[16px] text-gray-400">settings</span>
+                        <span class="text-[13px] font-medium">Настройки</span>
+                    </button>
+"""
+
+_SITE_NAV = """
+        <button type="button" id="nav-buy" class="nav-tab site-desk-nav" data-site-hash="bay">
+            <span class="material-symbols-rounded text-[22px]">shopping_bag</span>
+            <span class="text-[9px] font-bold">Купить</span>
+        </button>
+        <button type="button" id="nav-renew" class="nav-tab site-desk-nav" data-site-hash="rebay">
+            <span class="material-symbols-rounded text-[22px]">autorenew</span>
+            <span class="text-[9px] font-bold">Продление</span>
+        </button>
+        <button type="button" id="nav-setup" class="nav-tab site-desk-nav" data-site-hash="setup">
+            <span class="material-symbols-rounded text-[22px]">download</span>
+            <span class="text-[9px] font-bold">Установка</span>
+        </button>
+        <button type="button" id="nav-gifts" class="nav-tab site-desk-nav" data-site-hash="gifts">
+            <span class="material-symbols-rounded text-[22px]">card_giftcard</span>
+            <span class="text-[9px] font-bold">Подарки</span>
+        </button>
+        <button type="button" id="nav-notifications" class="nav-tab site-desk-nav" data-site-hash="notifications">
+            <span class="material-symbols-rounded text-[22px]">info</span>
+            <span class="text-[9px] font-bold">Уведомления</span>
+            <b class="site-notification-badge" id="site-notification-badge" hidden></b>
+        </button>
+        <button type="button" id="nav-settings" class="nav-tab site-desk-nav" data-site-hash="settings">
+            <span class="material-symbols-rounded text-[22px]">settings</span>
+            <span class="text-[9px] font-bold">Настройки</span>
+        </button>
+        <a class="nav-tab site-desk-nav site-desk-link" href="/">
+            <span class="material-symbols-rounded text-[22px]">public</span>
+            <span class="text-[9px] font-bold">На сайт</span>
+        </a>
+        <button type="button" id="site-nav-logout" class="nav-tab site-desk-nav">
+            <span class="material-symbols-rounded text-[22px]">logout</span>
+            <span class="text-[9px] font-bold">Выйти</span>
+        </button>
+"""
+
+
+def _site_cabinet_js_href() -> str:
+    href = "/static/js/site-cabinet.js"
+    if _SITE_CABINET_JS.is_file():
+        digest = hashlib.sha256(_SITE_CABINET_JS.read_bytes()).hexdigest()[:12]
+        href = f"{href}?v={digest}"
+    return href
+
+
+def _inject_website_cabinet(content: str) -> str:
+    content = content.replace(
+        "</head>",
+        '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
+        1,
+    )
+    content = content.replace(
+        'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
+        'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">\n    <a class="site-home-link" href="/">На сайт</a>',
+        1,
+    )
+    content = content.replace(
+        '                    <button id="logout-btn-menu"',
+        _SITE_MENU + '                    <button id="logout-btn-menu"',
+        1,
+    )
+    content = content.replace(
+        "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
+        _SITE_NAV + "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
+        1,
+    )
+    sections = _SITE_SECTIONS.read_text(encoding="utf-8") if _SITE_SECTIONS.is_file() else ""
+    content = content.replace("</body>", sections + "\n</body>", 1)
+    content = content.replace(
+        "</body>",
+        f'<script src="{_site_cabinet_js_href()}" defer></script>\n</body>',
+        1,
+    )
+    return content
 
 
 def _render_banned_page(webapp_settings: dict):
@@ -207,16 +303,7 @@ async def _render_main_page(user_id: int, *, website: bool = False):
     
     content = _process_template_placeholders(content, user_id, webapp_settings, context)
     if website:
-        content = content.replace(
-            "</head>",
-            '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
-            1,
-        )
-        content = content.replace(
-            'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
-            'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">\n    <a class="site-home-link" href="/">На сайт</a>',
-            1,
-        )
+        content = _inject_website_cabinet(content)
     return HTMLResponse(content=content)
 
 

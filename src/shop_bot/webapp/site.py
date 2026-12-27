@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from datetime import datetime, timedelta
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -165,18 +166,76 @@ async def notifications(request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
     keys = await asyncio.to_thread(repository.get_user_keys, int(user["telegram_id"]))
-    recent = sorted(keys, key=lambda key: key.get("created_at") or "", reverse=True)[:30]
+    items = []
+    now = datetime.now()
+    for key in keys:
+        label = key.get("key_email") or key.get("key_id")
+        created = key.get("created_at") or ""
+        items.append({
+            "id": f"key-{key['key_id']}",
+            "title": "Подписка создана",
+            "message": f"VPN-ключ {label} готов к использованию",
+            "created_at": created,
+            "_sort": created,
+        })
+        expiry = key.get("expire_at") or key.get("expiry_date") or ""
+        parsed = _parse_site_time(expiry)
+        if parsed and parsed <= now + timedelta(days=7):
+            expired = parsed <= now
+            items.append({
+                "id": f"expiry-{key['key_id']}",
+                "title": "Подписка закончилась" if expired else "Подписка скоро закончится",
+                "message": f"VPN-ключ {label}: срок до {expiry}",
+                "created_at": expiry,
+                "_sort": expiry,
+            })
+    items.sort(key=lambda item: item.get("_sort") or "", reverse=True)
     return {
         "notifications": [
-            {
-                "id": f"key-{key['key_id']}",
-                "title": "Подписка создана",
-                "message": f"VPN-ключ {key.get('key_email') or key['key_id']} готов к использованию",
-                "created_at": key.get("created_at") or "",
-            }
-            for key in recent
+            {key: item[key] for key in ("id", "title", "message", "created_at")}
+            for item in items[:30]
         ]
     }
+
+
+def _parse_site_time(value: str):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text[:19] if fmt.endswith("%S") else text[:10], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+@app.get("/api/site/settings")
+def site_settings_get(request: Request):
+    user = _require_authenticated_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    enabled = repository.is_subscription_expiry_notifications_enabled(int(user["telegram_id"]))
+    return {"expiry_notifications": bool(enabled)}
+
+
+@app.post("/api/site/settings")
+async def site_settings_set(request: Request):
+    user = _require_authenticated_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if "expiry_notifications" not in payload:
+        raise HTTPException(status_code=400, detail="expiry_notifications required")
+    wanted = bool(payload.get("expiry_notifications"))
+    user_id = int(user["telegram_id"])
+    current = repository.is_subscription_expiry_notifications_enabled(user_id)
+    if bool(current) != wanted:
+        repository.toggle_subscription_expiry_notifications(user_id)
+    return {"expiry_notifications": repository.is_subscription_expiry_notifications_enabled(user_id)}
 
 
 @app.get("/api/site/gifts")
