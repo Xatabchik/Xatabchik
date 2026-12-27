@@ -168,6 +168,10 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "scrollbar-width: none;" in cabinet_css.text
     assert "body.website-cabinet #referral-page > .absolute" in cabinet_css.text
     assert "body.website-cabinet #gifts-content .font-mono.truncate" in cabinet_css.text
+    assert 'body.website-cabinet .key-content button[data-key-action]:not([data-key-action="copy-key"]):not([data-key-action="open-key"])' in cabinet_css.text
+    assert "span:not(.material-symbols-rounded)" in cabinet_css.text
+    assert "font-size: 10px !important;" in cabinet_css.text
+    assert "@media (min-width: 900px) and (max-width: 979px)" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
