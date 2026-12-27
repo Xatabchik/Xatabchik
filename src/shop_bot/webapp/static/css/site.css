@@ -364,6 +364,11 @@ body.website-cabinet #setup-page {
     display: none !important;
 }
 
+body.website-cabinet #site-settings-support,
+body.website-cabinet .site-home-overview {
+    display: none;
+}
+
 body.website-cabinet #home-page,
 body.website-cabinet #keys-page,
 body.website-cabinet #purchase-page,
@@ -401,6 +406,46 @@ body.website-cabinet .site-home-links {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+}
+
+body.website-cabinet .site-home-overview-head {
+    margin: 4px 2px 10px;
+    color: #9ca3af;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+}
+
+body.website-cabinet .site-home-key {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    background: rgba(23, 23, 23, 0.7);
+    color: inherit;
+    text-align: left;
+}
+
+body.website-cabinet .site-home-key strong {
+    display: block;
+    font-size: 14px;
+}
+
+body.website-cabinet .site-home-key span {
+    color: #9ca3af;
+    font-size: 12px;
+}
+
+body.website-cabinet .site-home-key b {
+    color: #10b981;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
 }
 
 body.website-cabinet .site-home-tile {
@@ -1008,6 +1053,23 @@ body.site-login {
     body.website-cabinet .pb-safe {
         padding-bottom: 16px !important;
     }
+
+    body.website-cabinet .site-home-overview {
+        display: block;
+    }
+
+    body.website-cabinet #purchase-btn,
+    body.website-cabinet #renew-btn,
+    body.website-cabinet #site-home-links,
+    body.website-cabinet #keys-page main > .grid,
+    body.website-cabinet #logout-btn,
+    body.website-cabinet #site-settings-logout,
+    body.website-cabinet #logout-btn-menu,
+    body.website-cabinet #settings-menu .site-menu-item,
+    body.website-cabinet #settings-menu .h-\[1px\],
+    body.website-cabinet #back-support-btn {
+        display: none !important;
+    }
 }
 
 @media (min-width: 1100px) {
@@ -1047,5 +1109,16 @@ body.site-login {
         grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         align-items: start;
         gap: 12px;
+    }
+}
+
+@media (max-width: 899px) {
+    body.website-cabinet .site-home-tile-subscriptions,
+    body.website-cabinet .site-menu-item {
+        display: none !important;
+    }
+
+    body.website-cabinet .site-home-links > :last-child:nth-child(odd) {
+        grid-column: auto;
     }
 }

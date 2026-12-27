@@ -123,6 +123,41 @@
         }
     }
 
+    function escapeText(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+        }[ch]));
+    }
+
+    function renderHomeOverview(keys) {
+        const list = document.getElementById('site-home-overview-list');
+        if (!list) return;
+        const rows = (keys || []).filter((key) => key && key.status_text && key.status_text !== 'Истёк');
+        const shown = rows.slice(0, 3);
+        if (!shown.length) {
+            list.innerHTML = '<div class="site-cabinet-muted">Активных подписок пока нет</div>';
+            return;
+        }
+        list.innerHTML = shown.map((key) => {
+            const title = escapeText(key.user_key_name || key.name || 'Подписка');
+            const meta = [key.host_name, key.expire_date_str ? 'до ' + key.expire_date_str : '', key.remaining_str]
+                .filter(Boolean)
+                .map(escapeText)
+                .join(' · ');
+            return `<button type="button" class="site-home-key" data-site-hash="subscriptions">
+                <span><strong>${title}</strong><span>${meta}</span></span>
+                <b>${escapeText(key.status_text || '')}</b>
+            </button>`;
+        }).join('');
+        list.querySelectorAll('[data-site-hash]').forEach((node) => {
+            node.addEventListener('click', () => go('subscriptions'));
+        });
+    }
+
     function formatWhen(value) {
         if (!value) return '';
         const date = new Date(String(value).replace(' ', 'T'));
@@ -409,8 +444,10 @@
             const data = await response.json();
             const keys = data.keys || [];
             hasActiveKeys = keys.some((key) => key && key.status_text && key.status_text !== 'Истёк');
+            renderHomeOverview(keys);
         } catch (error) {
             hasActiveKeys = true;
+            renderHomeOverview([]);
         }
         ['nav-renew', 'renew-btn'].forEach((id) => {
             const el = document.getElementById(id);
@@ -422,18 +459,26 @@
     }
 
     function bindDesktopLabels() {
-        if (!window.matchMedia('(min-width: 900px)').matches) return;
+        const desktop = window.matchMedia('(min-width: 900px)').matches;
+        const keysTitle = document.querySelector('#keys-page h1');
+        const referralTitle = document.querySelector('#referral-page h1');
+        if (keysTitle) keysTitle.textContent = desktop ? 'Подписки' : 'Ключи';
+        if (referralTitle) referralTitle.textContent = desktop ? 'Партнёрка' : 'Рефералка';
         const keysLabel = document.querySelector('#nav-keys span:last-child');
-        if (keysLabel) keysLabel.textContent = 'Подписки';
+        if (keysLabel) keysLabel.textContent = desktop ? 'Подписки' : 'Ключи';
         const referralLabel = document.querySelector('#nav-referral span:last-child');
-        if (referralLabel) referralLabel.textContent = 'Партнёрка';
+        if (referralLabel) referralLabel.textContent = desktop ? 'Партнёрка' : 'Рефералка';
+        if (!desktop) return;
     }
 
     function bind() {
         bindDesktopLabels();
+        window.addEventListener('resize', bindDesktopLabels);
         const homeLinks = document.getElementById('site-home-links');
         const homeMain = document.querySelector('#home-page main');
         if (homeLinks && homeMain) homeMain.append(homeLinks);
+        const homeOverview = document.getElementById('site-home-overview');
+        if (homeOverview && homeMain) homeMain.append(homeOverview);
         document.querySelectorAll('[data-site-hash]').forEach((node) => {
             node.addEventListener('click', () => {
                 const menu = document.getElementById('settings-menu');

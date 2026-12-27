@@ -1,5 +1,5 @@
 <div id="site-home-links" class="site-home-links">
-    <button type="button" class="site-home-tile" data-site-hash="subscriptions">
+    <button type="button" class="site-home-tile site-home-tile-subscriptions" data-site-hash="subscriptions">
         <span class="material-symbols-rounded">key</span>
         <span>Подписки</span>
     </button>
@@ -21,6 +21,13 @@
         <span>На сайт</span>
     </a>
 </div>
+
+<section id="site-home-overview" class="site-home-overview">
+    <div class="site-home-overview-head">Текущая подписка</div>
+    <div id="site-home-overview-list" class="site-cabinet-list">
+        <div class="site-cabinet-muted">Загрузка...</div>
+    </div>
+</section>
 
 <div id="notifications-page" class="site-cabinet-page" hidden>
     <header class="site-cabinet-head">
@@ -122,7 +129,7 @@
             </div>
             <button type="button" id="site-close-sessions" class="site-cabinet-secondary site-settings-wide">Завершить</button>
         </section>
-        <section class="site-settings-card glass-card">
+        <section class="site-settings-card glass-card" id="site-settings-support">
             <div class="site-settings-row">
                 <div>
                     <strong>Поддержка</strong>

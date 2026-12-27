@@ -47,6 +47,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "site-desk-heading" in site_css.text
     assert "#purchase-page .server-plans-container" in site_css.text
     assert "#renew-plans-grid-container .server-plans-container" in site_css.text
+    assert "#site-home-links" in site_css.text
+    assert "site-home-tile-subscriptions" in site_css.text
     assert 'id="nav-setup"' not in site_css.text
     assert mini.get("/static/css/site.css").status_code == 200
 
@@ -91,8 +93,10 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'href="/"' in cabinet.text
     assert "{{ logo_hidden" not in cabinet.text
     assert "/static/js/site-cabinet.js" in cabinet.text
+    assert 'id="site-home-overview"' in cabinet.text
     cabinet_js = site.get("/static/js/site-cabinet.js")
     assert cabinet_js.status_code == 200
+    assert "renderHomeOverview" in cabinet_js.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
