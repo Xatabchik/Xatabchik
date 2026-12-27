@@ -66,7 +66,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#server-dropdown:not(.pointer-events-none)" in site_css.text
     assert "#confirm-promo-input" in site_css.text
     assert "grid-template-columns: minmax(0, 1fr) auto" in site_css.text
-    assert "repeat(auto-fill, minmax(168px, 200px))" in site_css.text
+    assert "repeat(4, minmax(0, 1fr))" in site_css.text
+    assert "#purchase-page footer" in site_css.text
     assert "calc(9px + 2px * var(--site-fluid))" in site_css.text
     assert "#support-message-input" in site_css.text
     assert "#profile-keys-pagination button" in site_css.text

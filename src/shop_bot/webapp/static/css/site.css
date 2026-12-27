@@ -1125,35 +1125,68 @@ body.site-login {
         grid-column: 1 / -1;
     }
 
+    body.website-cabinet #purchase-page > .site-desk-heading,
+    body.website-cabinet #renew-page > .site-desk-heading,
+    body.website-cabinet #purchase-page main,
+    body.website-cabinet #renew-page main,
+    body.website-cabinet #purchase-page footer,
+    body.website-cabinet #renew-page footer {
+        width: min(100%, 880px);
+        max-width: 880px;
+    }
+
     body.website-cabinet #purchase-page main,
     body.website-cabinet #renew-page main {
+        display: flex;
+        flex-direction: column;
         flex-grow: 0;
+        gap: 14px;
         padding-top: 0;
     }
 
     body.website-cabinet #purchase-page main > .px-1,
     body.website-cabinet #renew-page main > .px-1 {
-        max-width: 920px;
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    body.website-cabinet #purchase-page main > .px-1 > div,
+    body.website-cabinet #renew-page main > .px-1 > div {
+        padding: 16px 18px;
+        border-radius: 20px;
+    }
+
+    body.website-cabinet #server-dropdown-wrap,
+    body.website-cabinet #key-dropdown-wrap,
+    body.website-cabinet #device-tier-slider,
+    body.website-cabinet #device-tier-slider-renew,
+    body.website-cabinet #renew-plans-grid-container {
+        width: 100%;
+        margin-top: 0;
     }
 
     body.website-cabinet #purchase-page .server-plans-container,
     body.website-cabinet #renew-plans-grid-container .server-plans-container {
-        grid-template-columns: repeat(auto-fill, minmax(168px, 200px));
-        justify-content: start;
-        align-items: start;
-        gap: 12px;
+        width: 100%;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        justify-content: stretch;
+        align-items: stretch;
+        gap: 10px;
+        margin-top: 0;
     }
 
     body.website-cabinet #purchase-page .plan-btn,
     body.website-cabinet #renew-page .plan-btn {
-        min-height: 96px;
+        min-height: 108px;
         height: auto;
-        align-items: flex-start;
+        align-items: center;
         justify-content: center;
         gap: 8px;
-        text-align: left;
+        text-align: center;
         padding: 16px 18px;
-        border-radius: 22px;
+        border-radius: 18px;
     }
 
     body.website-cabinet #purchase-page .plan-btn.col-span-2,
@@ -1181,28 +1214,43 @@ body.site-login {
 
     body.website-cabinet #purchase-page footer,
     body.website-cabinet #renew-page footer {
-        padding-top: 4px;
+        padding-top: 2px;
         padding-bottom: 8px;
     }
 
     body.website-cabinet #pay-button,
     body.website-cabinet #renew-pay-button {
         width: auto;
-        min-width: 240px;
+        min-width: 220px;
         min-height: 52px;
         padding-left: 28px;
         padding-right: 28px;
         border-radius: 16px;
-        align-self: flex-start;
+        align-self: center;
     }
 
-    body.website-cabinet #purchase-page footer,
+    body.website-cabinet #purchase-page #pay-button {
+        flex: 1 1 auto;
+    }
+
+    body.website-cabinet #renew-page #renew-pay-button {
+        width: 100%;
+    }
+
+    body.website-cabinet #purchase-page footer {
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+    }
+
     body.website-cabinet #renew-page footer {
         align-items: flex-start;
     }
 
     body.website-cabinet #purchase-page footer > .flex {
-        width: min(100%, 360px);
+        width: 320px;
+        margin: 0;
+        flex: 0 0 320px;
     }
 
     body.website-cabinet #keys-page main {
@@ -1370,27 +1418,31 @@ body.site-login {
 
     body.website-cabinet #finance-page main {
         display: grid;
-        grid-template-columns: minmax(280px, 460px) minmax(220px, 280px);
+        grid-template-columns: minmax(280px, 420px) minmax(220px, 240px);
         justify-content: start;
         align-items: stretch;
         gap: 12px;
+        width: min(100%, 672px);
     }
 
     body.website-cabinet #finance-page main > .flex.flex-col {
         grid-column: 1 / -1;
-        max-width: 752px;
+        max-width: none;
     }
 
     body.website-cabinet #topup-finance-btn {
         width: 100%;
+        min-height: 52px;
+        height: auto;
         align-self: center;
     }
 
     body.website-cabinet #referral-page main {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 360px));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         justify-content: start;
         gap: 12px;
+        width: min(100%, 720px);
     }
 
     body.website-cabinet #referral-info-loading,
@@ -1400,12 +1452,13 @@ body.site-login {
     }
 
     body.website-cabinet #referral-info-content {
-        max-width: 720px;
+        max-width: none;
     }
 
     body.website-cabinet #withdraw-request-btn,
     body.website-cabinet #referral-methods-btn {
         width: 100%;
+        min-height: 56px;
     }
 
     body.website-cabinet #site-settings-password {
@@ -1444,45 +1497,14 @@ body.site-login {
     }
 }
 
-@media (min-width: 1100px) {
-    body.website-cabinet #purchase-page main,
-    body.website-cabinet #renew-page main {
-        display: grid;
-        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
-        gap: 16px 22px;
-        align-items: start;
-    }
-
-    body.website-cabinet #purchase-page main > .px-1,
-    body.website-cabinet #renew-page main > .px-1 {
-        grid-column: 1 / -1;
-        margin: 0;
-        padding: 0;
-        max-width: 920px;
-    }
-
-    body.website-cabinet #purchase-page main > .relative,
-    body.website-cabinet #renew-page main > .relative,
-    body.website-cabinet #device-tier-slider,
-    body.website-cabinet #device-tier-slider-renew {
-        grid-column: 1;
-        margin-top: 0;
-    }
-
-    body.website-cabinet #purchase-page .server-plans-container,
-    body.website-cabinet #renew-plans-grid-container {
-        grid-column: 2;
-        grid-row: 2 / span 3;
-        margin-top: 0;
-        align-self: start;
-    }
-
+@media (min-width: 900px) and (max-width: 1199px) {
     body.website-cabinet #purchase-page .server-plans-container,
     body.website-cabinet #renew-plans-grid-container .server-plans-container {
-        grid-template-columns: repeat(auto-fill, minmax(168px, 200px));
-        justify-content: start;
-        align-items: start;
-        gap: 12px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    body.website-cabinet #purchase-page footer {
+        flex-wrap: wrap;
     }
 }
 
