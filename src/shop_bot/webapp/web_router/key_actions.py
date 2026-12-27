@@ -200,8 +200,18 @@ async def api_keys_search(req: SearchKeysRequest, request: Request):
         # Reuse the same card renderer as the main "Мои ключи" list so search
         # results get full parity: same buttons, same data-* event wiring.
         html = _get_profile_keys_html(found_keys) if found_keys else ""
+        items = []
+        for key in found_keys:
+            data = _process_key_data(key)
+            items.append({
+                "name": data.get("user_key_name") or data.get("name") or "Подписка",
+                "host_name": data.get("host_name") or "",
+                "expire_date_str": data.get("expire_date_str") or "",
+                "remaining_str": data.get("remaining_str") or "",
+                "status_text": data.get("status_text") or "",
+            })
 
-        return {"ok": True, "html": html, "total": len(found_keys)}
+        return {"ok": True, "html": html, "items": items, "total": len(found_keys)}
     except Exception as e:
         logger.error(f"Error searching keys: {e}")
         return {"ok": False, "error": str(e)}

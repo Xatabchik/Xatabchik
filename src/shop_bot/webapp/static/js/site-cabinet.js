@@ -438,6 +438,102 @@
         }
     }
 
+    let searchTimer = null;
+
+    function renderHomeBalance(balance) {
+        const node = document.querySelector('#site-home-balance [data-balance-display]');
+        if (!node) return;
+        const numeric = Number(balance);
+        node.textContent = Number.isFinite(numeric) ? numeric.toFixed(2) + ' ₽' : '—';
+    }
+
+    function closeKeySearch() {
+        const panel = document.getElementById('site-key-search-panel');
+        if (panel) {
+            panel.hidden = true;
+            panel.innerHTML = '';
+        }
+    }
+
+    async function renderKeySearch(query) {
+        const panel = document.getElementById('site-key-search-panel');
+        const clearBtn = document.getElementById('site-key-search-clear');
+        if (!panel) return;
+        const q = query.trim();
+        if (clearBtn) clearBtn.hidden = !q;
+        if (q.length < 2) {
+            closeKeySearch();
+            return;
+        }
+        panel.hidden = false;
+        panel.innerHTML = '<div class="site-cabinet-muted">Ищем ключи...</div>';
+        try {
+            const response = await window.apiFetch('/api/keys/search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: q, token: window.getAuthToken() || '' }),
+            });
+            const data = await response.json();
+            if (!data.ok) {
+                panel.innerHTML = `<div class="site-cabinet-muted">${escapeText(data.error || 'Не удалось найти ключи')}</div>`;
+                return;
+            }
+            const items = Array.isArray(data.items) ? data.items : [];
+            if (!data.total || !items.length) {
+                panel.innerHTML = '<div class="site-cabinet-muted">Ключи не найдены</div>';
+                return;
+            }
+            const openSearch = () => {
+                closeKeySearch();
+                const field = document.getElementById('site-key-search-input');
+                if (field) field.value = '';
+                if (clearBtn) clearBtn.hidden = true;
+                go('subscriptions');
+            };
+            panel.innerHTML = `<div class="site-key-search-meta">Найдено: ${Number(data.total) || items.length}</div>` + items.map((item) => {
+                const title = escapeText(item.name || 'Подписка');
+                const meta = [item.host_name, item.expire_date_str ? 'до ' + item.expire_date_str : '', item.remaining_str]
+                    .filter(Boolean)
+                    .map(escapeText)
+                    .join(' · ');
+                return `<button type="button" class="site-key-search-hit">
+                    <span><strong>${title}</strong><span>${meta}</span></span>
+                    <b>${escapeText(item.status_text || '')}</b>
+                </button>`;
+            }).join('');
+            panel.querySelectorAll('.site-key-search-hit').forEach((node) => {
+                node.addEventListener('click', openSearch);
+            });
+        } catch (error) {
+            panel.innerHTML = '<div class="site-cabinet-muted">Не удалось найти ключи</div>';
+        }
+    }
+
+    function bindKeySearch() {
+        const input = document.getElementById('site-key-search-input');
+        const clearBtn = document.getElementById('site-key-search-clear');
+        if (!input) return;
+        input.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => renderKeySearch(input.value || ''), 180);
+        });
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+                input.value = '';
+                renderKeySearch('');
+            }
+        });
+        clearBtn?.addEventListener('click', () => {
+            input.value = '';
+            renderKeySearch('');
+            input.focus();
+        });
+        document.addEventListener('click', (event) => {
+            const chrome = document.getElementById('site-cabinet-chrome');
+            if (chrome && !chrome.contains(event.target)) closeKeySearch();
+        });
+    }
+
     async function refreshKeyRules() {
         try {
             const response = await window.apiFetch('/api/user-status');
@@ -445,6 +541,7 @@
             const keys = data.keys || [];
             hasActiveKeys = keys.some((key) => key && key.status_text && key.status_text !== 'Истёк');
             renderHomeOverview(keys);
+            renderHomeBalance(data.balance);
         } catch (error) {
             hasActiveKeys = true;
             renderHomeOverview([]);
@@ -492,8 +589,11 @@
         const homeLinks = document.getElementById('site-home-links');
         const homeMain = document.querySelector('#home-page main');
         if (homeLinks && homeMain) homeMain.append(homeLinks);
+        const homeBalance = document.getElementById('site-home-balance');
+        if (homeBalance && homeMain) homeMain.prepend(homeBalance);
         const homeOverview = document.getElementById('site-home-overview');
         if (homeOverview && homeMain) homeMain.append(homeOverview);
+        bindKeySearch();
         document.querySelectorAll('[data-site-hash]').forEach((node) => {
             node.addEventListener('click', () => {
                 const menu = document.getElementById('settings-menu');

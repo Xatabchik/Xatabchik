@@ -1,3 +1,20 @@
+<div id="site-cabinet-chrome">
+    <div class="site-key-search">
+        <span class="material-symbols-rounded">search</span>
+        <input id="site-key-search-input" type="search" placeholder="Поиск ключей" autocomplete="off">
+        <button type="button" id="site-key-search-clear" hidden aria-label="Очистить поиск">
+            <span class="material-symbols-rounded">close</span>
+        </button>
+    </div>
+    <div id="site-key-search-panel" hidden></div>
+</div>
+
+<section id="site-home-balance" class="site-home-balance">
+    <p>В кошельке</p>
+    <strong data-balance-display>—</strong>
+    <span>Для оплаты подписки и других услуг</span>
+</section>
+
 <div id="site-home-links" class="site-home-links">
     <button type="button" class="site-home-tile site-home-tile-subscriptions" data-site-hash="subscriptions">
         <span class="material-symbols-rounded">key</span>
@@ -23,7 +40,10 @@
 </div>
 
 <section id="site-home-overview" class="site-home-overview">
-    <div class="site-home-overview-head">Текущая подписка</div>
+    <div class="site-home-overview-head">
+        <span>Текущая подписка</span>
+        <button type="button" data-site-hash="subscriptions">Все</button>
+    </div>
     <div id="site-home-overview-list" class="site-cabinet-list">
         <div class="site-cabinet-muted">Загрузка...</div>
     </div>

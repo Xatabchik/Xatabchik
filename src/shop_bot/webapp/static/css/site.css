@@ -1892,3 +1892,341 @@ body.website-cabinet .key-content .flex.justify-between.items-center {
         padding-right: 8px;
     }
 }
+
+/* Cabinet shell: search on every page, airy column, home without profile actions. */
+body.website-cabinet #user-profile-card-container,
+body.website-cabinet #purchase-btn,
+body.website-cabinet #renew-btn,
+body.website-cabinet #site-home-balance {
+    display: none !important;
+}
+
+body.website-cabinet #site-cabinet-chrome {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 140;
+    padding: 14px 16px 12px;
+    background: rgba(10, 10, 10, 0.96);
+}
+
+body.website-cabinet .site-key-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 16px 0 48px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+body.website-cabinet .site-key-search .material-symbols-rounded {
+    position: absolute;
+    left: 16px;
+    color: #9ca3af;
+    font-size: 22px;
+}
+
+body.website-cabinet #site-key-search-input {
+    width: 100%;
+    min-height: 50px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: #fff;
+    outline: none;
+    font-size: 16px;
+}
+
+body.website-cabinet #site-key-search-input::-webkit-search-cancel-button,
+body.website-cabinet #site-key-search-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+}
+
+body.website-cabinet #site-key-search-clear {
+    position: absolute;
+    right: 8px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border: 0;
+    background: transparent;
+    color: #9ca3af;
+}
+
+body.website-cabinet #site-key-search-panel {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    top: calc(100% - 2px);
+    max-height: min(62vh, 460px);
+    overflow: auto;
+    padding: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    background: #141414;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+}
+
+body.website-cabinet .site-key-search-meta {
+    padding: 8px 12px 6px;
+    color: #9ca3af;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+body.website-cabinet .site-key-search-hit {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+    padding: 14px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: #fff;
+    text-align: left;
+}
+
+body.website-cabinet .site-key-search-hit:hover,
+body.website-cabinet .site-key-search-hit:focus-visible {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+body.website-cabinet .site-key-search-hit strong {
+    display: block;
+    font-size: 15px;
+}
+
+body.website-cabinet .site-key-search-hit span span {
+    display: block;
+    margin-top: 3px;
+    color: #9ca3af;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+body.website-cabinet .site-key-search-hit b {
+    color: #10b981;
+    font-size: 13px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+body.website-cabinet #home-page,
+body.website-cabinet #keys-page,
+body.website-cabinet #purchase-page,
+body.website-cabinet #renew-page,
+body.website-cabinet #finance-page,
+body.website-cabinet #referral-page,
+body.website-cabinet #support-page,
+body.website-cabinet .site-cabinet-page {
+    padding-top: 84px;
+}
+
+body.website-cabinet #home-page #site-home-balance {
+    display: flex !important;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 26px 24px 24px;
+    border: 1px solid rgba(16, 185, 129, 0.2);
+    border-radius: 28px;
+    background: linear-gradient(165deg, rgba(16, 185, 129, 0.22), rgba(16, 185, 129, 0.06) 62%, rgba(16, 185, 129, 0.03));
+}
+
+body.website-cabinet #site-home-balance p {
+    margin: 0;
+    color: #d1fae5;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+body.website-cabinet #site-home-balance strong {
+    color: #fff;
+    font-size: 40px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+}
+
+body.website-cabinet #site-home-balance span {
+    color: #9ca3af;
+    font-size: 15px;
+}
+
+body.website-cabinet #site-home-overview {
+    display: block;
+    width: 100%;
+    padding: 8px 8px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 28px;
+    background: rgba(23, 23, 23, 0.78);
+}
+
+body.website-cabinet .site-home-overview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+    padding: 14px 16px 8px;
+}
+
+body.website-cabinet .site-home-overview-head button {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #10b981;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+body.website-cabinet #site-home-overview .site-home-key {
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    padding: 16px;
+}
+
+body.website-cabinet #site-home-overview .site-cabinet-muted {
+    padding: 8px 16px 16px;
+}
+
+@media (min-width: 900px) {
+    body.website-cabinet #site-cabinet-chrome {
+        left: 240px;
+        align-items: center;
+        padding: 28px 40px 18px;
+        background: linear-gradient(180deg, #0a0a0a 72%, rgba(10, 10, 10, 0));
+    }
+
+    body.website-cabinet .site-key-search,
+    body.website-cabinet #site-key-search-panel {
+        width: min(100%, 860px);
+    }
+
+    body.website-cabinet #site-key-search-panel {
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+    }
+
+    body.website-cabinet #home-page,
+    body.website-cabinet #keys-page,
+    body.website-cabinet #purchase-page,
+    body.website-cabinet #renew-page,
+    body.website-cabinet #finance-page,
+    body.website-cabinet #referral-page,
+    body.website-cabinet #support-page,
+    body.website-cabinet .site-cabinet-page {
+        align-items: center;
+        padding: 118px 40px 56px;
+    }
+
+    body.website-cabinet #home-page > .site-desk-heading {
+        display: none;
+    }
+
+    body.website-cabinet #home-page main,
+    body.website-cabinet #keys-page main,
+    body.website-cabinet #finance-page main,
+    body.website-cabinet #referral-page main,
+    body.website-cabinet #settings-page .site-cabinet-main,
+    body.website-cabinet #notifications-page .site-cabinet-main,
+    body.website-cabinet #gifts-page .site-cabinet-main,
+    body.website-cabinet .site-desk-heading,
+    body.website-cabinet .site-cabinet-head {
+        width: min(100%, 860px);
+        max-width: 860px;
+    }
+
+    body.website-cabinet .site-cabinet-head {
+        justify-content: flex-start;
+    }
+
+    body.website-cabinet .site-cabinet-head h1 {
+        text-align: left;
+    }
+
+    body.website-cabinet #profile-keys-list-container .truncate,
+    body.website-cabinet #gifts-content .truncate {
+        overflow: visible;
+        text-overflow: unset;
+        white-space: normal;
+    }
+
+    body.website-cabinet #home-page main {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 20px;
+    }
+
+    body.website-cabinet #finance-page main,
+    body.website-cabinet #referral-page main {
+        gap: 18px;
+    }
+
+    body.website-cabinet #finance-summary {
+        gap: 18px;
+    }
+
+    body.website-cabinet #keys-page main > .relative {
+        display: none;
+    }
+
+    body.website-cabinet #purchase-page > .site-desk-heading,
+    body.website-cabinet #renew-page > .site-desk-heading,
+    body.website-cabinet #purchase-page main,
+    body.website-cabinet #renew-page main,
+    body.website-cabinet #purchase-page footer,
+    body.website-cabinet #renew-page footer {
+        width: min(100%, 860px);
+        max-width: 860px;
+    }
+
+    body.website-cabinet #site-home-balance strong {
+        font-size: 44px;
+    }
+}
+
+@media (max-width: 899px) {
+    body.website-cabinet #home-page > header {
+        display: none;
+    }
+
+    body.website-cabinet #home-page {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    body.website-cabinet #home-page main {
+        gap: 16px;
+    }
+
+    body.website-cabinet #keys-page .relative:has(#keys-search-input) {
+        display: none;
+    }
+
+    body.website-cabinet .site-home-links {
+        gap: 10px;
+    }
+
+    body.website-cabinet .site-home-tile {
+        min-height: 84px;
+        border-radius: 18px;
+    }
+}

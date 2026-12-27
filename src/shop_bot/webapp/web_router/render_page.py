@@ -146,7 +146,7 @@ def _inject_website_cabinet(content: str) -> str:
         "home-page",
         """
         <section class="site-desk-heading">
-            <div><h1>Главная</h1><span>Баланс, ключи и текущая подписка.</span></div>
+            <div><h1>Главная</h1><span>Баланс и текущая подписка.</span></div>
         </section>""",
     )
     content = _inject_desk_heading(
@@ -154,7 +154,7 @@ def _inject_website_cabinet(content: str) -> str:
         "keys-page",
         """
         <section class="site-desk-heading">
-            <div><h1>Подписки</h1><span>Активные ключи, поиск и подарочные подписки.</span></div>
+            <div><h1>Подписки</h1><span>Активные ключи и подарочные подписки.</span></div>
         </section>""",
     )
     content = _inject_desk_heading(
