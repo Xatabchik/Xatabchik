@@ -142,7 +142,7 @@ def _inject_website_cabinet(content: str) -> str:
         "keys-page",
         """
         <section class="site-desk-heading">
-            <div><h1>Ключи</h1><span>Активные ключи и подарочные подписки.</span></div>
+            <div><h1>Ключи</h1><span>Личные и подарочные</span></div>
         </section>""",
     )
     content = _inject_desk_heading(

@@ -126,7 +126,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "Установка" not in cabinet.text
     assert 'class="site-desk-heading"' in cabinet.text
     assert "<h1>Ключи</h1>" in cabinet.text
+    assert "Личные и подарочные" in cabinet.text
     assert "Подписки" not in cabinet.text
+    assert "подарочные подписки" not in cabinet.text
     assert 'id="site-gift-buy"' not in cabinet.text
     assert 'id="site-notifications-read-all"' in cabinet.text
     assert 'id="site-settings-password"' in cabinet.text
