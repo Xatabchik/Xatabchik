@@ -916,10 +916,10 @@ body.site-login {
         display: flex !important;
         top: var(--site-chrome-h);
         right: auto;
-        bottom: 0;
+        bottom: 16px;
         left: var(--site-shell-left);
         width: var(--site-nav-w);
-        height: calc(100dvh - var(--site-chrome-h));
+        height: calc(100dvh - var(--site-chrome-h) - 16px);
         transform: none;
         flex-direction: column;
         align-items: stretch;
@@ -927,8 +927,8 @@ body.site-login {
         gap: 4px;
         padding: 18px 14px 16px;
         overflow-y: auto;
-        border-top: 0;
-        border-right: 1px solid rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 28px;
         background: #0d0d0d;
     }
 
@@ -976,6 +976,16 @@ body.site-login {
     body.website-cabinet #site-nav-logout {
         order: 12;
         margin-top: auto;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+    }
+
+    body.website-cabinet #site-nav-logout:hover,
+    body.website-cabinet #site-nav-logout:focus,
+    body.website-cabinet #site-nav-logout:focus-visible,
+    body.website-cabinet #site-nav-logout:active {
+        background: transparent;
     }
 
     body.website-cabinet .site-desk-nav,

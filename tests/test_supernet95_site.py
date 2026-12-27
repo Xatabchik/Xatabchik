@@ -152,6 +152,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "--site-shell-left" in cabinet_css.text
     assert "top: var(--site-chrome-h)" in cabinet_css.text
     assert "grid-template-columns: var(--site-nav-w) minmax(0, 1fr)" in cabinet_css.text
+    assert "border-radius: 28px" in cabinet_css.text
+    assert "body.website-cabinet #site-nav-logout:hover" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
