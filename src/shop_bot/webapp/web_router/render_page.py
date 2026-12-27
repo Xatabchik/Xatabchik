@@ -46,10 +46,6 @@ _SITE_MENU = """
                         <span class="material-symbols-rounded text-[16px] text-gray-400">info</span>
                         <span class="text-[13px] font-medium">Уведомления</span>
                     </button>
-                    <button type="button" class="site-menu-item" data-site-hash="gifts">
-                        <span class="material-symbols-rounded text-[16px] text-gray-400">card_giftcard</span>
-                        <span class="text-[13px] font-medium">Подарки</span>
-                    </button>
                     <button type="button" class="site-menu-item" data-site-hash="settings">
                         <span class="material-symbols-rounded text-[16px] text-gray-400">settings</span>
                         <span class="text-[13px] font-medium">Настройки</span>
@@ -68,10 +64,6 @@ _SITE_NAV = """
         <button type="button" id="nav-renew" class="nav-tab site-desk-nav" data-site-hash="rebay">
             <span class="material-symbols-rounded text-[22px]">autorenew</span>
             <span class="text-[9px] font-bold">Продление</span>
-        </button>
-        <button type="button" id="nav-gifts" class="nav-tab site-desk-nav" data-site-hash="gifts">
-            <span class="material-symbols-rounded text-[22px]">card_giftcard</span>
-            <span class="text-[9px] font-bold">Подарки</span>
         </button>
         <button type="button" id="nav-notifications" class="nav-tab site-desk-nav" data-site-hash="notifications">
             <span class="material-symbols-rounded text-[22px]">info</span>
@@ -117,7 +109,7 @@ def _inject_website_cabinet(content: str) -> str:
     )
     content = content.replace(
         'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
-        'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">\n    <a class="site-home-link" href="/">На сайт</a>',
+        'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
         1,
     )
     content = content.replace(

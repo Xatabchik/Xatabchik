@@ -2,14 +2,13 @@
 (function () {
     if (!document.body.classList.contains('website-cabinet')) return;
 
-    const SITE_HASHES = ['notifications', 'gifts', 'settings'];
+    const SITE_HASHES = ['notifications', 'settings'];
     const MINI_PAGES = [
         'home-page', 'keys-page', 'finance-page', 'referral-page',
         'purchase-page', 'renew-page', 'setup-page', 'support-page',
     ];
     const NAV_BY_HASH = {
         notifications: 'nav-notifications',
-        gifts: 'nav-gifts',
         settings: 'nav-settings',
         pro: 'nav-settings',
         bay: 'nav-buy',
@@ -20,15 +19,8 @@
         ref: 'nav-referral',
         referral: 'nav-referral',
     };
-    const GIFT_STATUS = {
-        ready: 'Готов к отправке',
-        issuing: 'Активируется',
-        activated: 'Активирован',
-        cancelled: 'Отменён',
-    };
     const EMAIL_ONLY_ID = 999000000000;
 
-    let giftPlans = [];
     let notificationItems = [];
     let hasActiveKeys = true;
 
@@ -87,7 +79,6 @@
         if (nav) nav.style.display = 'flex';
         markNav(NAV_BY_HASH[name]);
         if (name === 'notifications') loadNotifications();
-        if (name === 'gifts') loadGifts();
         if (name === 'settings') loadSettings();
     }
 
@@ -110,7 +101,7 @@
             showMiniPage('referral-page', 'nav-referral');
             return;
         }
-        if (hash === 'setup') {
+        if (hash === 'setup' || hash === 'gifts') {
             go('');
             return;
         }
@@ -271,158 +262,6 @@
             renderNotificationRows();
         } catch (error) {
             status.textContent = 'Не удалось загрузить уведомления';
-        }
-    }
-
-    function safeLink(link) {
-        if (!link) return '';
-        try {
-            const url = new URL(link, window.location.origin);
-            if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-            if (!url.pathname.startsWith('/gift/')) return '';
-            return url.href;
-        } catch (error) {
-            return '';
-        }
-    }
-
-    function renderGiftCheckout() {
-        const buy = document.getElementById('site-gift-buy');
-        if (!buy || !giftPlans.length) return;
-        const form = document.createElement('form');
-        form.id = 'site-gift-checkout';
-        form.className = 'site-settings-form';
-        const select = document.createElement('select');
-        select.setAttribute('aria-label', 'Тариф подарка');
-        giftPlans.forEach((plan, index) => {
-            const option = document.createElement('option');
-            option.value = String(index);
-            const price = Number(plan.price);
-            const priceText = Number.isFinite(price)
-                ? price.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')
-                : String(plan.price);
-            option.textContent = plan.host + ' · ' + plan.name + ' — ' + priceText + ' ₽';
-            select.append(option);
-        });
-        const submit = document.createElement('button');
-        submit.type = 'submit';
-        submit.className = 'site-cabinet-primary';
-        submit.textContent = 'Купить с баланса';
-        const message = document.createElement('p');
-        message.className = 'site-cabinet-muted';
-        message.setAttribute('role', 'status');
-        form.append(select, submit, message);
-        buy.replaceWith(form);
-        form.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const plan = giftPlans[Number(select.value)];
-            if (!plan) return;
-            submit.disabled = true;
-            select.disabled = true;
-            message.textContent = '';
-            try {
-                const response = await window.apiFetch('/api/create-payment', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        plan_id: plan.id,
-                        host_name: plan.host,
-                        action: 'gift',
-                        payment_method: 'pay_balance',
-                        token: window.getAuthToken() || '',
-                    }),
-                });
-                const result = await response.json();
-                if (!response.ok || !result.ok) {
-                    throw new Error(result.error || (typeof result.detail === 'string' ? result.detail : 'Не удалось оформить подарок'));
-                }
-                if (result.payment_url) {
-                    window.location.href = result.payment_url;
-                    return;
-                }
-                okNote('Подарок оформлен');
-                await loadGifts();
-            } catch (error) {
-                message.textContent = error.message || 'Не удалось оформить подарок';
-                submit.disabled = false;
-                select.disabled = false;
-            }
-        });
-    }
-
-    async function loadGifts() {
-        const status = document.getElementById('site-gifts-status');
-        const list = document.getElementById('site-gifts-list');
-        const checkout = document.getElementById('site-gift-checkout');
-        if (checkout) {
-            const restored = document.createElement('button');
-            restored.type = 'button';
-            restored.id = 'site-gift-buy';
-            restored.className = 'site-cabinet-primary';
-            restored.innerHTML = '<span class="material-symbols-rounded">card_giftcard</span> Подарить подписку';
-            checkout.replaceWith(restored);
-        }
-        const buy = document.getElementById('site-gift-buy');
-        if (!status || !list) return;
-        status.textContent = 'Загрузка...';
-        list.replaceChildren();
-        try {
-            const response = await window.apiFetch('/api/site/gifts');
-            if (response.status === 401) {
-                window.location.href = '/login';
-                return;
-            }
-            const data = await response.json();
-            giftPlans = data.plans || [];
-            if (buy) buy.disabled = !giftPlans.length;
-            const gifts = data.gifts || [];
-            if (!gifts.length) {
-                status.textContent = 'Пока вы не отправляли подарков';
-                return;
-            }
-            status.textContent = '';
-            gifts.forEach((gift) => {
-                const item = document.createElement('article');
-                item.className = 'site-cabinet-card glass-card';
-                const head = document.createElement('strong');
-                head.textContent = gift.plan_name || 'Подарок';
-                const body = document.createElement('p');
-                const days = gift.days ? gift.days + ' дн.' : '';
-                body.textContent = [days, formatWhen(gift.created_at)].filter(Boolean).join(' · ');
-                const state = document.createElement('p');
-                state.textContent = GIFT_STATUS[gift.status] || gift.status || '';
-                item.append(head, body, state);
-                const link = safeLink(gift.link);
-                if (link) {
-                    const actions = document.createElement('div');
-                    actions.className = 'site-gift-link-actions flex flex-wrap items-center gap-2';
-                    const button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'site-cabinet-secondary';
-                    button.textContent = 'Скопировать ссылку';
-                    button.addEventListener('click', async () => {
-                        try {
-                            await navigator.clipboard.writeText(link);
-                            okNote('Ссылка на подарок скопирована');
-                        } catch (error) {
-                            note('Не удалось скопировать ссылку');
-                        }
-                    });
-                    const qr = document.createElement('button');
-                    qr.type = 'button';
-                    qr.className = 'site-cabinet-secondary';
-                    qr.setAttribute('data-qr-action', 'link');
-                    qr.setAttribute('data-url', link);
-                    qr.title = 'QR-код ссылки';
-                    qr.setAttribute('aria-label', 'QR-код ссылки');
-                    qr.textContent = 'QR-код';
-                    actions.append(button, qr);
-                    item.append(actions);
-                }
-                list.append(item);
-            });
-        } catch (error) {
-            status.textContent = 'Не удалось загрузить подарки';
         }
     }
 
@@ -666,21 +505,6 @@
                 }
                 go(hash);
             });
-        });
-        document.getElementById('gifts-page')?.addEventListener('click', (event) => {
-            const buy = event.target.closest('#site-gift-buy');
-            if (!buy) return;
-            if (!giftPlans.length) {
-                note('Нет доступных тарифов для подарка');
-                return;
-            }
-            renderGiftCheckout();
-        });
-        document.getElementById('site-gift-other-pay')?.addEventListener('click', () => {
-            go('bay');
-            setTimeout(() => {
-                if (typeof setPurchaseMode === 'function') setPurchaseMode('gift');
-            }, 50);
         });
         document.getElementById('site-notifications-read-all')?.addEventListener('click', () => {
             localStorage.setItem(readKey(), JSON.stringify(notificationItems.map((item) => item.id)));

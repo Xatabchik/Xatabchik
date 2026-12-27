@@ -31,8 +31,8 @@ def test_link_rows_offer_a_qr_button_next_to_copy():
     assert "closest('[data-qr-action=\"link\"]')" in js
     assert "/api/link/qr" in js
     assert "function toggleLinkQr(" in js
-    assert 'data-qr-action' in site_js
-    assert "QR-код" in site_js
+    assert "loadGifts" not in site_js
+    assert 'id="gifts-page"' not in site_js
     # Копирование по-прежнему читает текст ссылки у предыдущего соседа.
     assert 'data-copy-action="clipboard"' in gifts
     assert gifts.index('data-copy-action="clipboard"') < gifts.index('data-qr-action="link"')

@@ -358,10 +358,6 @@ body.site-login .site-back .material-symbols-rounded {
     font-size: 18px;
 }
 
-body.website-cabinet .site-home-link {
-    display: none;
-}
-
 body.website-cabinet #setup-page {
     display: none !important;
 }
@@ -650,10 +646,6 @@ body.website-cabinet .site-settings-form select {
     font-size: calc(14px + 2px * var(--site-fluid));
 }
 
-body.website-cabinet #site-gift-buy:disabled {
-    opacity: 0.45;
-}
-
 body.website-cabinet .site-cabinet-primary,
 body.website-cabinet .site-cabinet-secondary,
 body.website-cabinet .site-cabinet-danger {
@@ -773,11 +765,6 @@ body.website-cabinet .site-switch.is-on span {
     .site-footer {
         grid-template-columns: 1.2fr 1fr 1fr;
         align-items: start;
-    }
-
-    body.website-cabinet .site-home-link {
-        top: 18px;
-        left: 248px;
     }
 }
 
@@ -970,11 +957,10 @@ body.site-login {
     body.website-cabinet #nav-renew { order: 4; }
     body.website-cabinet #nav-finance { order: 5; }
     body.website-cabinet #nav-referral { order: 6; }
-    body.website-cabinet #nav-gifts { order: 7; }
-    body.website-cabinet #nav-notifications { order: 8; }
-    body.website-cabinet #nav-settings { order: 9; }
-    body.website-cabinet #nav-support { order: 10; }
-    body.website-cabinet .site-desk-link { order: 11; }
+    body.website-cabinet #nav-notifications { order: 7; }
+    body.website-cabinet #nav-settings { order: 8; }
+    body.website-cabinet #nav-support { order: 9; }
+    body.website-cabinet .site-desk-link { order: 10; }
     body.website-cabinet #site-nav-logout {
         position: fixed;
         left: var(--site-shell-left);
@@ -1009,10 +995,6 @@ body.site-login {
     body.website-cabinet .site-desk-link {
         text-decoration: none;
         color: #6b7280;
-    }
-
-    body.website-cabinet .site-home-link {
-        display: none;
     }
 
     body.website-cabinet .site-cabinet-back {
@@ -1376,7 +1358,6 @@ body.site-login {
     body.website-cabinet #profile-keys-list-container,
     body.website-cabinet #keys-search-results,
     body.website-cabinet #gifts-content:not(.hidden),
-    body.website-cabinet #site-gifts-list,
     body.website-cabinet #site-notifications-list,
     body.website-cabinet #referral-withdrawals {
         display: grid;
@@ -1393,42 +1374,16 @@ body.site-login {
 
     body.website-cabinet #gifts-content > :not(.glass-card),
     body.website-cabinet #keys-search-results > :not(.glass-card),
-    body.website-cabinet #site-gifts-list > :not(.site-cabinet-card),
     body.website-cabinet #site-notifications-list > :not(.site-cabinet-card),
     body.website-cabinet #referral-withdrawals > :not(.glass-card) {
         grid-column: 1 / -1;
     }
 
-    body.website-cabinet #gifts-page .site-settings-card {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        justify-content: start;
-        width: min(100%, 520px);
-        max-width: 520px;
-    }
-
-    body.website-cabinet #gifts-page .site-settings-card > p,
-    body.website-cabinet #gifts-page #site-gift-checkout {
-        grid-column: 1 / -1;
-    }
-
     body.website-cabinet #site-notifications-read-all,
-    body.website-cabinet #site-settings-password .site-cabinet-primary,
-    body.website-cabinet #site-gifts-list .site-cabinet-secondary {
+    body.website-cabinet #site-settings-password .site-cabinet-primary {
         width: auto;
         align-self: flex-start;
         justify-self: start;
-    }
-
-    body.website-cabinet #site-gifts-list .site-gift-link-actions {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        width: 100%;
-    }
-
-    body.website-cabinet #site-gifts-list .site-gift-link-actions .site-cabinet-secondary {
-        width: 100%;
-        white-space: nowrap;
     }
 
     body.website-cabinet #support-create-view > .glass-card {
@@ -1466,8 +1421,7 @@ body.site-login {
         align-items: start;
     }
 
-    body.website-cabinet #site-notifications-list,
-    body.website-cabinet #site-gifts-list {
+    body.website-cabinet #site-notifications-list {
         width: 100%;
     }
 
@@ -1768,12 +1722,6 @@ body.website-cabinet .key-content button[data-key-action]:not([data-key-action="
 
 body.website-cabinet .key-content button[data-key-action]:not([data-key-action="copy-key"]):not([data-key-action="open-key"]) .material-symbols-rounded {
     font-size: 14px !important;
-}
-
-@media (min-width: 1100px) {
-    body.website-cabinet #site-gifts-list .site-gift-link-actions {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
 }
 
 @media (min-width: 900px) and (max-width: 979px) {
@@ -2335,7 +2283,6 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #referral-page main,
     body.website-cabinet #settings-page .site-cabinet-main,
     body.website-cabinet #notifications-page .site-cabinet-main,
-    body.website-cabinet #gifts-page .site-cabinet-main,
     body.website-cabinet .site-desk-heading,
     body.website-cabinet .site-cabinet-head {
         width: min(100%, 860px);

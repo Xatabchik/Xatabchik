@@ -50,7 +50,7 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#site-home-links" in site_css.text
     assert "site-home-tile-subscriptions" in site_css.text
     assert "#profile-keys-list-container" in site_css.text
-    assert "#site-gifts-list" in site_css.text
+    assert "#site-gifts-list" not in site_css.text
     assert "#gifts-content:not(.hidden)" in site_css.text
     assert "repeat(2, minmax(0, 1fr))" in site_css.text
     assert "#keys-tabs:not(.hidden)" in site_css.text
@@ -98,12 +98,13 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert cabinet.status_code == 200
     assert 'id="profile-page"' in cabinet.text or 'id="home-page"' in cabinet.text
     assert "website-cabinet" in cabinet.text
-    assert "На сайт" in cabinet.text
+    assert "На сайт" not in cabinet.text
+    assert 'data-site-hash="gifts"' not in cabinet.text
     assert 'class="nav-tab site-desk-nav site-desk-link"' not in cabinet.text
     assert 'id="site-nav-logout"' in cabinet.text
     assert 'id="notifications-page"' in cabinet.text
     assert 'id="settings-page"' in cabinet.text
-    assert 'id="gifts-page"' in cabinet.text
+    assert 'id="gifts-page"' not in cabinet.text
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
     assert 'class="site-desk-brand"' in cabinet.text
@@ -124,7 +125,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="nav-setup"' not in cabinet.text
     assert "Установка" not in cabinet.text
     assert 'class="site-desk-heading"' in cabinet.text
-    assert 'id="site-gift-buy"' in cabinet.text
+    assert 'id="site-gift-buy"' not in cabinet.text
     assert 'id="site-notifications-read-all"' in cabinet.text
     assert 'id="site-settings-password"' in cabinet.text
     assert 'name="current_password"' in cabinet.text
@@ -137,7 +138,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'data-site-hash="notifications"' in cabinet.text
     assert 'data-site-hash="settings"' in cabinet.text
     assert 'data-site-hash="subscriptions"' in cabinet.text
-    assert 'href="/"' in cabinet.text
+    assert 'href="/"' not in cabinet.text
     assert "{{ logo_hidden" not in cabinet.text
     assert "/static/js/site-cabinet.js" in cabinet.text
     assert 'id="site-home-overview"' in cabinet.text
@@ -163,8 +164,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "border-radius: 28px" in cabinet_css.text
     assert "body.website-cabinet #site-nav-logout:hover" in cabinet_css.text
     assert "placeDesktopLogout" in cabinet_js.text
-    assert 'data-qr-action' in cabinet_js.text
-    assert "QR-код" in cabinet_js.text
+    assert "loadGifts" not in cabinet_js.text
+    assert 'id="gifts-page"' not in cabinet.text
     assert "--site-logout-h" in cabinet_css.text
     assert "max-height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" in cabinet_css.text
     assert "\n        height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" not in cabinet_css.text
@@ -184,8 +185,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "#gifts-content .grid-cols-3" not in cabinet_css.text
     assert "body.website-cabinet .link-action-btn" in cabinet_css.text
     assert "min-height: 36px !important;" in cabinet_css.text
-    assert "site-gift-link-actions .site-cabinet-secondary" in cabinet_css.text
-    assert "pay_balance" in cabinet_js.text
+    assert "site-gift-link-actions" not in cabinet_css.text
+    assert "#gifts-page" not in cabinet_css.text
+    assert "pay_balance" not in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
     assert "xatab-notifications-read-" in cabinet_js.text
