@@ -416,9 +416,9 @@
                     ? (info.auth_email || 'Почта указана')
                     : 'Не указан';
             }
-            if (passwordCard) passwordCard.hidden = !info.has_email_auth;
+            if (passwordCard) passwordCard.hidden = false;
             const profileBtn = document.getElementById('site-settings-profile');
-            if (profileBtn) profileBtn.hidden = !info.has_email_auth;
+            if (profileBtn) profileBtn.hidden = false;
         } catch (error) {
             if (email) email.textContent = 'Не удалось загрузить профиль';
         }

@@ -95,6 +95,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="site-gift-buy"' in cabinet.text
     assert 'id="site-notifications-read-all"' in cabinet.text
     assert 'id="site-settings-password"' in cabinet.text
+    assert 'name="current_password"' in cabinet.text
+    assert 'name="new_password"' in cabinet.text
+    assert 'name="confirm_password"' in cabinet.text
     assert 'id="site-settings-promo"' in cabinet.text
     assert 'class="site-settings-contacts-grid"' in cabinet.text
     assert 'id="site-settings-logout-card"' in cabinet.text
