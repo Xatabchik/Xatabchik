@@ -177,6 +177,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "body.website-cabinet #site-key-search-input:focus" in cabinet_css.text
     assert "body.website-cabinet #site-home-notification-badge" in cabinet_css.text
     assert "body.website-cabinet #logout-btn" in cabinet_css.text
+    assert "body.website-cabinet #action-modal-content::-webkit-scrollbar" in cabinet_css.text
     assert "left: calc(50% + 6px);" in cabinet_css.text
     assert "box-shadow: none;" in cabinet_css.text
     assert "scrollbar-width: none;" in cabinet_css.text
