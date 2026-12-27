@@ -164,6 +164,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "padding: 92px 0 56px 20px;" in cabinet_css.text
     assert "body.website-cabinet #notifications-page::-webkit-scrollbar" in cabinet_css.text
     assert "scrollbar-width: none;" in cabinet_css.text
+    assert "body.website-cabinet #referral-page > .absolute" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text

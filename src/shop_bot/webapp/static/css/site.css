@@ -1066,7 +1066,9 @@ body.site-login {
     body.website-cabinet #purchase-page > header,
     body.website-cabinet #renew-page > header,
     body.website-cabinet #purchase-page > .absolute,
-    body.website-cabinet #renew-page > .absolute {
+    body.website-cabinet #renew-page > .absolute,
+    body.website-cabinet #referral-page > .absolute,
+    body.website-cabinet #support-page > .absolute {
         display: none;
     }
 
