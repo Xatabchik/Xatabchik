@@ -2451,4 +2451,26 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
         min-height: 84px;
         border-radius: 18px;
     }
+
+    body.website-cabinet .site-home-tile[data-site-hash="notifications"] {
+        position: relative;
+    }
+
+    body.website-cabinet #site-home-notification-badge {
+        position: absolute;
+        top: 8px;
+        left: calc(50% + 6px);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        font-size: 11px;
+        line-height: 1;
+    }
+
+    body.website-cabinet #site-home-notification-badge[hidden] {
+        display: none;
+    }
 }
