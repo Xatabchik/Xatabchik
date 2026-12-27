@@ -57,6 +57,10 @@ _SITE_MENU = """
 """
 
 _SITE_NAV = """
+        <button type="button" class="site-desk-brand" data-site-hash="">
+            <img alt="">
+            <span class="site-desk-brand-title"></span>
+        </button>
         <button type="button" id="nav-buy" class="nav-tab site-desk-nav" data-site-hash="bay">
             <span class="material-symbols-rounded text-[22px]">shopping_bag</span>
             <span class="text-[9px] font-bold">Купить</span>
@@ -139,11 +143,50 @@ def _inject_website_cabinet(content: str) -> str:
     )
     content = _inject_desk_heading(
         content,
+        "home-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Главная</h1><span>Баланс, ключи и текущая подписка.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "keys-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Подписки</h1><span>Активные ключи, поиск и подарочные подписки.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "finance-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Финансы</h1><span>Баланс, пополнение и история операций.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "referral-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Партнёрка</h1><span>Рефералы, начисления и заявки на вывод.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "support-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Поддержка</h1><span>Вопросы по подключению и оплате.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
         "purchase-page",
         """
         <section class="site-desk-heading">
-            <div><p>Покупка</p><h1>Выберите тариф</h1></div>
-            <span>Вариант подключения, устройства и срок.</span>
+            <div><p>Покупка</p><h1>Выберите тариф</h1><span>Вариант подключения, устройства и срок.</span></div>
         </section>""",
     )
     content = _inject_desk_heading(
@@ -151,8 +194,7 @@ def _inject_website_cabinet(content: str) -> str:
         "renew-page",
         """
         <section class="site-desk-heading">
-            <div><p>Продление</p><h1>Продлите активный ключ</h1></div>
-            <span>Выберите ключ, срок продления и оплатите подписку.</span>
+            <div><p>Продление</p><h1>Продлите активный ключ</h1><span>Выберите ключ, срок продления и оплатите подписку.</span></div>
         </section>""",
     )
     return content

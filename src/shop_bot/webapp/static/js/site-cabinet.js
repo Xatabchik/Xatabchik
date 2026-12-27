@@ -458,6 +458,20 @@
         applySiteHash();
     }
 
+    function bindDesktopBrand() {
+        const brand = document.querySelector('.site-desk-brand');
+        const logo = document.querySelector('#home-page header img');
+        const title = document.querySelector('#home-page header h1');
+        if (!brand) return;
+        const image = brand.querySelector('img');
+        const label = brand.querySelector('.site-desk-brand-title');
+        if (image && logo) {
+            image.src = logo.getAttribute('src') || '';
+            image.hidden = logo.hidden || !image.src;
+        }
+        if (label && title) label.textContent = title.textContent.trim();
+    }
+
     function bindDesktopLabels() {
         const desktop = window.matchMedia('(min-width: 900px)').matches;
         const keysTitle = document.querySelector('#keys-page h1');
@@ -472,6 +486,7 @@
     }
 
     function bind() {
+        bindDesktopBrand();
         bindDesktopLabels();
         window.addEventListener('resize', bindDesktopLabels);
         const homeLinks = document.getElementById('site-home-links');

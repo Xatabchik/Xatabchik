@@ -79,6 +79,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="gifts-page"' in cabinet.text
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
+    assert 'class="site-desk-brand"' in cabinet.text
+    assert "Баланс, ключи и текущая подписка." in cabinet.text
     assert "Настройка на устройстве" not in cabinet.text
     assert 'id="nav-setup"' not in cabinet.text
     assert "Установка" not in cabinet.text
@@ -97,6 +99,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     cabinet_js = site.get("/static/js/site-cabinet.js")
     assert cabinet_js.status_code == 200
     assert "renderHomeOverview" in cabinet_js.text
+    assert "bindDesktopBrand" in cabinet_js.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
