@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="description" content="Подписки SuperNet95, подключение устройств и личный кабинет.">
+    <title>{{ brand }} — твой интернет, твои правила</title>
+    <link rel="icon" href="{{ logo }}" type="image/png">
+    <link rel="stylesheet" href="/static/site/landing-utilities.css">
+    <link rel="stylesheet" href="/static/site/landing.css">
+    <link rel="stylesheet" href="/static/site/light.css">
+    <script src="/static/site/theme.js" defer></script>
+</head>
+<body>
+    <div id="auth-container" class="min-h-screen w-full">
+        <!-- Theme icons: Lucide, ISC. https://lucide.dev/license -->
+        <svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="x-icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol><symbol id="x-icon-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol></svg>
+        <header class="desktop-nav sticky top-0 z-50 border-b border-white/5 bg-black/35 backdrop-blur-2xl">
+            <div class="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+                <a href="/#top" class="flex items-center gap-3">
+                    <img src="{{ logo }}" alt="Логотип SuperNet95" class="h-10 w-10 rounded-xl object-cover border border-white/10 bg-white/5">
+                    <span class="text-sm font-black uppercase tracking-[0.28em] text-white">SuperNet95</span>
+                </a>
+                <nav class="flex items-center gap-6 text-sm font-bold text-gray-400">
+                    <a href="/#top" class="transition hover:text-white">Главная</a>
+                    <a href="/#tariffs" class="transition hover:text-white">Тарифы</a>
+                    <a href="/#connect" class="transition hover:text-white">Подключение</a>
+                    <a href="/#faq" class="transition hover:text-white">FAQ</a>
+                    <div class="x-theme-toggle" role="group" aria-label="Тема оформления"><button type="button" data-cabinet-theme="light" aria-label="Светлая тема" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#x-icon-sun"/></svg></button><button type="button" data-cabinet-theme="dark" aria-label="Тёмная тема" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#x-icon-moon"/></svg></button></div>
+                    <a href="/cabinet" data-open-auth class="rounded-2xl bg-white px-5 py-2.5 text-black transition hover:scale-[1.02]">Личный кабинет</a>
+                </nav>
+            </div>
+        </header>
+
+        <main id="top" class="relative z-10">
+            <section class="x-site-hero landing-section">
+                <div class="x-site-hero-inner">
+                    <div class="x-site-hero-type" aria-hidden="true">SuperNet<span>95</span></div>
+                    <div class="x-site-hero-copy">
+                        <p class="x-site-kicker">Твой пропуск в интернет · 01 / ∞</p>
+                        <h1>Твой интернет.<br><em>Твои правила.</em></h1>
+                        <p class="x-site-lead">Смотри, общайся и работай без лишних границ. VPN, который легко подключить и удобно держать под контролем.</p>
+                        <div class="x-site-hero-actions">
+                            <a href="/cabinet" data-scroll-auth class="x-site-cta">Открыть кабинет <span class="material-icons-round" aria-hidden="true">↗</span></a>
+                            <a href="#connect" class="x-site-text-link">Как это работает <span class="material-icons-round" aria-hidden="true">↓</span></a>
+                        </div>
+                        <p class="x-site-platforms">iOS <span>/</span> Android <span>/</span> Windows <span>/</span> macOS</p>
+                    </div>
+                    <div class="x-site-hero-art"><img class="site-hero-logo" src="{{ logo }}" width="640" height="640" alt="Логотип SuperNet95"></div>
+                    <div class="x-site-hero-tail" aria-hidden="true"><span>ДОСТУП В СВОЁМ РИТМЕ</span><span>✳ ─ ✳ ─ ✳ &nbsp; ›› &nbsp; ✳ ─ ✳ ─ ✳</span><span>01 / ∞</span></div>
+                </div>
+            </section>
+            <section id="about" class="landing-section mx-auto max-w-7xl px-6 py-10 lg:py-20">
+                <div class="mb-10 max-w-3xl">
+                    <p class="text-[11px] font-black uppercase tracking-[0.35em] text-primary">01 / В твоём ритме</p>
+                    <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-5xl">Больше свободы.<br>Меньше лишнего.</h2>
+                </div>
+                <div class="grid gap-4 lg:grid-cols-4">
+                    <div class="glass-card rounded-[30px] p-6 lg:col-span-2">
+                        <span class="material-icons-round text-3xl text-primary" aria-hidden="true">▷</span>
+                        <h3 class="mt-5 text-2xl font-black text-white">Смотри без пауз.</h3>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Любимые видео, трансляции и сервисы снова рядом. Подключайся и занимайся тем, что нравится.</p>
+                    </div>
+                    <div class="glass-card rounded-[30px] p-6">
+                        <span class="material-icons-round text-3xl text-primary" aria-hidden="true">◴</span>
+                        <h3 class="mt-5 text-xl font-black text-white">Живи на своей скорости.</h3>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Один ключ для работы, общения и всего, что не хочется откладывать.</p>
+                    </div>
+                    <div class="glass-card rounded-[30px] p-6">
+                        <span class="material-icons-round text-3xl text-primary" aria-hidden="true">▣</span>
+                        <h3 class="mt-5 text-xl font-black text-white">Забирай с собой.</h3>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">На телефоне, ноутбуке и других устройствах — SuperNet95 там, где тебе удобно.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="connect" class="x-site-connect landing-section">
+                <div class="x-site-connect-copy">
+                    <p class="x-site-kicker">02 / Подключение</p>
+                    <h2>Три шага.<br>И ты в сети.</h2>
+                    <p>Всё нужное для подключения — в одном кабинете. Никаких сложных ручных настроек.</p>
+                    <div class="x-site-steps">
+                        <div><b>01</b><span><strong>Войди в кабинет</strong><small>Через Telegram или по email.</small></span></div>
+                        <div><b>02</b><span><strong>Выбери доступ</strong><small>Выбери подходящий тариф.</small></span></div>
+                        <div><b>03</b><span><strong>Подключи устройство</strong><small>Добавь ключ по ссылке или QR-коду и пользуйся.</small></span></div>
+                    </div>
+                </div>
+                <div class="x-site-connect-art"><img src="{{ logo }}" loading="lazy" width="640" height="640" alt=""></div>
+            </section>
+
+            <section id="tariffs" class="landing-section mx-auto max-w-7xl px-6 py-10 lg:py-20">
+                <div class="mb-10 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                    <div>
+                        <p class="text-[11px] font-black uppercase tracking-[0.35em] text-primary">Тарифы</p>
+                        <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-5xl">Свобода по подписке.</h2>
+                    </div>
+                    <p class="max-w-md text-sm leading-7 text-gray-400">Выбирай срок и управляй доступом в кабинете. Цены и условия здесь такие же, как в боте.</p>
+                </div>
+                <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {% for plan in plans %}
+<article class="landing-tariff-card group relative overflow-hidden rounded-[28px] border border-white/10 bg-white/[0.045] p-5 shadow-2xl transition-all hover:-translate-y-1 hover:border-primary/40 hover:bg-white/[0.07]">
+                    <div class="absolute -right-10 -top-10 h-28 w-28 rounded-full bg-primary/10 blur-3xl transition-all group-hover:bg-primary/20"></div>
+                    <div class="relative z-10 flex h-full flex-col gap-4">
+                        <div class="flex items-start justify-between gap-3">
+                            <div>
+                                <p class="text-[10px] font-black uppercase tracking-[0.28em] text-primary">{{ plan.name or plan.duration }}</p>
+                                <h3 class="mt-2 text-xl font-black text-white">{{ plan.duration }}</h3>
+                                <p class="mt-1 text-xs font-semibold text-gray-500">{{ plan.host }}</p>
+                            </div>
+                            <span class="material-icons-round rounded-2xl border border-primary/20 bg-primary/10 p-2 text-primary" aria-hidden="true">↯</span>
+                        </div>
+                        <p class="min-h-[34px] text-sm leading-relaxed text-gray-400">{{ plan.description }}</p>
+                        <div class="mt-auto rounded-2xl border border-white/10 bg-black/20 p-4">
+                            <div class="flex items-end justify-between gap-3">
+                                <div>
+                                    <div class="text-[10px] font-black uppercase tracking-widest text-gray-500">Срок</div>
+                                    <div class="mt-1 text-sm font-bold text-gray-200">{{ plan.duration }}</div>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-3xl font-black text-white">{{ plan.price }}</span>
+                                    <span class="text-sm font-bold text-gray-400"> ₽</span>
+                                </div>
+                            </div>
+                        </div>
+                        <a href="/cabinet#bay" data-scroll-auth class="mt-1 w-full rounded-2xl bg-white px-4 py-3 text-sm font-black text-black transition-all hover:scale-[1.01] active:scale-[0.98]">
+                            Выбрать тариф
+                        </a>
+                    </div>
+                </article>
+{% else %}<p>Активные тарифы появятся здесь после настройки.</p>{% endfor %}
+                </div>
+            </section>
+
+            <section id="faq" class="landing-section mx-auto max-w-5xl px-6 py-10 pb-20 lg:py-20">
+                <div class="mb-8 text-center">
+                    <p class="text-[11px] font-black uppercase tracking-[0.35em] text-primary">FAQ</p>
+                    <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-5xl">На связи.<br>С ответами.</h2>
+                </div>
+                <div class="space-y-3">
+                    <details class="faq-item glass-card rounded-[24px] p-5" open>
+                        <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left text-base font-black text-white">
+                            Как получить VPN ключ?
+                            <span class="faq-chevron material-icons-round text-primary transition-transform" aria-hidden="true">⌄</span>
+                        </summary>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Авторизуйтесь в личном кабинете, выберите тариф и способ оплаты. После успешной оплаты ключ появится в кабинете автоматически.</p>
+                    </details>
+                    <details class="faq-item glass-card rounded-[24px] p-5">
+                        <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left text-base font-black text-white">
+                            На каких устройствах работает VPN?
+                            <span class="faq-chevron material-icons-round text-primary transition-transform" aria-hidden="true">⌄</span>
+                        </summary>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Подключайте совместимые телефоны, компьютеры и другие устройства. В кабинете есть ссылка, QR-код и инструкция для каждого ключа.</p>
+                    </details>
+                    <details class="faq-item glass-card rounded-[24px] p-5">
+                        <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left text-base font-black text-white">
+                            Что делать, если VPN не подключается?
+                            <span class="faq-chevron material-icons-round text-primary transition-transform" aria-hidden="true">⌄</span>
+                        </summary>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Откройте раздел поддержки в кабинете и создайте обращение. Также в кабинете есть раздел установки и настройки для ваших ключей.</p>
+                    </details>
+                    <details class="faq-item glass-card rounded-[24px] p-5">
+                        <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left text-base font-black text-white">
+                            Нужен ли Telegram для входа?
+                            <span class="faq-chevron material-icons-round text-primary transition-transform" aria-hidden="true">⌄</span>
+                        </summary>
+                        <p class="mt-3 text-sm leading-7 text-gray-400">Можно войти через Telegram или использовать Email-регистрацию. Способ восстановления пароля зависит от настроек аккаунта.</p>
+                    </details>
+                </div>
+            </section>
+            <section class="x-site-final-cta landing-section">
+                <div><p class="x-site-kicker">SuperNet95 · Всегда рядом</p><h2>Меньше границ.<br>Больше тебя.</h2><p>Выбери тариф и управляй доступом в кабинете.</p><a href="/cabinet" data-scroll-auth class="x-site-cta">Открыть кабинет <span class="material-icons-round" aria-hidden="true">↗</span></a></div>
+            </section>
+        </main>
+        <footer class="x-site-footer x-legal-site-footer">
+            <div>
+                <strong>{{ brand }}</strong>
+                <p>Управляй VPN-доступом в удобном кабинете.</p>
+            </div>
+            <nav aria-label="Разделы сайта">
+                <strong>{{ brand }}</strong>
+                <a href="/#tariffs">Тарифы</a>
+                <a href="/#connect">Подключение</a>
+                <a href="/#faq">FAQ</a>
+                <a href="/cabinet" data-open-auth>Кабинет</a>
+            </nav>
+            <nav aria-label="Правовые документы">
+                <strong>Правовые документы</strong>
+                {% if terms_url %}
+                <a href="{{ terms_url }}">Пользовательское соглашение</a>
+                {% else %}
+                <span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>
+                {% endif %}
+            </nav>
+        </footer>
+    </div>
+
+
+</body>
+</html>

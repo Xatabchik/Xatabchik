@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="ru" class="dark auth-standalone">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{{ panel_brand_title }} — личный кабинет</title>
+    <link rel="icon" href="{{ webapp_icon }}" type="image/png">
+    <link rel="stylesheet" href="{{ app_css_href }}">
+    <link rel="stylesheet" href="/static/site/landing-utilities.css">
+    <link rel="stylesheet" href="/static/site/landing.css">
+    {{ website_head }}
+</head>
+<body class="site-login">
+    <div id="auth-modal" class="auth-modal">
+        <div class="x-auth-page-bar"><a href="/"><img src="/static/site/supernet95.png" alt="Логотип SuperNet95"><strong>SuperNet95</strong></a><a href="/"><span class="material-icons-round">←</span> На главную</a></div>
+        <div class="auth-modal-backdrop" data-close-auth></div>
+        <aside id="auth" class="auth-dialog glass-card">
+            <img class="x-auth-visual-logo" src="/static/site/supernet95.png" alt="">
+
+                    <div class="absolute -right-16 -top-16 h-40 w-40 rounded-full bg-primary/15 blur-[60px]"></div>
+                    <div class="relative z-10" id="site-auth-content">
+                        <div id="auth-header" class="mb-6 flex flex-col items-center text-center">
+                            <div class="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] border border-primary/20 bg-primary/10 shadow-[0_0_35px_rgba(16,185,129,0.12)]">
+                                <span class="material-icons-round text-4xl text-primary">⌑</span>
+                            </div>
+                            <h2 class="text-2xl font-black tracking-tight text-white">Личный кабинет</h2>
+                            <p class="mt-2 max-w-[330px] text-sm leading-6 text-gray-400">Войдите или создайте аккаунт по email и паролю</p>
+                        </div>
+
+                        <div id="pending-action-banner" class="hidden mb-4 rounded-xl border border-primary/20 p-3 text-sm">
+                            <span id="pending-action-icon" aria-hidden="true" class="hidden"></span>
+                            <span id="pending-action-text"></span>
+                        </div>
+
+                        <div id="email-auth-form" class="flex flex-col gap-4">
+                            <div class="text-center" id="email-auth-intro">
+                                <h3 class="text-xl font-black text-white">Email вход</h3>
+                                <p class="mt-1 text-xs text-gray-500">Войдите или создайте аккаунт для браузерной версии</p>
+                            </div>
+                            <div class="x-email-tabs site-email-mode" aria-label="Режим авторизации"><button type="button" id="x-email-signin" aria-pressed="true">Войти</button><button type="button" id="x-email-signup" aria-pressed="false">Создать аккаунт</button></div>
+                            <div class="flex flex-col gap-3">
+                                <input type="email" id="email-input" placeholder="Email" class="auth-input">
+                                <input type="password" id="password-input" placeholder="Пароль" class="auth-input">
+                            </div>
+                            <div id="email-error" class="hidden rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-center text-xs font-bold text-red-400">Ошибка</div>
+                            <div class="grid gap-2 sm:grid-cols-2">
+                                <button id="email-login-btn" type="button" class="rounded-2xl bg-primary px-4 py-3.5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_20px_rgba(16,185,129,0.22)] transition hover:scale-[1.01] active:scale-[0.98]">Войти</button>
+                                <button id="email-register-btn" type="button" class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3.5 text-xs font-black uppercase tracking-wider text-gray-200 transition hover:bg-white/10 active:scale-[0.98]">Регистрация</button>
+                            </div>
+                            <div class="flex items-center justify-between border-t border-white/5 pt-4">
+                                <button id="forgot-password-btn" type="button" class="text-[10px] font-black uppercase tracking-widest text-primary transition hover:text-emerald-300">Забыли пароль?</button>
+                            </div>
+                        </div>
+                        <div id="auth-methods" class="flex flex-col gap-3">
+                            <a id="auth-link" class="flex w-full items-center justify-center gap-3 rounded-2xl bg-white px-5 py-4 text-sm font-black text-black">
+                                <span aria-hidden="true" class="material-icons-round text-[19px]">➤</span>
+                                <span>Войти через Telegram</span>
+                            </a>
+                        </div>
+
+        <!-- Email Verification Form -->
+        <div id="email-verify-form" class="hidden flex-col gap-4 w-full px-5 max-w-[340px] mx-auto mt-2">
+            <h3 class="text-white text-base font-black text-center mb-1 uppercase tracking-wide">Подтверждение Email</h3>
+            <p class="text-[11px] text-gray-400 text-center leading-relaxed">Мы отправили 6-значный код на <span id="verify-email-label" class="text-white font-bold"></span>. Введите его ниже.</p>
+
+            <div class="flex justify-between gap-2 w-full max-w-[280px] mx-auto" id="verify-code-inputs">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <input type="text" inputmode="numeric" maxlength="1" class="verify-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+            </div>
+
+            <div id="verify-error" class="hidden text-red-500 text-[11px] text-center font-bold">Ошибка</div>
+
+            <button id="verify-confirm-btn" class="w-full bg-primary text-white font-black py-3.5 text-xs uppercase tracking-wider rounded-2xl shadow-[0_0_15px_rgba(16,185,129,0.3)] hover:shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all">Подтвердить</button>
+
+            <div class="flex items-center justify-between px-1">
+                <button id="verify-resend-btn" class="text-primary text-[10px] font-black uppercase tracking-widest hover:text-emerald-400 transition-colors py-1 disabled:opacity-40 disabled:cursor-not-allowed">Отправить код повторно</button>
+                <span id="verify-resend-timer" class="hidden text-gray-500 text-[10px] font-black uppercase tracking-widest bg-white/5 px-2 py-0.5 rounded-md"><span id="verify-timer-val">60</span>s</span>
+            </div>
+
+            <div class="flex justify-center w-full mt-1 pt-3 border-t border-white/5">
+                <button id="verify-back-btn" class="text-gray-500 text-[10px] font-black uppercase tracking-widest hover:text-white transition-colors py-1">Отмена</button>
+            </div>
+        </div>
+
+        <!-- Reset Password Form -->
+        <div id="reset-password-form" class="hidden flex-col gap-4 w-full px-5 max-w-[340px] mx-auto mt-2">
+            <h3 class="text-white text-base font-black text-center mb-1 uppercase tracking-wide">Восстановление пароля</h3>
+            
+            <!-- Step 1: Request Code -->
+            <div id="reset-step-1" class="flex flex-col gap-4 w-full">
+                <p class="text-[11px] text-gray-400 text-center leading-relaxed">Пожалуйста, введите Email. Код подтверждения будет отправлен в привязанный Telegram аккаунт.</p>
+                <input type="email" id="reset-email-input" placeholder="Ваш Email" class="w-full bg-black/20 border border-white/10 text-white placeholder-gray-500 rounded-2xl px-4 py-3.5 text-sm focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                <div id="reset-error-1" class="hidden text-red-500 text-[11px] text-center font-bold">Ошибка</div>
+                <button id="reset-request-btn" class="w-full bg-primary/20 hover:bg-primary/30 text-primary py-3.5 text-xs uppercase tracking-wider font-bold rounded-2xl border border-primary/30 shadow-[0_0_15px_rgba(16,185,129,0.1)] active:scale-[0.98] transition-all mt-1">Получить код в Telegram</button>
+            </div>
+
+            <!-- Step 2: Verify and New Password -->
+            <div id="reset-step-2" class="hidden flex-col gap-4 w-full">
+                <p id="reset-sent-msg" class="text-[11px] text-white text-center font-bold tracking-wider mb-1">Код отправлен в телеграм <span id="reset-sent-email" class="hidden"></span></p>
+                
+                <div class="flex justify-between gap-2 w-full max-w-[280px] mx-auto" id="reset-code-inputs">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                    <input type="text" inputmode="numeric" maxlength="1" class="reset-digit w-10 h-14 bg-black/20 border border-white/10 rounded-xl text-center text-xl text-white font-mono focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner">
+                </div>
+
+                <div id="reset-new-password-container" class="hidden w-full transition-all">
+                    <input type="password" id="reset-new-password" placeholder="Новый пароль" class="w-full bg-black/20 border border-white/10 text-white placeholder-gray-500 rounded-2xl px-4 py-3.5 text-sm focus:outline-none focus:border-primary/50 focus:bg-white/5 transition-all shadow-inner mt-2">
+                </div>
+                
+                <div id="reset-error-2" class="hidden text-red-500 text-[11px] text-center font-bold">Ошибка</div>
+
+                <div class="flex items-center justify-between px-1" id="reset-timer-container">
+                    <span class="text-gray-500 text-[10px] font-black uppercase tracking-widest">Ожидание...</span>
+                    <span id="reset-timer" class="text-primary text-[10px] font-black flex items-center gap-1 bg-primary/10 px-2 py-0.5 rounded-md"><span id="timer-val">60</span>s</span>
+                </div>
+
+                <button id="reset-verify-btn" class="hidden w-full bg-primary text-white font-black py-3.5 text-xs uppercase tracking-wider rounded-2xl shadow-[0_0_15px_rgba(16,185,129,0.3)] hover:shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all mt-1">Сохранить пароль</button>
+            </div>
+
+            <div class="flex justify-center w-full mt-2 pt-3 border-t border-white/5 relative items-center">
+                <button id="back-to-login-btn" class="text-gray-500 text-[10px] font-black uppercase tracking-widest hover:text-white transition-colors py-1">Отмена</button>
+                <button id="reset-back-step-btn" class="hidden text-gray-500 text-[10px] font-black uppercase tracking-widest hover:text-white transition-colors py-1 absolute">Назад</button>
+            </div>
+        </div>
+
+
+                    </div>
+                </aside>
+            </div>
+    <script>
+        // ── Pending action (подарок/реферальная ссылка), см. /gift/<code> и /ref/<id> ──
+        // Единственный источник истины — серверный pending_token; здесь он только
+        // передаётся по цепочке редиректов/входа, не более.
+        const PENDING_TOKEN = new URLSearchParams(window.location.search).get('pending_token') || '';
+
+        function appendPendingToken(url) {
+            if (url === '/' && document.body.classList.contains('site-login')) {
+                const cabinetPath = "{{ login_success_path }}";
+                const query = PENDING_TOKEN ? '?pending_token=' + encodeURIComponent(PENDING_TOKEN) : '';
+                return cabinetPath + query + window.location.hash;
+            }
+            if (!PENDING_TOKEN) return url;
+            return url + (url.includes('?') ? '&' : '?') + 'pending_token=' + encodeURIComponent(PENDING_TOKEN);
+        }
+
+        async function loadPendingActionBanner() {
+            if (!PENDING_TOKEN) return;
+            try {
+                const res = await fetch('/api/webapp/pending-actions/info?pending_token=' + encodeURIComponent(PENDING_TOKEN));
+                const data = await res.json();
+                const banner = document.getElementById('pending-action-banner');
+                const text = document.getElementById('pending-action-text');
+                const icon = document.getElementById('pending-action-icon');
+                if (!banner || !text) return;
+                if (data.valid) {
+                    text.textContent = data.message || (data.action_type === 'gift'
+                        ? 'После входа подарок будет активирован на ваш аккаунт.'
+                        : 'После регистрации вы станете участником реферальной программы.');
+                    icon.textContent = data.action_type === 'gift' ? 'redeem' : 'group_add';
+                    banner.classList.remove('hidden');
+                }
+                // Если ссылка невалидна (истекла/использована) — банер просто не показываем,
+                // вход всё равно должен продолжать работать в обычном режиме.
+            } catch (e) { /* тихо игнорируем — вход не должен зависеть от этого запроса */ }
+        }
+        loadPendingActionBanner();
+
+        document.addEventListener("DOMContentLoaded", function () {
+            const authContainer = document.getElementById('site-auth-content');
+            const authLink = document.getElementById('auth-link');
+            const authHeader = document.getElementById('auth-header');
+            
+            const authMethods = document.getElementById('auth-methods');
+            const emailAuthForm = document.getElementById('email-auth-form');
+            const emailLoginBtn = document.getElementById('email-login-btn');
+            const emailRegisterBtn = document.getElementById('email-register-btn');
+            const emailInput = document.getElementById('email-input');
+            const passwordInput = document.getElementById('password-input');
+            const emailError = document.getElementById('email-error');
+
+            async function submitEmailAuth(isRegister) {
+                const email = emailInput.value.trim();
+                const password = passwordInput.value.trim();
+                
+                if (!email || !password) {
+                    emailError.textContent = "Введите Email и пароль";
+                    emailError.classList.remove('hidden');
+                    return;
+                }
+
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    emailError.textContent = "Введите корректный Email (например: user@mail.ru)";
+                    emailError.classList.remove('hidden');
+                    return;
+                }
+
+                if (isRegister) {
+                    if (password.length < 8) {
+                        emailError.textContent = "Пароль должен содержать минимум 8 символов";
+                        emailError.classList.remove('hidden');
+                        return;
+                    }
+                    if (/^\d+$/.test(password)) {
+                        emailError.textContent = "Пароль не должен состоять только из цифр";
+                        emailError.classList.remove('hidden');
+                        return;
+                    }
+                    if (!/[A-Za-zА-Яа-яЁё]/.test(password)) {
+                        emailError.textContent = "Пароль должен содержать хотя бы одну букву";
+                        emailError.classList.remove('hidden');
+                        return;
+                    }
+                    if (!/\d/.test(password)) {
+                        emailError.textContent = "Пароль должен содержать хотя бы одну цифру";
+                        emailError.classList.remove('hidden');
+                        return;
+                    }
+                    if (new Set(password).size < 2) {
+                        emailError.textContent = "Пароль слишком простой — используйте разные символы";
+                        emailError.classList.remove('hidden');
+                        return;
+                    }
+                }
+                
+                const endpoint = isRegister ? '/api/auth/email/register' : '/api/auth/email/login';
+                emailLoginBtn.disabled = true;
+                emailRegisterBtn.disabled = true;
+                emailLoginBtn.classList.add('opacity-50');
+                emailRegisterBtn.classList.add('opacity-50');
+                
+                try {
+                    const res = await fetch(endpoint, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email, password })
+                    });
+                    const data = await res.json();
+                    
+                    if (data.ok && data.token) {
+                        loginWithToken(data.token);
+                    } else if (data.ok && data.requires_verification) {
+                        openVerifyForm(email, true);
+                    } else if (!data.ok && data.email_not_verified) {
+                        openVerifyForm(email, false);
+                    } else {
+                        emailError.textContent = data.error || "Ошибка связи с сервером";
+                        emailError.classList.remove('hidden');
+                    }
+                } catch (e) {
+                    emailError.textContent = "Ошибка сети";
+                    emailError.classList.remove('hidden');
+                }
+                emailLoginBtn.disabled = false;
+                emailRegisterBtn.disabled = false;
+                emailLoginBtn.classList.remove('opacity-50');
+                emailRegisterBtn.classList.remove('opacity-50');
+            }
+
+            if(emailLoginBtn) emailLoginBtn.addEventListener('click', () => submitEmailAuth(false));
+            if(emailRegisterBtn) emailRegisterBtn.addEventListener('click', () => submitEmailAuth(true));
+
+            // Email Verification Logic
+            const emailVerifyForm = document.getElementById('email-verify-form');
+            const verifyEmailLabel = document.getElementById('verify-email-label');
+            const verifyError = document.getElementById('verify-error');
+            const verifyConfirmBtn = document.getElementById('verify-confirm-btn');
+            const verifyResendBtn = document.getElementById('verify-resend-btn');
+            const verifyResendTimer = document.getElementById('verify-resend-timer');
+            const verifyTimerVal = document.getElementById('verify-timer-val');
+            const verifyBackBtn = document.getElementById('verify-back-btn');
+            const verifyDigitInputs = document.querySelectorAll('.verify-digit');
+            let verifyResendInterval;
+            let verifyPendingEmail = '';
+
+            function startVerifyResendCooldown(seconds) {
+                let timeLeft = seconds;
+                verifyResendBtn.disabled = true;
+                verifyResendTimer.classList.remove('hidden');
+                verifyTimerVal.textContent = timeLeft;
+                if (verifyResendInterval) clearInterval(verifyResendInterval);
+                verifyResendInterval = setInterval(() => {
+                    timeLeft--;
+                    verifyTimerVal.textContent = timeLeft;
+                    if (timeLeft <= 0) {
+                        clearInterval(verifyResendInterval);
+                        verifyResendBtn.disabled = false;
+                        verifyResendTimer.classList.add('hidden');
+                    }
+                }, 1000);
+            }
+
+            function openVerifyForm(email, autoStartCooldown) {
+                verifyPendingEmail = email;
+                verifyEmailLabel.textContent = email;
+                authHeader.classList.add('hidden');
+                authMethods.classList.add('hidden');
+                emailAuthForm.classList.add('hidden');
+                emailAuthForm.classList.remove('flex');
+                resetPasswordForm.classList.add('hidden');
+                resetPasswordForm.classList.remove('flex');
+                emailVerifyForm.classList.remove('hidden');
+                emailVerifyForm.classList.add('flex');
+                verifyError.classList.add('hidden');
+                verifyDigitInputs.forEach(i => i.value = '');
+                setTimeout(() => verifyDigitInputs[0].focus(), 100);
+                if (autoStartCooldown) startVerifyResendCooldown(60);
+            }
+
+            async function submitVerifyCode() {
+                let code = '';
+                verifyDigitInputs.forEach(i => code += i.value);
+                if (code.length !== 6) return;
+
+                verifyError.classList.add('hidden');
+                verifyConfirmBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/auth/email/verify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email: verifyPendingEmail, code })
+                    });
+                    const data = await res.json();
+                    if (data.ok && data.token) {
+                        loginWithToken(data.token);
+                    } else {
+                        verifyError.textContent = data.error || "Неверный код";
+                        verifyError.classList.remove('hidden');
+                        verifyDigitInputs.forEach(i => i.value = '');
+                        verifyDigitInputs[0].focus();
+                    }
+                } catch (e) {
+                    verifyError.textContent = "Ошибка сети";
+                    verifyError.classList.remove('hidden');
+                }
+                verifyConfirmBtn.disabled = false;
+            }
+
+            verifyDigitInputs.forEach((input, index) => {
+                input.addEventListener('input', async (e) => {
+                    if (e.target.value.length > 0) {
+                        e.target.value = e.target.value.replace(/\D/g, '');
+                        if (index < verifyDigitInputs.length - 1 && e.target.value) {
+                            verifyDigitInputs[index + 1].focus();
+                        } else if (index === verifyDigitInputs.length - 1 && e.target.value) {
+                            await submitVerifyCode();
+                        }
+                    }
+                });
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Backspace' && e.target.value === '') {
+                        if (index > 0) verifyDigitInputs[index - 1].focus();
+                    }
+                });
+                input.addEventListener('paste', async (e) => {
+                    e.preventDefault();
+                    const pasteData = (e.clipboardData || window.clipboardData).getData('text').trim().replace(/\D/g, '');
+                    if (pasteData.length >= 6) {
+                        for (let i = 0; i < 6; i++) verifyDigitInputs[i].value = pasteData[i];
+                        verifyDigitInputs[5].focus();
+                        await submitVerifyCode();
+                    }
+                });
+            });
+
+            if (verifyConfirmBtn) verifyConfirmBtn.addEventListener('click', submitVerifyCode);
+
+            if (verifyResendBtn) verifyResendBtn.addEventListener('click', async () => {
+                if (verifyResendBtn.disabled) return;
+                verifyError.classList.add('hidden');
+                verifyResendBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/auth/email/resend', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email: verifyPendingEmail })
+                    });
+                    const data = await res.json();
+                    if (data.ok) {
+                        startVerifyResendCooldown(60);
+                    } else {
+                        verifyError.textContent = data.error || "Не удалось отправить код повторно";
+                        verifyError.classList.remove('hidden');
+                        startVerifyResendCooldown(data.retry_after || 5);
+                    }
+                } catch (e) {
+                    verifyError.textContent = "Ошибка сети";
+                    verifyError.classList.remove('hidden');
+                    verifyResendBtn.disabled = false;
+                }
+            });
+
+            if (verifyBackBtn) verifyBackBtn.addEventListener('click', () => {
+                if (verifyResendInterval) clearInterval(verifyResendInterval);
+                emailVerifyForm.classList.add('hidden');
+                emailVerifyForm.classList.remove('flex');
+                emailAuthForm.classList.remove('hidden');
+                emailAuthForm.classList.add('flex');
+                authMethods.classList.remove('hidden');
+                authHeader.classList.remove('hidden');
+            });
+
+            // Password Reset Logic
+            const resetPasswordForm = document.getElementById('reset-password-form');
+            const forgotPasswordBtn = document.getElementById('forgot-password-btn');
+            const backToLoginBtn = document.getElementById('back-to-login-btn');
+            const resetStep1 = document.getElementById('reset-step-1');
+            const resetStep2 = document.getElementById('reset-step-2');
+            const resetRequestBtn = document.getElementById('reset-request-btn');
+            const resetVerifyBtn = document.getElementById('reset-verify-btn');
+            const resetEmailInput = document.getElementById('reset-email-input');
+            const resetNewPassword = document.getElementById('reset-new-password');
+            const resetError1 = document.getElementById('reset-error-1');
+            const resetError2 = document.getElementById('reset-error-2');
+            const resetSentEmail = document.getElementById('reset-sent-email');
+            const resetBackStepBtn = document.getElementById('reset-back-step-btn');
+            const timerVal = document.getElementById('timer-val');
+            let resetTimerInterval;
+
+            const digitInputs = document.querySelectorAll('.reset-digit');
+            
+            async function checkResetCode() {
+                const email = resetEmailInput.value.trim();
+                let code = '';
+                digitInputs.forEach(i => code += i.value);
+                if (code.length !== 6) return;
+                
+                resetError2.classList.add('hidden');
+                try {
+                    const res = await fetch('/api/auth/email/reset/check', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({email, code})
+                    });
+                    const data = await res.json();
+                    if(data.ok) {
+                        document.getElementById('reset-code-inputs').classList.add('hidden');
+                        document.getElementById('reset-timer-container').classList.add('hidden');
+                        document.getElementById('reset-sent-msg').classList.add('hidden');
+                        document.getElementById('reset-new-password-container').classList.remove('hidden');
+                        document.getElementById('reset-verify-btn').classList.remove('hidden');
+                        document.getElementById('reset-back-step-btn').classList.add('hidden');
+                        document.getElementById('back-to-login-btn').classList.remove('hidden');
+                        resetNewPassword.focus();
+                        if(resetTimerInterval) clearInterval(resetTimerInterval);
+                    } else {
+                        resetError2.textContent = data.error || "Неверный код";
+                        resetError2.classList.remove('hidden');
+                        digitInputs.forEach(i => i.value = '');
+                        digitInputs[0].focus();
+                    }
+                } catch(e) {
+                    resetError2.textContent = "Ошибка сети";
+                    resetError2.classList.remove('hidden');
+                }
+            }
+
+            digitInputs.forEach((input, index) => {
+                input.addEventListener('input', async (e) => {
+                    if (e.target.value.length > 0) {
+                        e.target.value = e.target.value.replace(/\D/g, ''); // Fix non-digits
+                        if (index < digitInputs.length - 1 && e.target.value) {
+                            digitInputs[index + 1].focus();
+                        } else if (index === 5 && e.target.value) {
+                            await checkResetCode();
+                        }
+                    }
+                });
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Backspace' && e.target.value === '') {
+                        if (index > 0) {
+                            digitInputs[index - 1].focus();
+                        }
+                    }
+                });
+                input.addEventListener('paste', async (e) => {
+                    e.preventDefault();
+                    const pasteData = (e.clipboardData || window.clipboardData).getData('text').trim().replace(/\D/g, '');
+                    if (pasteData.length >= 6) {
+                        for (let i = 0; i < 6; i++) {
+                            digitInputs[i].value = pasteData[i];
+                        }
+                        digitInputs[5].focus();
+                        await checkResetCode();
+                    }
+                });
+            });
+
+            if(resetBackStepBtn) resetBackStepBtn.addEventListener('click', () => {
+                resetStep2.classList.add('hidden');
+                resetStep2.classList.remove('flex');
+                resetStep1.classList.remove('hidden');
+                resetStep1.classList.add('flex');
+                resetError1.classList.add('hidden');
+                document.getElementById('reset-sent-msg').classList.remove('hidden');
+                
+                document.getElementById('back-to-login-btn').classList.remove('hidden');
+                document.getElementById('reset-back-step-btn').classList.add('hidden');
+                
+                if(resetTimerInterval) clearInterval(resetTimerInterval);
+            });
+
+            if(forgotPasswordBtn) forgotPasswordBtn.addEventListener('click', () => {
+                authMethods.classList.add('hidden');
+                emailAuthForm.classList.add('hidden');
+                emailAuthForm.classList.remove('flex');
+                resetPasswordForm.classList.remove('hidden');
+                resetPasswordForm.classList.add('flex');
+                resetStep1.classList.remove('hidden');
+                resetStep1.classList.add('flex');
+                resetStep2.classList.add('hidden');
+                resetStep2.classList.remove('flex');
+                resetEmailInput.value = emailInput.value;
+                resetError1.classList.add('hidden');
+                resetError2.classList.add('hidden');
+                document.getElementById('reset-back-step-btn').classList.add('hidden');
+                document.getElementById('back-to-login-btn').classList.remove('hidden');
+            });
+
+            if(backToLoginBtn) backToLoginBtn.addEventListener('click', () => {
+                resetPasswordForm.classList.add('hidden');
+                resetPasswordForm.classList.remove('flex');
+                emailAuthForm.classList.remove('hidden');
+                emailAuthForm.classList.add('flex');
+                authMethods.classList.remove('hidden');
+            });
+
+            if(resetRequestBtn) resetRequestBtn.addEventListener('click', async () => {
+                const email = resetEmailInput.value.trim();
+                if(!email) {
+                    resetError1.textContent = "Введите Email";
+                    resetError1.classList.remove('hidden');
+                    return;
+                }
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    resetError1.textContent = "Введите корректный Email (например: user@mail.ru)";
+                    resetError1.classList.remove('hidden');
+                    return;
+                }
+                resetRequestBtn.disabled = true;
+                resetRequestBtn.textContent = "Отправка...";
+                
+                try {
+                    const res = await fetch('/api/auth/email/reset/request', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({email})
+                    });
+                    const data = await res.json();
+                    if(data.ok) {
+                        resetStep1.classList.add('hidden');
+                        resetStep1.classList.remove('flex');
+                        resetStep2.classList.remove('hidden');
+                        resetStep2.classList.add('flex');
+                        resetError1.classList.add('hidden');
+                        resetSentEmail.textContent = email;
+                        resetError2.classList.add('hidden');
+                        
+                        document.getElementById('reset-code-inputs').classList.remove('hidden');
+                        document.getElementById('reset-timer-container').classList.remove('hidden');
+                        document.getElementById('reset-sent-msg').classList.remove('hidden');
+                        document.getElementById('reset-new-password-container').classList.add('hidden');
+                        document.getElementById('reset-verify-btn').classList.add('hidden');
+                        
+                        document.getElementById('back-to-login-btn').classList.add('hidden');
+                        document.getElementById('reset-back-step-btn').classList.remove('hidden');
+
+                        digitInputs.forEach(i => i.value = '');
+                        resetNewPassword.value = '';
+                        setTimeout(() => digitInputs[0].focus(), 100);
+
+                        let timeLeft = 60;
+                        timerVal.textContent = timeLeft;
+                        if(resetTimerInterval) clearInterval(resetTimerInterval);
+                        resetTimerInterval = setInterval(() => {
+                            timeLeft--;
+                            timerVal.textContent = timeLeft;
+                            if(timeLeft <= 0) {
+                                clearInterval(resetTimerInterval);
+                                if (!resetStep2.classList.contains('hidden')) {
+                                    resetBackStepBtn.click();
+                                }
+                            }
+                        }, 1000);
+                    } else {
+                        resetError1.textContent = data.error || "Ошибка запроса";
+                        resetError1.classList.remove('hidden');
+                    }
+                } catch (e) {
+                    resetError1.textContent = "Ошибка сети";
+                    resetError1.classList.remove('hidden');
+                }
+                resetRequestBtn.disabled = false;
+                resetRequestBtn.textContent = "Получить код в Telegram";
+            });
+
+            if(resetVerifyBtn) resetVerifyBtn.addEventListener('click', async () => {
+                const email = resetEmailInput.value.trim();
+                let code = '';
+                digitInputs.forEach(i => code += i.value);
+                const new_password = resetNewPassword.value.trim();
+                
+                if(!new_password) {
+                    resetError2.textContent = "Заполните новый пароль";
+                    resetError2.classList.remove('hidden');
+                    return;
+                }
+                resetVerifyBtn.disabled = true;
+                resetVerifyBtn.textContent = "Сохранение...";
+                
+                try {
+                    const res = await fetch('/api/auth/email/reset/verify', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({email, code, new_password})
+                    });
+                    const data = await res.json();
+                    if(data.ok) {
+                        alert("Пароль успешно изменён! Теперь вы можете войти.");
+                        backToLoginBtn.click();
+                        passwordInput.value = new_password; // Auto-fill
+                    } else {
+                        resetError2.textContent = data.error || "Неверный код";
+                        resetError2.classList.remove('hidden');
+                    }
+                } catch (e) {
+                    resetError2.textContent = "Ошибка сети";
+                    resetError2.classList.remove('hidden');
+                }
+                resetVerifyBtn.disabled = false;
+                resetVerifyBtn.textContent = "Сохранить новый пароль";
+            });
+
+            function setAuthToken(token) {
+                localStorage.setItem('auth_token', token);
+                document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
+            }
+
+            function getAuthToken() {
+                let token = localStorage.getItem('auth_token');
+                if (!token) {
+                    const match = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
+                    if (match) {
+                        token = decodeURIComponent(match[2]);
+                        localStorage.setItem('auth_token', token);
+                    }
+                } else {
+                    document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
+                }
+                return token;
+            }
+
+            function removeAuthToken() {
+                localStorage.removeItem('auth_token');
+                document.cookie = "auth_token=; max-age=0; path=/; SameSite=Lax";
+            }
+
+            // Точный разбор query-параметра token=... (было: hasty includes('token=' ),
+            // что случайно совпадало и с pending_token=... — из-за чего сохранённый
+            // auth_token сбрасывался и URL обрезался до "/", теряя pending_token).
+            const _urlParams = new URLSearchParams(window.location.search);
+            if (_urlParams.has('token')) {
+                removeAuthToken();
+                window.history.replaceState(null, '', appendPendingToken(window.location.pathname));
+            }
+
+            // Сервер отдаёт login.html именно тогда, когда токен из cookie не принят. Если
+            // сохранённый токен устарел (его заменил вход с другого устройства), слепой
+            // редирект на "/" зацикливается: "/" снова отдаёт эту страницу. Поэтому на
+            // редирект с токеном даётся одна попытка за короткое окно, после неё токен
+            // считается недействительным и показывается обычный вход.
+            const savedToken = getAuthToken();
+            if (savedToken) {
+                let lastTry = 0;
+                try { lastTry = Number(sessionStorage.getItem('login_redirect_at') || 0); } catch (e) { }
+                if (Date.now() - lastTry > 15000) {
+                    try { sessionStorage.setItem('login_redirect_at', String(Date.now())); } catch (e) { }
+                    window.location.href = appendPendingToken("/");
+                    return;
+                }
+                removeAuthToken();
+            }
+
+            async function startAuthPolling(token) {
+                const interval = setInterval(async () => {
+                    try {
+                        const response = await fetch('/api/auth/check-token/' + token);
+                        const data = await response.json();
+                        if (data.authorized) {
+                            clearInterval(interval);
+                            const finalToken = data.token || token;
+                            loginWithToken(finalToken);
+                        }
+                    } catch (e) { }
+                }, 2000);
+            }
+
+            async function handleExternalAuth() {
+                authLink.removeAttribute('href');
+                authContainer.classList.remove('hidden');
+                try {
+                    const response = await fetch('/api/auth/request-token');
+                    const data = await response.json();
+                    if (data.ok) {
+                        if (document.body.classList.contains('site-login')) {
+                            const link = new URL(data.auth_url);
+                            const username = link.searchParams.get('domain');
+                            if (link.protocol === 'tg:' && /^[A-Za-z0-9_]{5,32}$/.test(username || '')) {
+                                authLink.href = 'https://t.me/' + username + '?start=' + encodeURIComponent(link.searchParams.get('start') || '');
+                            }
+                        } else {
+                            authLink.href = data.auth_url;
+                        }
+                        startAuthPolling(data.token);
+                    }
+                } catch (e) { }
+            }
+
+            async function loginWithToken(token) {
+                setAuthToken(token);
+                window.location.href = appendPendingToken("/");
+            }
+
+
+            const modes = document.querySelectorAll('.site-email-mode button');
+            modes.forEach((button, index) => {
+                button.addEventListener('click', () => {
+                    modes.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+                    emailLoginBtn.classList.toggle('hidden', index === 1);
+                    emailRegisterBtn.classList.toggle('hidden', index === 0);
+                    passwordInput.autocomplete = index === 1 ? 'new-password' : 'current-password';
+                });
+            });
+            modes[0]?.click();
+            handleExternalAuth();
+        });
+    </script>
+</body>
+</html>

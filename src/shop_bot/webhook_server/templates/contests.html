@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Конкурсы{% endblock %}
+{% block content %}
+<header class="page-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+  <h1 class="page-title mb-0">Конкурсы</h1>
+  <a class="btn btn-primary" href="{{ url_for('contests_page', new=1) }}">Новый конкурс</a>
+</header>
+
+<div class="row g-3 mb-3">
+  {% for label,value in [('Выдано билетов', counts[0]), ('Участников', counts[1]), ('Победителей', winners|length)] %}
+  <div class="col-4"><div class="card h-100"><div class="card-body">
+    <div class="text-secondary">{{ label }}</div><strong class="h2">{{ value }}</strong>
+  </div></div></div>
+  {% endfor %}
+</div>
+<div class="row g-3">
+  <div class="col-lg-4">
+    <section class="card mb-3"><div class="card-header"><h2 class="card-title">Все конкурсы</h2></div>
+      <div class="card-body d-grid gap-2">
+        {% for item in items %}
+        <a class="btn {{ 'btn-secondary' if selected and selected.id == item.id else 'btn-outline-secondary' }} text-start"
+           href="{{ url_for('contests_page', id=item.id) }}">
+          {{ item.title }} <small>· {{ 'Разыгран' if item.drawn_at else 'Включён' if item.enabled else 'Выключен' }}</small>
+        </a>
+        {% else %}<p class="text-secondary mb-0">Конкурсов пока нет.</p>{% endfor %}
+      </div>
+    </section>
+    <section class="card mb-3"><div class="card-header"><h2 class="card-title">Кнопка в боте</h2></div>
+      <div class="card-body">
+        <p>Добавьте кнопку в нужное меню, выберите действие «Callback» и укажите <code>contest</code>.</p>
+        <a href="{{ url_for('button_constructor_page') }}">Открыть конструктор кнопок →</a>
+        <p class="text-secondary mt-2 mb-0">Проверить экран также можно командой <code>/contest</code>.</p>
+      </div>
+    </section>
+  </div>
+  <div class="col-lg-8">
+    {% if selected and selected.drawn_at %}
+    <section class="card mb-3"><div class="card-header"><h2 class="card-title">Итоги · {{ selected.title }}</h2></div>
+      <div class="card-body">
+        <p class="text-secondary">Разыгран {{ time_input(selected.drawn_at)|replace('T', ' ') }} МСК. Мест по настройке: {{ selected.winner_count }}. Не более одного приза на участника.</p>
+        {% if winners %}
+        <div class="table-responsive"><table class="table">
+          <thead><tr><th>Место</th><th>Билет</th><th>ID пользователя</th></tr></thead>
+          <tbody>{% for winner in winners %}<tr><td>{{ winner.place }}</td><td>#{{ winner.ticket }}</td><td>{{ winner.user_id }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}<p class="mb-0">Действительных билетов не было.</p>{% endif %}
+      </div>
+    </section>
+    {% else %}
+    <section class="card mb-3"><div class="card-header"><h2 class="card-title">{{ 'Настройки конкурса' if selected else 'Новый конкурс' }}</h2></div>
+      <div class="card-body">
+        <form method="post" action="{{ url_for('contests_save') }}" class="row g-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% if selected %}<input type="hidden" name="id" value="{{ selected.id }}">{% endif %}
+          <div class="col-12">
+            <label class="form-label" for="contest-title">Название</label>
+            <input id="contest-title" class="form-control" name="title" value="{{ entry.title }}" maxlength="{{ limits.title }}" required>
+          </div>
+          {% for field,label in [('description','Условия конкурса'), ('prizes','Призы'), ('help_text','Дополнение для экрана «Как получать билеты?»')] %}
+          <div class="col-12">
+            <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
+            <textarea id="contest-{{ field }}" class="form-control" name="{{ field }}" rows="3" maxlength="{{ limits[field] }}">{{ entry[field] }}</textarea>
+          </div>
+          {% endfor %}
+          {% for field,label in [('starts_at','Начало'), ('ends_at','Приём билетов до'), ('draw_at','Время розыгрыша')] %}
+          <div class="col-md-4">
+            <label class="form-label" for="contest-{{ field }}">{{ label }} · МСК</label>
+            <input id="contest-{{ field }}" class="form-control" type="datetime-local" name="{{ field }}"
+                   value="{{ time_input(entry[field]) if selected else '' }}"{% if field != 'draw_at' %} required{% endif %}>
+          </div>
+          {% endfor %}
+          <div class="col-12 text-secondary">Если время розыгрыша не указано, бот выберет победителей сразу после окончания. Приём билетов заканчивается в указанную минуту.</div>
+          {% for field,label in [('purchase_tickets','Оплата на 30 дней'), ('gift_tickets','Покупка подарка'), ('invite_tickets','Оплата другом'), ('winner_count','Победители')] %}
+          <div class="col-6 col-md-3">
+            <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
+            <input id="contest-{{ field }}" class="form-control" type="number" name="{{ field }}" value="{{ (1 if entry[field] else 0) if field == 'purchase_tickets' else entry[field] }}"
+                   min="{{ 1 if field == 'winner_count' else 0 }}" max="{{ 50 if field == 'winner_count' else 1 if field == 'purchase_tickets' else 20 }}" required>
+          </div>
+          {% endfor %}
+          <div class="col-12 text-secondary">0 отключает начисление за действие. За каждую отдельную покупку или продление ровно на 30 дней покупатель получает 1 билет на любом тарифе. Начисления пригласившему и за подарки считаются отдельно. Уже выданные билеты не пересчитываются.</div>
+          <div class="col-12">
+            <label class="form-check">
+              <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if selected and selected.enabled %} checked{% endif %}>
+              <span class="form-check-label">Включить конкурс</span>
+            </label>
+            <p class="text-secondary mb-0">Выключение ставит начисления и розыгрыш на паузу. Старые оплаты не обрабатываются, уведомления о билетах не отправляются.</p>
+          </div>
+          <div class="col-12"><button class="btn btn-primary" type="submit">Сохранить конкурс</button></div>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
