@@ -1925,23 +1925,64 @@ body.website-cabinet #renew-btn {
 }
 
 body.website-cabinet #site-cabinet-chrome {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
+    display: block;
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
     z-index: 140;
-    padding: 14px 16px 12px;
+    padding: 12px 16px 10px;
     background: rgba(10, 10, 10, 0.96);
+}
+
+body.website-cabinet .site-cabinet-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+}
+
+body.website-cabinet #site-cabinet-chrome .site-desk-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 42%;
+    min-height: 52px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    text-align: left;
+}
+
+body.website-cabinet #site-cabinet-chrome .site-desk-brand img {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    object-fit: cover;
+    background: #111;
+}
+
+body.website-cabinet #site-cabinet-chrome .site-desk-brand-title {
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 body.website-cabinet .site-key-search {
     position: relative;
     display: flex;
     align-items: center;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
     min-height: 52px;
     padding: 0 16px 0 48px;
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1987,9 +2028,9 @@ body.website-cabinet #site-key-search-clear {
 
 body.website-cabinet #site-key-search-panel {
     position: absolute;
-    left: 16px;
-    right: 16px;
-    top: calc(100% - 2px);
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
     max-height: min(62vh, 460px);
     overflow: auto;
     padding: 8px;
@@ -2131,20 +2172,20 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
 @media (min-width: 900px) {
     body.website-cabinet #site-cabinet-chrome {
         left: 240px;
-        align-items: center;
-        padding: 28px 40px 18px;
+        padding: 22px 28px 16px 20px;
         background: linear-gradient(180deg, #0a0a0a 72%, rgba(10, 10, 10, 0));
     }
 
-    body.website-cabinet .site-key-search,
-    body.website-cabinet #site-key-search-panel {
+    body.website-cabinet .site-cabinet-top {
         width: min(100%, 860px);
     }
 
-    body.website-cabinet #site-key-search-panel {
-        left: 50%;
-        right: auto;
-        transform: translateX(-50%);
+    body.website-cabinet #site-cabinet-chrome .site-desk-brand {
+        max-width: none;
+    }
+
+    body.website-cabinet #site-cabinet-chrome .site-desk-brand-title {
+        font-size: 16px;
     }
 
     body.website-cabinet #home-page,
@@ -2155,8 +2196,8 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #referral-page,
     body.website-cabinet #support-page,
     body.website-cabinet .site-cabinet-page {
-        align-items: center;
-        padding: 118px 40px 56px;
+        align-items: flex-start;
+        padding: 108px 28px 56px 20px;
     }
 
     body.website-cabinet #home-page > .site-desk-heading {

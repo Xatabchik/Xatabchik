@@ -557,9 +557,11 @@
 
     function bindDesktopBrand() {
         const brand = document.querySelector('.site-desk-brand');
+        const top = document.querySelector('#site-cabinet-chrome .site-cabinet-top');
         const logo = document.querySelector('#home-page header img');
         const title = document.querySelector('#home-page header h1');
         if (!brand) return;
+        if (top && brand.parentElement !== top) top.prepend(brand);
         const image = brand.querySelector('img');
         const label = brand.querySelector('.site-desk-brand-title');
         if (image && logo) {
