@@ -369,6 +369,46 @@ body.website-cabinet .site-home-overview {
     display: none;
 }
 
+body.website-cabinet .site-settings-card[hidden],
+body.website-cabinet #site-settings-profile[hidden] {
+    display: none !important;
+}
+
+body.website-cabinet .site-settings-contacts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+body.website-cabinet .site-settings-contact {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-height: 108px;
+    padding: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.22);
+}
+
+body.website-cabinet .site-settings-contact .site-cabinet-secondary {
+    width: auto;
+    margin-top: auto;
+    padding: 8px 12px;
+}
+
+body.website-cabinet .site-settings-row .site-cabinet-danger,
+body.website-cabinet .site-settings-row .site-cabinet-secondary {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 10px 14px;
+}
+
+body.website-cabinet #settings-page .site-settings-card > strong {
+    font-size: 16px;
+}
+
 body.website-cabinet #home-page,
 body.website-cabinet #keys-page,
 body.website-cabinet #purchase-page,
@@ -1073,7 +1113,8 @@ body.site-login {
     }
 
     body.website-cabinet #settings-page .site-cabinet-main {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 920px;
     }
 
     body.website-cabinet #settings-page #site-settings-password-card {
@@ -1284,7 +1325,6 @@ body.site-login {
 
     body.website-cabinet #site-notifications-read-all,
     body.website-cabinet #site-settings-password .site-cabinet-primary,
-    body.website-cabinet #site-close-sessions,
     body.website-cabinet #site-gifts-list .site-cabinet-secondary {
         width: auto;
         align-self: flex-start;
@@ -1388,7 +1428,7 @@ body.site-login {
     body.website-cabinet #site-home-links,
     body.website-cabinet #keys-page main > .grid,
     body.website-cabinet #logout-btn,
-    body.website-cabinet #site-settings-logout,
+    body.website-cabinet #site-settings-logout-card,
     body.website-cabinet #logout-btn-menu,
     body.website-cabinet #settings-menu .site-menu-item,
     body.website-cabinet #settings-menu .h-\[1px\],

@@ -96,6 +96,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="site-notifications-read-all"' in cabinet.text
     assert 'id="site-settings-password"' in cabinet.text
     assert 'id="site-settings-promo"' in cabinet.text
+    assert 'class="site-settings-contacts-grid"' in cabinet.text
+    assert 'id="site-settings-logout-card"' in cabinet.text
+    assert "Вы вернётесь на страницу входа." in cabinet.text
     assert 'data-site-hash="notifications"' in cabinet.text
     assert 'data-site-hash="settings"' in cabinet.text
     assert 'data-site-hash="subscriptions"' in cabinet.text

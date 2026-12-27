@@ -78,17 +78,15 @@
         <span class="site-cabinet-head-spacer"></span>
     </header>
     <main class="site-cabinet-main">
-        <section class="site-settings-card glass-card">
+        <section class="site-settings-card glass-card site-settings-contacts">
             <strong>Контакты</strong>
-            <div class="site-settings-row">
-                <div>
+            <div class="site-settings-contacts-grid">
+                <div class="site-settings-contact">
                     <p class="site-cabinet-muted">Email</p>
                     <strong id="site-settings-email">Загрузка...</strong>
+                    <button type="button" id="site-settings-profile" class="site-cabinet-secondary">Изменить</button>
                 </div>
-                <button type="button" id="site-settings-profile" class="site-cabinet-secondary">Изменить</button>
-            </div>
-            <div class="site-settings-row">
-                <div>
+                <div class="site-settings-contact">
                     <p class="site-cabinet-muted">Telegram</p>
                     <strong id="site-settings-telegram">Загрузка...</strong>
                 </div>
@@ -126,8 +124,8 @@
                     <strong>Безопасность</strong>
                     <p class="site-cabinet-muted">Завершить другие сессии. Этот браузер остаётся в кабинете.</p>
                 </div>
+                <button type="button" id="site-close-sessions" class="site-cabinet-secondary">Завершить</button>
             </div>
-            <button type="button" id="site-close-sessions" class="site-cabinet-secondary site-settings-wide">Завершить</button>
         </section>
         <section class="site-settings-card glass-card" id="site-settings-support">
             <div class="site-settings-row">
@@ -147,6 +145,14 @@
                 <button type="button" id="site-settings-promo" class="site-cabinet-secondary">Ввести промокод</button>
             </div>
         </section>
-        <button type="button" id="site-settings-logout" class="site-cabinet-danger">Выйти</button>
+        <section class="site-settings-card glass-card" id="site-settings-logout-card">
+            <div class="site-settings-row">
+                <div>
+                    <strong>Выйти из аккаунта</strong>
+                    <p class="site-cabinet-muted">Вы вернётесь на страницу входа.</p>
+                </div>
+                <button type="button" id="site-settings-logout" class="site-cabinet-danger">Выйти</button>
+            </div>
+        </section>
     </main>
 </div>
