@@ -1,4 +1,4 @@
-/* Public site: Mini App look on phones, wider layout on desktop. */
+/* Public site uses the Mini App stylesheet. These rules only place that look on the page. */
 
 .site-landing,
 .site-login {
@@ -7,192 +7,31 @@
     min-height: 100dvh;
     background: #0a0a0a;
     color: #fff;
+}
+
+.site-landing {
     font-family: Inter, sans-serif;
 }
 
+.site-landing .glass-card {
+    background: rgba(23, 23, 23, 0.7);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+.site-landing .material-symbols-rounded {
+    font-family: 'Material Symbols Rounded';
+}
+
 .site-shell {
-    width: min(28rem, 100%);
-    margin: 0 auto;
-    padding: 0 16px 32px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
 }
 
-.site-top {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 16px 0;
-    background: rgba(10, 10, 10, 0.92);
-    backdrop-filter: blur(16px);
-}
-
-.site-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    color: #fff;
-    text-decoration: none;
-}
-
-.site-brand img {
-    width: 32px;
-    height: 32px;
-    border-radius: 999px;
-    object-fit: cover;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(0, 0, 0, 0.3);
-}
-
-.site-brand span {
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.site-nav {
-    display: none;
-    gap: 18px;
-}
-
-.site-nav a,
-.site-text-link,
-.site-footer a,
-.site-back {
-    color: #9ca3af;
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: 700;
-}
-
-.site-nav a:hover,
-.site-text-link:hover,
-.site-footer a:hover,
-.site-back:hover {
-    color: #fff;
-}
-
-.site-hero,
-.site-section {
-    padding: 28px 0 8px;
-}
-
-.site-kicker {
-    margin: 0 0 8px;
-    color: #10b981;
-    font-size: 10px;
-    font-weight: 900;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-}
-
-.site-hero h1,
-.site-section h2 {
-    margin: 0;
-    font-size: 1.7rem;
-    line-height: 1.15;
-    font-weight: 900;
-    letter-spacing: -0.03em;
-}
-
-.site-lead,
-.site-card p,
-.site-muted {
-    color: #9ca3af;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-.site-hero-actions,
-.site-plan {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.site-hero-actions {
-    margin-top: 20px;
-}
-
-.site-cta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 48px;
-    padding: 12px 16px;
-    border-radius: 16px;
-    background: #fff;
-    color: #000;
-    font-size: 14px;
-    font-weight: 800;
-    text-decoration: none;
-}
-
-.site-cta-small {
-    min-height: 36px;
-    padding: 8px 12px;
-    font-size: 12px;
-    white-space: nowrap;
-}
-
-.site-steps,
-.site-plans,
-.site-faq {
-    display: grid;
-    gap: 12px;
-    margin-top: 16px;
-}
-
-.site-card {
-    padding: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 20px;
-}
-
-.site-card h3 {
-    margin: 8px 0;
-    font-size: 1.05rem;
-}
-
-.site-step {
-    color: #10b981;
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.16em;
-}
-
-.site-price {
-    margin-top: auto;
-    font-size: 1.6rem;
-    font-weight: 900;
-}
-
-.site-price span {
-    color: #9ca3af;
-    font-size: 0.9rem;
-}
-
-.site-card summary {
-    cursor: pointer;
-    font-weight: 800;
-}
-
-.site-footer {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 28px;
-    padding-top: 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-    color: #9ca3af;
-    font-size: 13px;
+.site-hero {
+    position: relative;
 }
 
 .site-back {
@@ -200,12 +39,23 @@
     top: 16px;
     left: 16px;
     z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #9ca3af;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.site-back:hover {
+    color: #fff;
 }
 
 body.website-cabinet .site-home-link {
     position: fixed;
-    top: 14px;
-    left: 12px;
+    top: 18px;
+    left: max(12px, calc(50% - 14rem));
     z-index: 240;
     color: #9ca3af;
     font-size: 12px;
@@ -213,35 +63,13 @@ body.website-cabinet .site-home-link {
     text-decoration: none;
 }
 
-@media (min-width: 768px) {
-    body.website-cabinet .site-home-link {
-        left: max(12px, calc(50% - 21rem));
-    }
+body.website-cabinet .site-home-link:hover {
+    color: #fff;
 }
 
 @media (min-width: 768px) {
     .site-shell {
-        width: min(1080px, 100%);
-        padding: 0 28px 48px;
-    }
-
-    .site-nav {
-        display: flex;
-    }
-
-    .site-hero h1,
-    .site-section h2 {
-        font-size: 2.6rem;
-    }
-
-    .site-steps,
-    .site-plans {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .site-hero-actions {
-        flex-direction: row;
-        align-items: center;
+        max-width: 42rem;
     }
 
     body.website-cabinet #home-page,
@@ -262,6 +90,9 @@ body.website-cabinet .site-home-link {
         transform: translateX(-50%);
         border-left: 1px solid rgba(255, 255, 255, 0.06);
         border-right: 1px solid rgba(255, 255, 255, 0.06);
-        border-radius: 18px 18px 0 0;
+    }
+
+    body.website-cabinet .site-home-link {
+        left: max(12px, calc(50% - 21rem));
     }
 }

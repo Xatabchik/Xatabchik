@@ -18,7 +18,9 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert landing.status_code == 200
     assert "Xatab VPN" in landing.text
     assert "SuperNet95" not in landing.text
-    assert 'class="site-hero"' in landing.text
+    assert 'class="site-hero' in landing.text
+    assert "glass-card" in landing.text
+    assert "Открыть кабинет" in landing.text
     assert "Базовый" in landing.text and "150,5" in landing.text
     assert "/static/css/app.css" in landing.text
     assert "/uploads/webapp_logo.png" in landing.text
@@ -26,7 +28,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert 'aria-label="Правовые документы"' in landing.text
     assert '<span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>' in landing.text
     temp_db.update_setting("terms_url", "https://example.net/terms")
-    assert '<a href="https://example.net/terms">Пользовательское соглашение</a>' in site.get("/").text
+    assert 'href="https://example.net/terms"' in site.get("/").text
+    assert "Пользовательское соглашение" in site.get("/").text
 
     browser_login = site.get("/login")
     assert browser_login.status_code == 200
