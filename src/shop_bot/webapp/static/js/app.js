@@ -933,8 +933,75 @@ document.addEventListener('click', (event) => {
         toggleKeyAutoRenew(keyId, btn.getAttribute('data-auto-renew') === 'true', btn);
     } else if (action === 'lte-topup' && keyId) {
         openLteTopup(keyId);
+    } else if (action === 'personal' && keyId) {
+        togglePersonalKey(keyId, btn.getAttribute('data-personal') === 'true', btn);
     }
 });
+
+function personalKeyButtonHtml(keyId, personal) {
+    const label = personal ? 'Убрать отметку как личный' : 'Отметить как личный';
+    return '<button type="button" data-key-action="personal" data-key-id="' + keyId + '" data-personal="' + (personal ? 'false' : 'true') + '"'
+        + ' class="w-full bg-white/5 text-white py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider hover:bg-white/10 active:scale-[0.98] transition-all flex items-center justify-center gap-1 border border-white/5 hover:border-white/10 mt-1">'
+        + '<span class="material-symbols-rounded text-sm">person</span><span>' + label + '</span></button>';
+}
+
+function syncPersonalKeyCards(personalKeyId) {
+    const cards = document.querySelectorAll('#profile-keys-list-container .glass-card[data-key-id]');
+    cards.forEach((card) => {
+        const keyId = parseInt(card.getAttribute('data-key-id') || '', 10);
+        if (!keyId) return;
+        const marked = personalKeyId != null && keyId === personalKeyId;
+        const statusRow = card.querySelector('.key-toggle .flex.items-center.gap-2.shrink-0');
+        if (statusRow) {
+            statusRow.querySelectorAll('[data-personal-badge]').forEach((node) => node.remove());
+            if (marked) {
+                const badge = document.createElement('span');
+                badge.setAttribute('data-personal-badge', '1');
+                badge.className = 'text-[9px] text-primary bg-primary/10 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider';
+                badge.textContent = 'Личный';
+                statusRow.insertBefore(badge, statusRow.firstChild);
+            }
+        }
+        const current = card.querySelector('[data-key-action="personal"]');
+        if (personalKeyId && !marked) {
+            if (current) current.remove();
+            return;
+        }
+        const holder = document.createElement('div');
+        holder.innerHTML = personalKeyButtonHtml(keyId, marked);
+        const next = holder.firstElementChild;
+        if (current) current.replaceWith(next);
+        else {
+            const body = card.querySelector('.key-content .flex.flex-col');
+            if (body && next) body.appendChild(next);
+        }
+    });
+}
+
+async function togglePersonalKey(keyId, personal, btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/key/personal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key_id: keyId, personal: !!personal, token: window.getAuthToken() || '' })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+            showNotification(data.error || 'Не удалось сохранить отметку', 'error');
+            return;
+        }
+        showNotification(personal ? 'Ключ отмечен как личный' : 'Отметка снята', 'success');
+        syncPersonalKeyCards(personal ? keyId : null);
+        if (typeof refreshAppData === 'function') await refreshAppData();
+        syncPersonalKeyCards(personal ? keyId : null);
+        if (typeof window.refreshSiteHomeOverview === 'function') await window.refreshSiteHomeOverview();
+    } catch (e) {
+        showNotification('Ошибка сети', 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
 // Dropdown Logic
 const dropdownTrigger = document.getElementById('dropdown-trigger');
 const keyDropdown = document.getElementById('key-dropdown');

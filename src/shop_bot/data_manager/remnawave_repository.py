@@ -649,6 +649,7 @@ _LEGACY_FORWARDERS = (
 
     # Key management
     "update_key_name",
+    "set_key_personal",
     "get_transactions_paginated",
 
     # User gifts (неактивированные подарки)

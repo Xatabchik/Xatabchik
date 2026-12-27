@@ -26,6 +26,7 @@ __all__ = (
     "normalize_key_comment",
     "update_key_comment",
     "update_key_name",
+    "set_key_personal",
     "get_all_keys",
     "get_all_key_ids",
     "extend_key",
@@ -267,6 +268,54 @@ def update_key_comment(key_id: int, comment: str | None) -> bool:
     except sqlite3.Error as e:
         logging.error(f"Не удалось обновить комментарий ключа для {key_id}: {e}")
         return False
+
+
+def set_key_personal(user_id: int, key_id: int, personal: bool) -> tuple[bool, str | None]:
+    """Отметить один свой обычный ключ как личный или снять эту отметку.
+
+    Личным может быть только один ключ пользователя. Неактивированный подарок
+    отметить нельзя. Удаление ключа само снимает отметку, потому что строка
+    ключа исчезает вместе с флагом.
+    """
+    try:
+        user_id = int(user_id)
+        key_id = int(key_id)
+    except (TypeError, ValueError):
+        return False, "Ключ не найден"
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT user_id, tag, is_personal FROM vpn_keys WHERE key_id = ?",
+                (key_id,),
+            )
+            row = cursor.fetchone()
+            if not row or int(row[0]) != user_id:
+                return False, "Ключ не найден"
+            tag = str(row[1] or "").strip().lower()
+            if tag in ("user_gift", "gift"):
+                return False, "Подарок нельзя отметить личным"
+            if personal:
+                cursor.execute(
+                    "SELECT key_id FROM vpn_keys WHERE user_id = ? AND is_personal = 1 AND key_id != ?",
+                    (user_id, key_id),
+                )
+                if cursor.fetchone():
+                    return False, "Сначала уберите отметку с текущего личного ключа"
+                cursor.execute(
+                    "UPDATE vpn_keys SET is_personal = 1, updated_at = CURRENT_TIMESTAMP WHERE key_id = ? AND user_id = ?",
+                    (key_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE vpn_keys SET is_personal = 0, updated_at = CURRENT_TIMESTAMP WHERE key_id = ? AND user_id = ?",
+                    (key_id, user_id),
+                )
+            conn.commit()
+            return True, None
+    except sqlite3.Error as e:
+        logging.error(f"Не удалось обновить личную отметку ключа {key_id}: {e}")
+        return False, "Не удалось сохранить отметку"
 
 
 def update_key_name(key_id: int, new_name: str | None) -> bool:

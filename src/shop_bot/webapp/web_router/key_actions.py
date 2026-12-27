@@ -15,6 +15,7 @@ from shop_bot.webapp.web_router._core import limiter
 from shop_bot.webapp.web_router.models import (
     DeleteAllDevicesRequest,
     KeysLiveStateRequest,
+    PersonalKeyRequest,
     RenameKeyRequest,
     SearchKeysRequest,
 )
@@ -51,6 +52,23 @@ async def api_user_status(request: Request, token: str | None = None):
     except Exception as e:
         logger.error(f"User status error: {e}")
         return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/key/personal")
+async def api_key_personal(req: PersonalKeyRequest, request: Request):
+    try:
+        user = _resolve_user_from_request_token({"token": req.token}, request)
+        if not user or user.get("is_banned"):
+            return {"ok": False, "error": "Access denied"}
+        from shop_bot.data_manager.remnawave_repository import set_key_personal
+
+        ok, error = set_key_personal(int(user["telegram_id"]), req.key_id, bool(req.personal))
+        if ok:
+            return {"ok": True, "personal": bool(req.personal)}
+        return {"ok": False, "error": error or "Не удалось сохранить отметку"}
+    except Exception as e:
+        logger.error(f"Error updating personal key: {e}")
+        return {"ok": False, "error": "Не удалось сохранить отметку"}
 
 
 @app.post("/api/key/rename")

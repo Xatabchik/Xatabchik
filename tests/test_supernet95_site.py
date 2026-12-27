@@ -144,6 +144,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     cabinet_js = site.get("/static/js/site-cabinet.js")
     assert cabinet_js.status_code == 200
     assert "renderHomeOverview" in cabinet_js.text
+    assert "function pickHomeKey(" in cabinet_js.text
+    assert "key.is_personal" in cabinet_js.text
+    assert "rows.length === 1" in cabinet_js.text
     assert "site-key-search-input" in cabinet_js.text
     assert "data.items" in cabinet_js.text
     assert 'class="site-home-overview-head"' in cabinet.text

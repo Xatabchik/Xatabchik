@@ -133,11 +133,25 @@
         }[ch]));
     }
 
+    function pickHomeKey(keys) {
+        const rows = (keys || []).filter((key) => key && key.key_id != null && !key.is_gift);
+        if (!rows.length) return null;
+        const personal = rows.find((key) => key.is_personal);
+        if (personal) return personal;
+        if (rows.length === 1) return rows[0];
+        return rows.slice().sort((a, b) => {
+            const left = String(a.created_at || '');
+            const right = String(b.created_at || '');
+            if (left !== right) return right.localeCompare(left);
+            return Number(b.key_id || 0) - Number(a.key_id || 0);
+        })[0];
+    }
+
     function renderHomeOverview(keys) {
         const list = document.getElementById('site-home-overview-list');
         if (!list) return;
-        const rows = (keys || []).filter((key) => key && key.status_text && key.status_text !== 'Истёк');
-        const shown = rows.slice(0, 3);
+        const key = pickHomeKey(keys);
+        const shown = key ? [key] : [];
         if (!shown.length) {
             list.innerHTML = '<div class="site-cabinet-muted">Активных подписок пока нет</div>';
             return;
@@ -553,6 +567,7 @@
             hasActiveKeys = keys.some((key) => key && key.status_text && key.status_text !== 'Истёк');
             renderHomeOverview(keys);
             renderHomeBalance(data.balance);
+            window.refreshSiteHomeOverview = refreshKeyRules;
         } catch (error) {
             hasActiveKeys = true;
             renderHomeOverview([]);
@@ -628,6 +643,7 @@
         }
         const homeOverview = document.getElementById('site-home-overview');
         if (homeOverview && homeMain) homeMain.append(homeOverview);
+        window.refreshSiteHomeOverview = refreshKeyRules;
         bindKeySearch();
         document.querySelectorAll('[data-site-hash]').forEach((node) => {
             node.addEventListener('click', () => {

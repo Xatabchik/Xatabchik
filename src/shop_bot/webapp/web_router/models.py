@@ -136,6 +136,13 @@ class RenameKeyRequest(BaseModel):
     token: str | None = None
 
 
+class PersonalKeyRequest(BaseModel):
+    user_id: int | None = None  # ignored; identity from token only
+    key_id: int
+    personal: bool
+    token: str | None = None
+
+
 class DeleteAllDevicesRequest(BaseModel):
     user_id: int | None = None  # ignored; identity from token only
     key_id: int
@@ -241,6 +248,7 @@ __all__ = [
     "CreateLteTopUpPaymentRequest",
     "ApplyPromoRequest",
     "RenameKeyRequest",
+    "PersonalKeyRequest",
     "DeleteAllDevicesRequest",
     "SearchKeysRequest",
     "KeysLiveStateRequest",

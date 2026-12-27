@@ -1745,6 +1745,13 @@ body.website-cabinet #support-create-btn {
     font-size: calc(14px + 1px * var(--site-fluid)) !important;
 }
 
+body.website-cabinet .key-content button[data-key-action="personal"] {
+    white-space: normal;
+    line-height: 1.15;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
 body.website-cabinet .key-content button[data-key-action]:not([data-key-action="copy-key"]):not([data-key-action="open-key"]) {
     min-width: 0;
     gap: 3px;

@@ -1289,6 +1289,11 @@ def run_migration():
                 pass
             # Auto-renewal column
             _ensure_table_column(cursor, "vpn_keys", "auto_renew", "INTEGER DEFAULT 0")
+            _ensure_table_column(cursor, "vpn_keys", "is_personal", "INTEGER DEFAULT 0")
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_vpn_keys_personal "
+                "ON vpn_keys(user_id) WHERE is_personal = 1"
+            )
             cursor.execute("PRAGMA foreign_keys = ON")
             conn.commit()
     except sqlite3.Error as e:
