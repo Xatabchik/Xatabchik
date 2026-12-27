@@ -158,6 +158,10 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "body.website-cabinet #site-nav-logout:hover" in cabinet_css.text
     assert "placeDesktopLogout" in cabinet_js.text
     assert "--site-logout-h" in cabinet_css.text
+    assert "max-height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" in cabinet_css.text
+    assert "\n        height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" not in cabinet_css.text
+    assert "height: auto;" in cabinet_css.text
+    assert "padding: 92px 0 56px 20px;" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text

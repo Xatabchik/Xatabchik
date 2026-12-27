@@ -917,10 +917,11 @@ body.site-login {
         display: flex !important;
         top: var(--site-chrome-h);
         right: auto;
-        bottom: calc(16px + var(--site-logout-h));
+        bottom: auto;
         left: var(--site-shell-left);
         width: var(--site-nav-w);
-        height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));
+        height: auto;
+        max-height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));
         transform: none;
         flex-direction: column;
         align-items: stretch;
@@ -2240,7 +2241,7 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #support-page,
     body.website-cabinet .site-cabinet-page {
         align-items: flex-start;
-        padding: 108px 0 56px 20px;
+        padding: 92px 0 56px 20px;
     }
 
     body.website-cabinet #home-page > .site-desk-heading {
