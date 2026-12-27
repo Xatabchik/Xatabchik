@@ -145,6 +145,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert cabinet_js.status_code == 200
     assert "renderHomeOverview" in cabinet_js.text
     assert "function pickHomeKey(" in cabinet_js.text
+    assert "function homeKeyCard(" in cabinet_js.text
+    assert "site-home-key-card" in cabinet_js.text
+    assert "profile-keys-list-container .glass-card" in cabinet_js.text
     assert "key.is_personal" in cabinet_js.text
     assert "rows.length === 1" in cabinet_js.text
     assert "site-key-search-input" in cabinet_js.text

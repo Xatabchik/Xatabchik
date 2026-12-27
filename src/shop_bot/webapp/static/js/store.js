@@ -190,12 +190,20 @@ function _applyOneKeyCommentToDom(keyId, entry) {
     const text = entry.text == null ? '' : String(entry.text);
     const hasComment = Boolean(entry.hasComment);
     const texts = document.querySelectorAll('[id="comment-text-' + idStr + '"]');
+    const homeTexts = document.querySelectorAll('[id="home-comment-text-' + idStr + '"]');
     for (let i = 0; i < texts.length; i++) {
         texts[i].textContent = text;
     }
+    for (let i = 0; i < homeTexts.length; i++) {
+        homeTexts[i].textContent = text;
+    }
     const blocks = document.querySelectorAll('[id="comment-block-' + idStr + '"]');
-    for (let j = 0; j < blocks.length; j++) {
-        const el = blocks[j];
+    const homeBlocks = document.querySelectorAll('[id="home-comment-block-' + idStr + '"]');
+    const allBlocks = [];
+    for (let j = 0; j < blocks.length; j++) allBlocks.push(blocks[j]);
+    for (let j = 0; j < homeBlocks.length; j++) allBlocks.push(homeBlocks[j]);
+    for (let j = 0; j < allBlocks.length; j++) {
+        const el = allBlocks[j];
         if (!el || !el.classList) continue;
         if (!hasComment) {
             el.classList.add('hidden');

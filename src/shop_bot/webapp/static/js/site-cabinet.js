@@ -147,29 +147,39 @@
         })[0];
     }
 
+    function homeKeyCard(keyId) {
+        const source = document.querySelector('#profile-keys-list-container .glass-card[data-key-id="' + keyId + '"]');
+        if (!source) return null;
+        const card = source.cloneNode(true);
+        card.style.display = '';
+        card.classList.add('site-home-key-card');
+        card.querySelectorAll('[id]').forEach((node) => {
+            node.id = 'home-' + node.id;
+        });
+        const content = card.querySelector('.key-content');
+        const icon = card.querySelector('.rotate-icon');
+        if (content) {
+            content.classList.add('expanded');
+            content.style.maxHeight = '';
+        }
+        if (icon) icon.classList.add('expanded');
+        return card;
+    }
+
     function renderHomeOverview(keys) {
         const list = document.getElementById('site-home-overview-list');
         if (!list) return;
         const key = pickHomeKey(keys);
-        const shown = key ? [key] : [];
-        if (!shown.length) {
+        if (!key) {
             list.innerHTML = '<div class="site-cabinet-muted">Активных подписок пока нет</div>';
             return;
         }
-        list.innerHTML = shown.map((key) => {
-            const title = escapeText(key.user_key_name || key.name || 'Подписка');
-            const meta = [key.host_name, key.expire_date_str ? 'до ' + key.expire_date_str : '', key.remaining_str]
-                .filter(Boolean)
-                .map(escapeText)
-                .join(' · ');
-            return `<button type="button" class="site-home-key" data-site-hash="subscriptions">
-                <span><strong>${title}</strong><span>${meta}</span></span>
-                <b>${escapeText(key.status_text || '')}</b>
-            </button>`;
-        }).join('');
-        list.querySelectorAll('[data-site-hash]').forEach((node) => {
-            node.addEventListener('click', () => go('subscriptions'));
-        });
+        const card = homeKeyCard(key.key_id);
+        if (!card) {
+            list.innerHTML = '<div class="site-cabinet-muted">Активных подписок пока нет</div>';
+            return;
+        }
+        list.replaceChildren(card);
     }
 
     function formatWhen(value) {

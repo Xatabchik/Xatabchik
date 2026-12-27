@@ -2267,6 +2267,10 @@ body.website-cabinet .site-home-overview-head button {
     font-weight: 700;
 }
 
+body.website-cabinet #site-home-overview .site-home-key-card {
+    margin: 0 4px 6px;
+}
+
 body.website-cabinet #site-home-overview .site-home-key {
     border: 0;
     border-radius: 18px;
