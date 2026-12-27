@@ -114,6 +114,8 @@ def _gift_activation_links(gift_code: str, *, absolute: bool = False) -> tuple[s
     webapp_domain = (get_setting("webapp_domain") or "").strip().rstrip("/")
     if absolute and webapp_domain and not webapp_domain.lower().startswith(("http://", "https://")):
         webapp_domain = f"https://{webapp_domain}"
+    from shop_bot.webapp.site_settings import public_base_url
+    webapp_domain = public_base_url(webapp_domain)
     webapp_link = f"{webapp_domain}/gift/{gift_code}" if webapp_domain else ""
     telegram_link = f"https://t.me/{bot_username}?start=gift_{gift_code}" if bot_username else ""
     return webapp_link, telegram_link

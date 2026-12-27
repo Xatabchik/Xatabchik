@@ -16,6 +16,7 @@ from shop_bot.webapp.web_router.models import CreateLteTopUpPaymentRequest
 
 from fastapi import Request
 from shop_bot.data_manager.remnawave_repository import get_setting
+from shop_bot.webapp.site_settings import payment_return_url
 import uuid
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -146,7 +147,9 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
         method_id = (req.payment_method or "").strip()
         host_name = key.get("host_name")
         bot_username = get_setting("telegram_bot_username") or ""
-        return_url = f"https://t.me/{bot_username}" if bot_username else "https://t.me"
+        return_url = payment_return_url(
+            f"https://t.me/{bot_username}" if bot_username else "https://t.me", "keys"
+        )
 
         if method_id == "pay_balance":
             if not deduct_from_balance(user_id, price):

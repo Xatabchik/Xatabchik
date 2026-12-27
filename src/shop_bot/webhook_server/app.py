@@ -440,6 +440,7 @@ ALL_SETTINGS_KEYS = [
     "webapp_title",
     "webapp_logo",
     "webapp_icon",
+    "site_origin",
     "smtp_host",
     "smtp_port",
     "smtp_user",
@@ -4873,9 +4874,11 @@ def create_webhook_app(bot_controller_instance):
                 totp_qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
             except Exception as e:
                 logger.warning(f"Не удалось сгенерировать QR для TOTP панели: {e}")
+        from shop_bot.webhook_server.npd_admin import npd_admin_context
         return render_template(
             'settings.html',
             settings=current_settings,
+            npd=npd_admin_context(),
             ssh_targets=ssh_targets,
             backups=backups,
             remnawave_squads=remnawave_squads,
@@ -7685,6 +7688,12 @@ def create_webhook_app(bot_controller_instance):
         """Button constructor page"""
         template_data = get_common_template_data()
         return render_template('button_constructor.html', **template_data)
+
+    from shop_bot.webhook_server.npd_admin import register_npd_admin
+    from shop_bot.webhook_server.contest_admin import register_contest_admin
+
+    register_npd_admin(flask_app, login_required)
+    register_contest_admin(flask_app, login_required, get_common_template_data)
 
     return flask_app
 

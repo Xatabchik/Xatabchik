@@ -1,0 +1,93 @@
+from fastapi.testclient import TestClient
+
+from conftest import insert_user, issue_auth_token
+
+
+def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
+    from shop_bot.webapp.handlers import app as mini_app
+    from shop_bot.webapp.site import app
+
+    temp_db.create_host("Host", "https://panel.example", "", "", 0)
+    temp_db.create_plan("Host", "Базовый", 1, 150.5)
+    temp_db.update_setting("webapp_title", "Xatab VPN")
+    temp_db.update_setting("webapp_logo", "/uploads/webapp_logo.png")
+    site = TestClient(app, base_url="https://shop.example")
+    mini = TestClient(mini_app)
+
+    landing = site.get("/")
+    assert landing.status_code == 200
+    assert "Xatab VPN" in landing.text
+    assert "SuperNet95" not in landing.text
+    assert 'class="site-hero"' in landing.text
+    assert "Базовый" in landing.text and "150,5" in landing.text
+    assert "/static/css/app.css" in landing.text
+    assert "/uploads/webapp_logo.png" in landing.text
+    assert "no-store" in landing.headers["cache-control"]
+    assert 'aria-label="Правовые документы"' in landing.text
+    assert '<span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>' in landing.text
+    temp_db.update_setting("terms_url", "https://example.net/terms")
+    assert '<a href="https://example.net/terms">Пользовательское соглашение</a>' in site.get("/").text
+
+    browser_login = site.get("/login")
+    assert browser_login.status_code == 200
+    assert "site-login" in browser_login.text
+    assert "/cabinet" in browser_login.text
+    assert "Xatab VPN" in browser_login.text
+    assert "Войти через Telegram" in browser_login.text
+    mini_login = mini.get("/")
+    assert mini_login.status_code == 200
+    assert "site-login" not in mini_login.text
+    assert mini.get("/static/css/site.css").status_code == 200
+
+
+def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
+    from shop_bot.webapp.site import app
+
+    temp_db.update_setting("webapp_enabled", "false")
+    temp_db.update_setting("webapp_title", "Xatab VPN")
+    insert_user(temp_db.DB_FILE, telegram_id=21435, username="member")
+    token = issue_auth_token(21435)
+    site = TestClient(app, base_url="https://shop.example")
+
+    denied = site.get("/cabinet", params={"user_id": 21435}, follow_redirects=False)
+    assert denied.status_code == 303 and denied.headers["location"] == "/login"
+    assert site.get("/api/user-status").status_code == 401
+    assert site.get("/api/site/notifications").status_code == 401
+    assert site.get("/api/site/gifts").status_code == 401
+    site.cookies.set("auth_token", token)
+    cabinet = site.get("/cabinet")
+    assert cabinet.status_code == 200
+    assert 'id="profile-page"' in cabinet.text or 'id="home-page"' in cabinet.text
+    assert "website-cabinet" in cabinet.text
+    assert "Xatab VPN" in cabinet.text
+    assert "SuperNet95" not in cabinet.text
+    assert "{{ panel_brand_title }}" not in cabinet.text
+    assert "{{ webapp_logo }}" not in cabinet.text
+    assert site.get("/api/user-status").status_code == 200
+    assert site.get("/api/site/notifications").json() == {"notifications": []}
+    assert site.get("/api/site/gifts").json()["gifts"] == []
+    assert site.post("/api/site/close-sessions").status_code == 403
+    response = site.post("/api/site/close-sessions", headers={"X-Site-Action": "close-sessions"})
+    assert response.json() == {"ok": True}
+    assert response.cookies.get("auth_token") != token
+    assert temp_db.get_user_by_auth_token(token) is None
+
+
+def test_site_payment_returns_only_to_configured_origin(temp_db, monkeypatch):
+    from shop_bot.webapp import site_settings
+
+    fallback = "https://t.me/ExampleBot"
+    monkeypatch.delenv("SHOPBOT_SITE_ORIGIN", raising=False)
+    temp_db.update_setting("site_origin", "https://shop.example")
+    assert site_settings.payment_return_url(fallback, "finance") == fallback
+    token = site_settings.enter_public_site()
+    try:
+        assert site_settings.payment_return_url(fallback, "finance") == "https://shop.example/cabinet#finance"
+    finally:
+        site_settings.leave_public_site(token)
+    monkeypatch.setenv("SHOPBOT_SITE_ORIGIN", "https://dodo.example")
+    token = site_settings.enter_public_site()
+    try:
+        assert site_settings.payment_return_url(fallback, "keys") == "https://dodo.example/cabinet#keys"
+    finally:
+        site_settings.leave_public_site(token)

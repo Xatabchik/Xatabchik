@@ -13,6 +13,8 @@ services:
       TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
       SHOPBOT_FLASK_HOST: "0.0.0.0"
       TICKET_FILES_DIR: /app/project/ticket_files
+      SHOPBOT_NPD_PROXY_PEER: ${SHOPBOT_NPD_PROXY_PEER:-}
+      SHOPBOT_NPD_ADMIN_ORIGIN: ${SHOPBOT_NPD_ADMIN_ORIGIN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     container_name: xatabchik
@@ -46,6 +48,29 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
     container_name: xatabchik-webapp
+    # uvicorn при SIGTERM дожидается идущих запросов (в том числе выдачи), 40 с вместо 10.
+    stop_grace_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  xatabchik-site:
+    build: .
+    restart: unless-stopped
+    command: /app/.venv/bin/uvicorn shop_bot.webapp.site:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips ${WEBAPP_FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+    ports:
+      - 127.0.0.1:8002:8000
+    volumes:
+      - .:/app/project
+    environment:
+      SHOPBOT_SITE_ORIGIN: ${SHOPBOT_SITE_ORIGIN:-}
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+      TICKET_FILES_DIR: /app/project/ticket_files
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    container_name: xatabchik-site
     # uvicorn при SIGTERM дожидается идущих запросов (в том числе выдачи), 40 с вместо 10.
     stop_grace_period: 40s
     logging:

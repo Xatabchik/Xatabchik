@@ -16,6 +16,7 @@ from shop_bot.webapp.web_router.models import CreateTopUpPaymentRequest
 
 from fastapi import Request
 from shop_bot.data_manager.remnawave_repository import get_setting
+from shop_bot.webapp.site_settings import payment_return_url
 import uuid
 import traceback
 from shop_bot.data_manager.remnawave_repository import create_payload_pending
@@ -64,7 +65,9 @@ async def api_create_topup_payment(req: CreateTopUpPaymentRequest, request: Requ
 
         final_price = float(amount)
         bot_username = get_setting("telegram_bot_username") or ""
-        return_url = f"https://t.me/{bot_username}" if bot_username else "https://t.me"
+        return_url = payment_return_url(
+            f"https://t.me/{bot_username}" if bot_username else "https://t.me", "finance"
+        )
 
         # --- YooKassa ---
         if method_id == "pay_yookassa":

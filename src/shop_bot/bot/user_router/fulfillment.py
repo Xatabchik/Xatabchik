@@ -37,6 +37,7 @@ from shop_bot.data_manager.remnawave_repository import (
     is_admin,
 )
 from shop_bot.config import get_purchase_success_text
+from shop_bot.contests import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
 from shop_bot.modules import remnawave_api
@@ -1306,6 +1307,14 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 logger.warning(f"Не удалось обновить дату сброса трафика при продлении ключа {key_id}", exc_info=True)
             key_issued = True
 
+        if key_issued and action in ("new", "extend", "gift"):
+            await award_after_payment(
+                payment_id,
+                user_id,
+                action,
+                price,
+                subscription_days=days_to_add if action != "gift" else None,
+            )
 
         try:
             pm_for_ref = (payment_method or '').strip().lower()

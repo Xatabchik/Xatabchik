@@ -99,11 +99,12 @@ def _render_banned_page(webapp_settings: dict):
     return HTMLResponse(content=html, status_code=403)
 
 
-async def _render_main_page(user_id: int):
+async def _render_main_page(user_id: int, *, website: bool = False):
     webapp_settings = get_webapp_settings()
     
-    # 1. Check if Webapp is enabled
-    if not webapp_settings.get("webapp_enabled"):
+    # 1. Check if Webapp is enabled. The public site cabinet stays available
+    # when the Telegram Mini App itself is switched off.
+    if not website and not webapp_settings.get("webapp_enabled"):
          return HTMLResponse(content="<h1>Webapp is disabled</h1>", status_code=403)
          
     # 2. Check if user is banned
@@ -205,6 +206,17 @@ async def _render_main_page(user_id: int):
     }
     
     content = _process_template_placeholders(content, user_id, webapp_settings, context)
+    if website:
+        content = content.replace(
+            "</head>",
+            '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
+            1,
+        )
+        content = content.replace(
+            'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
+            'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">\n    <a class="site-home-link" href="/">На сайт</a>',
+            1,
+        )
     return HTMLResponse(content=content)
 
 

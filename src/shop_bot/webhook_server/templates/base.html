@@ -88,6 +88,10 @@
 								{% endif %}
 							</span>
 						</a>
+						<a href="{{ url_for('contests_page') }}" class="nav-link {% if request.endpoint == 'contests_page' %}active{% endif %}">
+							<i class="ti ti-ticket"></i>
+							<span>Конкурсы</span>
+						</a>
 						<a href="{{ url_for('settings_page') }}" class="nav-link {% if request.endpoint == 'settings_page' %}active{% endif %}">
 							<i class="ti ti-settings"></i>
 							<span>Настройки</span>
@@ -219,6 +223,7 @@
 								<li><a href="{{ url_for('support_list_page') }}"><i class="ti ti-message-circle"></i> Поддержка</a></li>
 								
 								<li class="burger-menu-section-title">Настройки</li>
+								<li><a href="{{ url_for('contests_page') }}"><i class="ti ti-ticket"></i> Конкурсы</a></li>
 								<li><a href="{{ url_for('settings_page') }}"><i class="ti ti-settings"></i> Настройки</a></li>
 								<li><a href="{{ url_for('modules_page') }}"><i class="ti ti-puzzle"></i> Модули</a></li>
 								<li><a href="{{ url_for('button_constructor_page') }}"><i class="ti ti-tools"></i> Конструктор кнопок</a></li>

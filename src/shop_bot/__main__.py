@@ -19,6 +19,8 @@ from shop_bot.data_manager import key_write_guard
 from shop_bot.data_manager import reconciler
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.bot_controller import BotController
+from shop_bot.contests import draw_worker
+from shop_bot.npd_worker import run_npd_worker
 
 def main():
     if colorama_available:
@@ -129,8 +131,11 @@ def main():
     def _is_true(value) -> bool:
         return str(value).strip().lower() in ("true", "1", "on", "yes", "y")
     
+    npd_stop = threading.Event()
+
     async def shutdown(sig: signal.Signals, loop: asyncio.AbstractEventLoop):
         logger.info(f"Получен сигнал: {sig.name}. Запускаю завершение работы...")
+        npd_stop.set()
         # Идущие записи в панель (выдача, продление) должны закончиться до отмены задач:
         # иначе платёж остаётся оплаченным без выданной услуги. Бюджет меньше
         # stop_grace_period (40 с) в docker-compose.yml.
@@ -174,6 +179,9 @@ def main():
         flask_thread.start()
         
         logger.info(f"Flask-сервер запущен: http://{flask_host}:{flask_port}")
+        threading.Thread(
+            target=run_npd_worker, args=(npd_stop,), name="npd-receipts", daemon=True,
+        ).start()
             
         logger.info("Приложение запущено. Бота можно стартовать из веб-панели.")
         
@@ -237,6 +245,7 @@ def main():
         if main_bot_loop and main_bot_loop.is_running():
             asyncio.run_coroutine_threadsafe(periodic_subscription_check(bot_controller), main_bot_loop)
             asyncio.run_coroutine_threadsafe(reconciler.run_ops_loop(bot_controller), main_bot_loop)
+            asyncio.run_coroutine_threadsafe(draw_worker(bot_controller), main_bot_loop)
         else:
             logger.warning("Не удалось запустить планировщик: цикл событий основного бота недоступен.")
 

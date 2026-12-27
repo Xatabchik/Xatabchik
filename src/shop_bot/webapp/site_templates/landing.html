@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="description" content="{{ brand }}: тарифы, подключение и личный кабинет.">
+    <title>{{ brand }}</title>
+    {% if icon %}<link rel="icon" href="{{ icon }}">{% endif %}
+    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/site.css">
+</head>
+<body class="site-landing">
+    <div class="site-shell">
+        <header class="site-top">
+            <a href="/" class="site-brand">
+                {% if logo %}<img src="{{ logo }}" alt="">{% endif %}
+                <span>{{ brand }}</span>
+            </a>
+            <nav class="site-nav" aria-label="Разделы сайта">
+                <a href="/#tariffs">Тарифы</a>
+                <a href="/#connect">Подключение</a>
+                <a href="/#faq">FAQ</a>
+            </nav>
+            <a href="/cabinet" class="site-cta site-cta-small">Личный кабинет</a>
+        </header>
+
+        <main>
+            <section class="site-hero">
+                <p class="site-kicker">Личный кабинет</p>
+                <h1>Подписка, ключи и оплата в одном месте</h1>
+                <p class="site-lead">Войдите через Telegram или email, выберите тариф и подключите устройство по ссылке или QR-коду.</p>
+                <div class="site-hero-actions">
+                    <a href="/cabinet" class="site-cta">Открыть кабинет</a>
+                    <a href="/#connect" class="site-text-link">Как подключиться</a>
+                </div>
+            </section>
+
+            <section id="connect" class="site-section">
+                <p class="site-kicker">Подключение</p>
+                <h2>Три шага</h2>
+                <div class="site-steps">
+                    <article class="glass-card site-card">
+                        <span class="site-step">01</span>
+                        <h3>Войдите в кабинет</h3>
+                        <p>Через Telegram или по email.</p>
+                    </article>
+                    <article class="glass-card site-card">
+                        <span class="site-step">02</span>
+                        <h3>Выберите тариф</h3>
+                        <p>Цены и условия совпадают с ботом.</p>
+                    </article>
+                    <article class="glass-card site-card">
+                        <span class="site-step">03</span>
+                        <h3>Подключите устройство</h3>
+                        <p>Добавьте ключ по ссылке или QR-коду.</p>
+                    </article>
+                </div>
+            </section>
+
+            <section id="tariffs" class="site-section">
+                <p class="site-kicker">Тарифы</p>
+                <h2>Актуальные предложения</h2>
+                <div class="site-plans">
+                    {% for plan in plans %}
+                    <article class="glass-card site-card site-plan">
+                        <p class="site-kicker">{{ plan.name or plan.duration }}</p>
+                        <h3>{{ plan.duration }}</h3>
+                        <p class="site-muted">{{ plan.host }}</p>
+                        {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
+                        <div class="site-price"><strong>{{ plan.price }}</strong><span> ₽</span></div>
+                        <a href="/cabinet#bay" class="site-cta">Выбрать тариф</a>
+                    </article>
+                    {% else %}
+                    <p class="site-muted">Активные тарифы появятся здесь после настройки.</p>
+                    {% endfor %}
+                </div>
+            </section>
+
+            <section id="faq" class="site-section">
+                <p class="site-kicker">FAQ</p>
+                <h2>Коротко о кабинете</h2>
+                <div class="site-faq">
+                    <details class="glass-card site-card" open>
+                        <summary>Как получить ключ?</summary>
+                        <p>Войдите в кабинет, выберите тариф и способ оплаты. После оплаты ключ появится в кабинете.</p>
+                    </details>
+                    <details class="glass-card site-card">
+                        <summary>Нужен ли Telegram?</summary>
+                        <p>Можно войти через Telegram или зарегистрироваться по email.</p>
+                    </details>
+                    <details class="glass-card site-card">
+                        <summary>Что делать, если VPN не подключается?</summary>
+                        <p>Откройте поддержку в кабинете и создайте обращение. Там же есть инструкция для ключа.</p>
+                    </details>
+                </div>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <strong>{{ brand }}</strong>
+            <nav aria-label="Правовые документы">
+                {% if terms_url %}
+                <a href="{{ terms_url }}">Пользовательское соглашение</a>
+                {% else %}
+                <span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>
+                {% endif %}
+            </nav>
+        </footer>
+    </div>
+</body>
+</html>
