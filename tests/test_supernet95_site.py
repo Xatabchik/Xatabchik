@@ -57,7 +57,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#profile-keys-pagination:not(.hidden) > div" in site_css.text
     assert "width: 48px" in site_css.text
     assert "min-height: 48px" in site_css.text
-    assert "font-size: 16px !important" in site_css.text
+    assert "--site-fluid:" in site_css.text
+    assert "calc(14px + 2px * var(--site-fluid))" in site_css.text
     assert "#server-dropdown-trigger" in site_css.text
     assert ".dropdown-option" in site_css.text
     assert ".server-option" in site_css.text
@@ -66,7 +67,7 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#confirm-promo-input" in site_css.text
     assert "grid-template-columns: minmax(0, 1fr) auto" in site_css.text
     assert "repeat(auto-fill, minmax(168px, 200px))" in site_css.text
-    assert "font-size: 13px !important" in site_css.text
+    assert "calc(9px + 2px * var(--site-fluid))" in site_css.text
     assert "#support-message-input" in site_css.text
     assert "#profile-keys-pagination button" in site_css.text
     assert "#support-header-title" in site_css.text
