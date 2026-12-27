@@ -162,7 +162,7 @@ def _inject_website_cabinet(content: str) -> str:
         "finance-page",
         """
         <section class="site-desk-heading">
-            <div><h1>Финансы</h1><span>Баланс, пополнение и история операций.</span></div>
+            <div><h1>Финансы</h1><span>Баланс, потраченная сумма и история операций.</span></div>
         </section>""",
     )
     content = _inject_desk_heading(

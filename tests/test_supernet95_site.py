@@ -68,6 +68,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "grid-template-columns: minmax(0, 1fr) auto" in site_css.text
     assert "repeat(4, minmax(0, 1fr))" in site_css.text
     assert "#purchase-page footer" in site_css.text
+    assert "#finance-summary" in site_css.text
+    assert "#finance-spent-card" in site_css.text
     assert "calc(9px + 2px * var(--site-fluid))" in site_css.text
     assert "#support-message-input" in site_css.text
     assert "#profile-keys-pagination button" in site_css.text
@@ -104,6 +106,12 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "Продлите активный ключ" in cabinet.text
     assert 'class="site-desk-brand"' in cabinet.text
     assert "Баланс, ключи и текущая подписка." in cabinet.text
+    assert 'id="finance-spent"' in cabinet.text
+    assert 'id="finance-summary"' in cabinet.text
+    assert ">Пополнить<" in cabinet.text
+    status = site.get("/api/user-status").json()
+    assert status["ok"] is True
+    assert "total_spent" in status
     assert "Настройка на устройстве" not in cabinet.text
     assert 'id="nav-setup"' not in cabinet.text
     assert "Установка" not in cabinet.text

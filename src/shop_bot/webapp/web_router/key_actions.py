@@ -42,7 +42,12 @@ async def api_user_status(request: Request, token: str | None = None):
             await _enrich_keys_live(keys)
             formatted_keys = [_process_key_data(k) for k in keys]
         
-        return {"ok": True, "keys": formatted_keys, "balance": float(user.get("balance") or 0.0)}
+        return {
+            "ok": True,
+            "keys": formatted_keys,
+            "balance": float(user.get("balance") or 0.0),
+            "total_spent": float(user.get("total_spent") or 0.0),
+        }
     except Exception as e:
         logger.error(f"User status error: {e}")
         return {"ok": False, "error": str(e)}

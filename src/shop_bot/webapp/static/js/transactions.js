@@ -87,6 +87,20 @@ window._loadFinancePage = async function () {
         await refreshBalance({ silent: true });
     } catch (e) { /* silent */ }
 
+    const spentEl = document.getElementById('finance-spent');
+    if (spentEl) {
+        try {
+            const spentRes = await window.apiFetch('/api/user-status');
+            const spentData = await spentRes.json();
+            const spent = Number(spentData && spentData.total_spent);
+            spentEl.textContent = spentData && spentData.ok && Number.isFinite(spent)
+                ? spent.toFixed(2) + ' ₽'
+                : '—';
+        } catch (e) {
+            spentEl.textContent = '—';
+        }
+    }
+
     const prevEl = document.getElementById('finance-transactions-preview');
     if (!prevEl) return;
     try {
