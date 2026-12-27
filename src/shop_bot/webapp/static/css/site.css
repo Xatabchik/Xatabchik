@@ -1160,19 +1160,80 @@ body.site-login {
 
     body.website-cabinet #keys-page main {
         display: grid;
-        grid-template-columns: minmax(240px, 1fr) auto;
-        align-items: center;
-        gap: 12px 16px;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: start;
+        gap: 14px;
     }
 
-    body.website-cabinet #keys-page main > .relative,
-    body.website-cabinet #keys-tabs {
+    body.website-cabinet #keys-page main > .relative {
         margin: 0;
+        width: min(100%, 420px);
     }
 
-    body.website-cabinet #keys-tabs {
-        width: max-content;
-        min-width: 280px;
+    body.website-cabinet #keys-tabs:not(.hidden) {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+        margin: 0;
+        gap: 4px;
+        padding: 0;
+        background: transparent;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 0;
+    }
+
+    body.website-cabinet #keys-tabs button {
+        flex: 0 0 auto;
+        min-height: 44px;
+        padding: 10px 16px;
+        border-radius: 0;
+        background: transparent;
+        font-size: 14px;
+        line-height: 1.2;
+        border-bottom: 2px solid transparent;
+        margin-bottom: -1px;
+    }
+
+    body.website-cabinet #keys-tab-btn-personal.text-white,
+    body.website-cabinet #keys-tab-btn-gifts.text-white {
+        background: transparent;
+        color: #fff;
+        border-bottom-color: #10b981;
+    }
+
+    body.website-cabinet #keys-tab-btn-gifts .material-symbols-rounded {
+        font-size: 18px;
+    }
+
+    body.website-cabinet #profile-keys-pagination:not(.hidden) > div,
+    body.website-cabinet #gifts-pagination:not(.hidden) > div {
+        justify-content: flex-start;
+        gap: 14px;
+        padding: 6px 0 0;
+    }
+
+    body.website-cabinet #profile-keys-pagination button,
+    body.website-cabinet #gifts-pagination button {
+        width: 48px;
+        height: 48px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.12);
+        color: #f3f4f6;
+    }
+
+    body.website-cabinet #profile-keys-pagination .material-symbols-rounded,
+    body.website-cabinet #gifts-pagination .material-symbols-rounded {
+        font-size: 28px;
+    }
+
+    body.website-cabinet #profile-keys-pagination span,
+    body.website-cabinet #gifts-pagination span {
+        min-width: 96px;
+        text-align: center;
+        font-size: 14px;
+        font-weight: 600;
+        color: #e5e7eb;
     }
 
     body.website-cabinet #keys-search-results-wrap,

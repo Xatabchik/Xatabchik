@@ -53,6 +53,9 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#site-gifts-list" in site_css.text
     assert "#gifts-content:not(.hidden)" in site_css.text
     assert "repeat(2, minmax(0, 1fr))" in site_css.text
+    assert "#keys-tabs:not(.hidden)" in site_css.text
+    assert "#profile-keys-pagination:not(.hidden) > div" in site_css.text
+    assert "width: 48px" in site_css.text
     assert 'id="nav-setup"' not in site_css.text
     assert mini.get("/static/css/site.css").status_code == 200
 
