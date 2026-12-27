@@ -373,7 +373,8 @@ body.website-cabinet .site-cabinet-page {
 }
 
 body.website-cabinet .site-desk-nav,
-body.website-cabinet .site-desk-link {
+body.website-cabinet .site-desk-link,
+body.website-cabinet .site-desk-heading {
     display: none;
 }
 
@@ -810,6 +811,7 @@ body.site-login {
     }
 
     body.website-cabinet #bottom-nav {
+        display: flex !important;
         top: 0;
         right: auto;
         bottom: 0;
@@ -889,12 +891,118 @@ body.site-login {
         padding-bottom: 32px;
     }
 
-    body.website-cabinet:has(#bottom-nav[style*="display: none"]) #purchase-page,
-    body.website-cabinet:has(#bottom-nav[style*="display: none"]) #renew-page,
-    body.website-cabinet:has(#bottom-nav[style*="display: none"]) #setup-page {
-        width: min(46rem, calc(100vw - 40px));
-        margin-left: auto;
-        margin-right: auto;
+    body.website-cabinet #purchase-page,
+    body.website-cabinet #renew-page,
+    body.website-cabinet #setup-page {
+        max-width: none;
+        width: min(1120px, calc(100vw - 268px));
+        margin-left: calc(228px + max(20px, (100vw - 228px - 1120px) / 2));
+        margin-right: 20px;
+        justify-content: flex-start;
+        gap: 12px;
+    }
+
+    body.website-cabinet #purchase-page > header,
+    body.website-cabinet #renew-page > header,
+    body.website-cabinet #setup-page > header,
+    body.website-cabinet #purchase-page > .absolute,
+    body.website-cabinet #renew-page > .absolute,
+    body.website-cabinet #setup-page > .absolute {
+        display: none;
+    }
+
+    body.website-cabinet .site-desk-heading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(220px, 380px);
+        align-items: end;
+        gap: 20px;
+        padding-top: 8px;
+    }
+
+    body.website-cabinet .site-desk-heading p {
+        margin: 0 0 6px;
+        color: #10b981;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+    }
+
+    body.website-cabinet .site-desk-heading h1 {
+        margin: 0;
+        color: #fff;
+        font-size: 32px;
+        line-height: 1.05;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+    }
+
+    body.website-cabinet .site-desk-heading span {
+        color: #9ca3af;
+        font-size: 13px;
+        line-height: 1.45;
+        text-align: right;
+    }
+
+    body.website-cabinet #purchase-page main,
+    body.website-cabinet #renew-page main,
+    body.website-cabinet #setup-page main {
+        flex-grow: 0;
+        padding-top: 0;
+    }
+
+    body.website-cabinet #purchase-page .server-plans-container,
+    body.website-cabinet #renew-plans-grid-container .server-plans-container {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    body.website-cabinet #purchase-page .plan-btn,
+    body.website-cabinet #renew-page .plan-btn {
+        min-height: 96px;
+        height: auto;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 8px;
+        text-align: left;
+        padding: 16px 18px;
+        border-radius: 22px;
+    }
+
+    body.website-cabinet #purchase-page .plan-btn.col-span-2,
+    body.website-cabinet #renew-page .plan-btn.col-span-2 {
+        grid-column: auto;
+    }
+
+    body.website-cabinet #purchase-page .plan-label,
+    body.website-cabinet #renew-page .plan-label {
+        font-size: 11px;
+        letter-spacing: 0.16em;
+    }
+
+    body.website-cabinet #purchase-page .plan-price,
+    body.website-cabinet #renew-page .plan-price {
+        font-size: 32px;
+        line-height: 1;
+    }
+
+    body.website-cabinet #purchase-page .plan-btn.border-primary,
+    body.website-cabinet #renew-page .plan-btn.border-primary {
+        border-color: #10b981;
+        background: rgba(16, 185, 129, 0.12);
+    }
+
+    body.website-cabinet #purchase-page footer,
+    body.website-cabinet #renew-page footer,
+    body.website-cabinet #setup-page footer {
+        padding-top: 4px;
+        padding-bottom: 8px;
+    }
+
+    body.website-cabinet #pay-button,
+    body.website-cabinet #renew-pay-button {
+        min-height: 60px;
+        border-radius: 20px;
     }
 
     body.website-cabinet #support-chat-view {
@@ -903,5 +1011,63 @@ body.site-login {
 
     body.website-cabinet .pb-safe {
         padding-bottom: 16px !important;
+    }
+}
+
+@media (min-width: 1100px) {
+    body.website-cabinet #purchase-page main,
+    body.website-cabinet #renew-page main {
+        display: grid;
+        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+        gap: 16px 22px;
+        align-items: start;
+    }
+
+    body.website-cabinet #purchase-page main > .px-1,
+    body.website-cabinet #renew-page main > .px-1 {
+        grid-column: 1 / -1;
+        margin: 0;
+        padding: 0;
+    }
+
+    body.website-cabinet #purchase-page main > .relative,
+    body.website-cabinet #renew-page main > .relative,
+    body.website-cabinet #device-tier-slider,
+    body.website-cabinet #device-tier-slider-renew {
+        grid-column: 1;
+        margin-top: 0;
+    }
+
+    body.website-cabinet #purchase-page .server-plans-container,
+    body.website-cabinet #renew-plans-grid-container {
+        grid-column: 2;
+        grid-row: 2 / span 3;
+        margin-top: 0;
+        align-self: start;
+    }
+
+    body.website-cabinet #purchase-page .server-plans-container,
+    body.website-cabinet #renew-plans-grid-container .server-plans-container {
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        align-items: start;
+        gap: 12px;
+    }
+
+    body.website-cabinet #setup-page main {
+        display: grid;
+        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+        gap: 22px;
+        align-items: start;
+    }
+
+    body.website-cabinet #setup-page main > .px-1 {
+        grid-column: 1;
+        margin: 0;
+        padding: 0;
+    }
+
+    body.website-cabinet #setup-page main > .flex.flex-col.gap-3 {
+        grid-column: 2;
+        margin: 0;
     }
 }

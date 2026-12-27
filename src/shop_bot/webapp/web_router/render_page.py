@@ -101,6 +101,18 @@ def _site_cabinet_js_href() -> str:
     return href
 
 
+def _inject_desk_heading(content: str, page_id: str, heading: str) -> str:
+    marker = f'<div id="{page_id}"'
+    start = content.find(marker)
+    if start < 0:
+        return content
+    header_end = content.find("</header>", start)
+    if header_end < 0:
+        return content
+    insert_at = header_end + len("</header>")
+    return content[:insert_at] + heading + content[insert_at:]
+
+
 def _inject_website_cabinet(content: str) -> str:
     content = content.replace(
         "</head>",
@@ -128,6 +140,33 @@ def _inject_website_cabinet(content: str) -> str:
         "</body>",
         f'<script src="{_site_cabinet_js_href()}" defer></script>\n</body>',
         1,
+    )
+    content = _inject_desk_heading(
+        content,
+        "purchase-page",
+        """
+        <section class="site-desk-heading">
+            <div><p>Покупка</p><h1>Выберите тариф</h1></div>
+            <span>Вариант подключения, устройства и срок.</span>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "renew-page",
+        """
+        <section class="site-desk-heading">
+            <div><p>Продление</p><h1>Продлите активный ключ</h1></div>
+            <span>Выберите ключ, срок продления и оплатите подписку.</span>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "setup-page",
+        """
+        <section class="site-desk-heading">
+            <div><p>Установка</p><h1>Настройка на устройстве</h1></div>
+            <span>Откройте инструкцию для выбранного ключа и подключите VPN.</span>
+        </section>""",
     )
     return content
 
