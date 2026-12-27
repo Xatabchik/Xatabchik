@@ -1076,7 +1076,6 @@ body.site-login {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    body.website-cabinet #settings-page .site-settings-card:first-child,
     body.website-cabinet #settings-page #site-settings-password-card {
         grid-column: 1 / -1;
     }
@@ -1085,6 +1084,11 @@ body.site-login {
     body.website-cabinet #renew-page main {
         flex-grow: 0;
         padding-top: 0;
+    }
+
+    body.website-cabinet #purchase-page main > .px-1,
+    body.website-cabinet #renew-page main > .px-1 {
+        max-width: 920px;
     }
 
     body.website-cabinet #purchase-page .server-plans-container,
@@ -1136,8 +1140,174 @@ body.site-login {
 
     body.website-cabinet #pay-button,
     body.website-cabinet #renew-pay-button {
-        min-height: 60px;
-        border-radius: 20px;
+        width: auto;
+        min-width: 240px;
+        min-height: 52px;
+        padding-left: 28px;
+        padding-right: 28px;
+        border-radius: 16px;
+        align-self: flex-start;
+    }
+
+    body.website-cabinet #purchase-page footer,
+    body.website-cabinet #renew-page footer {
+        align-items: flex-start;
+    }
+
+    body.website-cabinet #purchase-page footer > .flex {
+        width: min(100%, 360px);
+    }
+
+    body.website-cabinet #keys-page main {
+        display: grid;
+        grid-template-columns: minmax(240px, 1fr) auto;
+        align-items: center;
+        gap: 12px 16px;
+    }
+
+    body.website-cabinet #keys-page main > .relative,
+    body.website-cabinet #keys-tabs {
+        margin: 0;
+    }
+
+    body.website-cabinet #keys-tabs {
+        width: max-content;
+        min-width: 280px;
+    }
+
+    body.website-cabinet #keys-search-results-wrap,
+    body.website-cabinet #keys-tab-personal,
+    body.website-cabinet #keys-tab-gifts,
+    body.website-cabinet #profile-keys-pagination,
+    body.website-cabinet #gifts-pagination {
+        grid-column: 1 / -1;
+    }
+
+    body.website-cabinet #profile-keys-list-container,
+    body.website-cabinet #keys-search-results,
+    body.website-cabinet #gifts-content:not(.hidden),
+    body.website-cabinet #site-gifts-list,
+    body.website-cabinet #site-notifications-list,
+    body.website-cabinet #referral-withdrawals {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        align-items: start;
+    }
+
+    body.website-cabinet #profile-keys-list-container > .glass-card,
+    body.website-cabinet #keys-search-results > .glass-card,
+    body.website-cabinet #gifts-content > .glass-card {
+        margin-bottom: 0;
+    }
+
+    body.website-cabinet #gifts-content > :not(.glass-card),
+    body.website-cabinet #keys-search-results > :not(.glass-card),
+    body.website-cabinet #site-gifts-list > :not(.site-cabinet-card),
+    body.website-cabinet #site-notifications-list > :not(.site-cabinet-card),
+    body.website-cabinet #referral-withdrawals > :not(.glass-card) {
+        grid-column: 1 / -1;
+    }
+
+    body.website-cabinet #gifts-page .site-settings-card {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 220px));
+        justify-content: start;
+        max-width: 640px;
+    }
+
+    body.website-cabinet #gifts-page .site-settings-card > p,
+    body.website-cabinet #gifts-page #site-gift-checkout {
+        grid-column: 1 / -1;
+    }
+
+    body.website-cabinet #site-notifications-read-all,
+    body.website-cabinet #site-settings-password .site-cabinet-primary,
+    body.website-cabinet #site-close-sessions,
+    body.website-cabinet #site-gifts-list .site-cabinet-secondary {
+        width: auto;
+        align-self: flex-start;
+        justify-self: start;
+    }
+
+    body.website-cabinet #support-create-view > .glass-card {
+        width: min(100%, 420px);
+    }
+
+    body.website-cabinet #support-tickets-list:not(.hidden) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 280px));
+        justify-content: start;
+        gap: 8px;
+        max-width: 580px;
+    }
+
+    body.website-cabinet #support-tickets-list > :first-child {
+        grid-column: 1 / -1;
+    }
+
+    body.website-cabinet #support-chat-view {
+        width: min(100%, 760px);
+        max-width: 760px;
+    }
+
+    body.website-cabinet #notifications-page .site-cabinet-main {
+        align-items: start;
+    }
+
+    body.website-cabinet #site-notifications-list,
+    body.website-cabinet #site-gifts-list {
+        width: 100%;
+    }
+
+    body.website-cabinet #finance-page main {
+        display: grid;
+        grid-template-columns: minmax(280px, 460px) minmax(220px, 280px);
+        justify-content: start;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    body.website-cabinet #finance-page main > .flex.flex-col {
+        grid-column: 1 / -1;
+        max-width: 752px;
+    }
+
+    body.website-cabinet #topup-finance-btn {
+        width: 100%;
+        align-self: center;
+    }
+
+    body.website-cabinet #referral-page main {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 320px));
+        justify-content: start;
+        gap: 12px;
+    }
+
+    body.website-cabinet #referral-info-loading,
+    body.website-cabinet #referral-info-content,
+    body.website-cabinet #referral-page main > .flex.flex-col {
+        grid-column: 1 / -1;
+    }
+
+    body.website-cabinet #referral-info-content {
+        max-width: 720px;
+    }
+
+    body.website-cabinet #withdraw-request-btn,
+    body.website-cabinet #referral-methods-btn {
+        width: 100%;
+    }
+
+    body.website-cabinet #site-settings-password {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px 12px;
+    }
+
+    body.website-cabinet #site-settings-password button {
+        grid-column: 1 / -1;
     }
 
     body.website-cabinet #support-chat-view {
@@ -1180,6 +1350,7 @@ body.site-login {
         grid-column: 1 / -1;
         margin: 0;
         padding: 0;
+        max-width: 920px;
     }
 
     body.website-cabinet #purchase-page main > .relative,

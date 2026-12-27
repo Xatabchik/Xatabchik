@@ -49,6 +49,10 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "#renew-plans-grid-container .server-plans-container" in site_css.text
     assert "#site-home-links" in site_css.text
     assert "site-home-tile-subscriptions" in site_css.text
+    assert "#profile-keys-list-container" in site_css.text
+    assert "#site-gifts-list" in site_css.text
+    assert "#gifts-content:not(.hidden)" in site_css.text
+    assert "repeat(2, minmax(0, 1fr))" in site_css.text
     assert 'id="nav-setup"' not in site_css.text
     assert mini.get("/static/css/site.css").status_code == 200
 
