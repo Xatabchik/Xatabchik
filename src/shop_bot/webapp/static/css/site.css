@@ -903,14 +903,23 @@ body.site-login {
         justify-content: flex-start;
     }
 
+    body.website-cabinet {
+        --site-nav-w: 240px;
+        --site-main-w: 860px;
+        --site-shell-gap: 20px;
+        --site-shell-w: min(calc(var(--site-nav-w) + var(--site-shell-gap) + var(--site-main-w)), calc(100vw - 32px));
+        --site-shell-left: max(16px, calc((100vw - var(--site-shell-w)) / 2));
+        --site-chrome-h: 92px;
+    }
+
     body.website-cabinet #bottom-nav {
         display: flex !important;
-        top: 0;
+        top: var(--site-chrome-h);
         right: auto;
         bottom: 0;
-        left: 0;
-        width: 240px;
-        height: 100dvh;
+        left: var(--site-shell-left);
+        width: var(--site-nav-w);
+        height: calc(100dvh - var(--site-chrome-h));
         transform: none;
         flex-direction: column;
         align-items: stretch;
@@ -1014,8 +1023,8 @@ body.site-login {
     body.website-cabinet #support-page,
     body.website-cabinet .site-cabinet-page {
         max-width: none;
-        width: calc(100vw - 240px);
-        margin-left: 240px;
+        width: calc(var(--site-shell-w) - var(--site-nav-w));
+        margin-left: calc(var(--site-shell-left) + var(--site-nav-w));
         margin-right: 0;
         padding: 18px 28px 32px;
         padding-top: 18px;
@@ -2171,13 +2180,25 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
 
 @media (min-width: 900px) {
     body.website-cabinet #site-cabinet-chrome {
-        left: 240px;
-        padding: 22px 28px 16px 20px;
-        background: linear-gradient(180deg, #0a0a0a 72%, rgba(10, 10, 10, 0));
+        left: var(--site-shell-left);
+        right: auto;
+        width: var(--site-shell-w);
+        padding: 18px 0 14px;
+        background: #0a0a0a;
     }
 
     body.website-cabinet .site-cabinet-top {
-        width: min(100%, 860px);
+        display: grid;
+        grid-template-columns: var(--site-nav-w) minmax(0, 1fr);
+        align-items: center;
+        gap: var(--site-shell-gap);
+        width: 100%;
+    }
+
+    body.website-cabinet #site-cabinet-chrome .site-desk-brand {
+        width: 100%;
+        max-width: none;
+        padding-left: 8px;
     }
 
     body.website-cabinet #site-cabinet-chrome .site-desk-brand {
@@ -2197,7 +2218,7 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #support-page,
     body.website-cabinet .site-cabinet-page {
         align-items: flex-start;
-        padding: 108px 28px 56px 20px;
+        padding: 108px 0 56px 20px;
     }
 
     body.website-cabinet #home-page > .site-desk-heading {

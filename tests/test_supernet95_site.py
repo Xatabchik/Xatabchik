@@ -147,6 +147,11 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'class="site-home-overview-head"' in cabinet.text
     assert 'data-site-hash="subscriptions">Все</button>' in cabinet.text
     assert "bindDesktopBrand" in cabinet_js.text
+    cabinet_css = site.get("/static/css/site.css")
+    assert cabinet_css.status_code == 200
+    assert "--site-shell-left" in cabinet_css.text
+    assert "top: var(--site-chrome-h)" in cabinet_css.text
+    assert "grid-template-columns: var(--site-nav-w) minmax(0, 1fr)" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
