@@ -174,6 +174,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "body.website-cabinet #notifications-page::-webkit-scrollbar" in cabinet_css.text
     assert "body.website-cabinet #site-key-search-panel::-webkit-scrollbar" in cabinet_css.text
     assert "body.website-cabinet .site-key-search > .material-symbols-rounded" in cabinet_css.text
+    assert "body.website-cabinet #site-key-search-input:focus" in cabinet_css.text
+    assert "box-shadow: none;" in cabinet_css.text
     assert "scrollbar-width: none;" in cabinet_css.text
     assert "body.website-cabinet #referral-page > .absolute" in cabinet_css.text
     assert "body.website-cabinet #gifts-content .font-mono.truncate" in cabinet_css.text

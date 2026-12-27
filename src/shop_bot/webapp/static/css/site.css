@@ -2073,7 +2073,9 @@ body.website-cabinet .site-key-search > .material-symbols-rounded {
     transform: translateY(-50%);
 }
 
-body.website-cabinet #site-key-search-input {
+body.website-cabinet #site-key-search-input,
+body.website-cabinet #site-key-search-input:focus,
+body.website-cabinet #site-key-search-input:focus-visible {
     width: 100%;
     height: 50px;
     min-height: 50px;
@@ -2083,6 +2085,7 @@ body.website-cabinet #site-key-search-input {
     background: transparent;
     color: #fff;
     outline: none;
+    box-shadow: none;
     font-size: 16px;
     line-height: 50px;
 }
