@@ -82,10 +82,6 @@ _SITE_NAV = """
             <span class="material-symbols-rounded text-[22px]">settings</span>
             <span class="text-[9px] font-bold">Настройки</span>
         </button>
-        <a class="nav-tab site-desk-nav site-desk-link" href="/">
-            <span class="material-symbols-rounded text-[22px]">public</span>
-            <span class="text-[9px] font-bold">На сайт</span>
-        </a>
         <button type="button" id="site-nav-logout" class="nav-tab site-desk-nav">
             <span class="material-symbols-rounded text-[22px]">logout</span>
             <span class="text-[9px] font-bold">Выйти</span>

@@ -910,16 +910,17 @@ body.site-login {
         --site-shell-w: min(calc(var(--site-nav-w) + var(--site-shell-gap) + var(--site-main-w)), calc(100vw - 32px));
         --site-shell-left: max(16px, calc((100vw - var(--site-shell-w)) / 2));
         --site-chrome-h: 92px;
+        --site-logout-h: 56px;
     }
 
     body.website-cabinet #bottom-nav {
         display: flex !important;
         top: var(--site-chrome-h);
         right: auto;
-        bottom: 16px;
+        bottom: calc(16px + var(--site-logout-h));
         left: var(--site-shell-left);
         width: var(--site-nav-w);
-        height: calc(100dvh - var(--site-chrome-h) - 16px);
+        height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));
         transform: none;
         flex-direction: column;
         align-items: stretch;
@@ -974,11 +975,22 @@ body.site-login {
     body.website-cabinet #nav-support { order: 10; }
     body.website-cabinet .site-desk-link { order: 11; }
     body.website-cabinet #site-nav-logout {
+        position: fixed;
+        left: var(--site-shell-left);
+        bottom: 8px;
+        z-index: 200;
         order: 12;
-        margin-top: auto;
+        width: var(--site-nav-w);
+        margin: 0;
+        padding: 10px 26px;
         background: transparent;
         border: 0;
         box-shadow: none;
+    }
+
+    body.website-cabinet #site-nav-logout .text-\[9px\] {
+        font-size: 15px !important;
+        line-height: 1.2;
     }
 
     body.website-cabinet #site-nav-logout:hover,

@@ -99,6 +99,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="profile-page"' in cabinet.text or 'id="home-page"' in cabinet.text
     assert "website-cabinet" in cabinet.text
     assert "На сайт" in cabinet.text
+    assert 'class="nav-tab site-desk-nav site-desk-link"' not in cabinet.text
+    assert 'id="site-nav-logout"' in cabinet.text
     assert 'id="notifications-page"' in cabinet.text
     assert 'id="settings-page"' in cabinet.text
     assert 'id="gifts-page"' in cabinet.text
@@ -154,6 +156,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "grid-template-columns: var(--site-nav-w) minmax(0, 1fr)" in cabinet_css.text
     assert "border-radius: 28px" in cabinet_css.text
     assert "body.website-cabinet #site-nav-logout:hover" in cabinet_css.text
+    assert "placeDesktopLogout" in cabinet_js.text
+    assert "--site-logout-h" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text

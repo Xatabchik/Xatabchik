@@ -571,6 +571,18 @@
         if (label && title) label.textContent = title.textContent.trim();
     }
 
+    function placeDesktopLogout() {
+        const nav = document.getElementById('bottom-nav');
+        const logout = document.getElementById('site-nav-logout');
+        if (!nav || !logout) return;
+        const desktop = window.matchMedia('(min-width: 900px)').matches;
+        if (desktop) {
+            if (logout.parentElement !== document.body) document.body.append(logout);
+            return;
+        }
+        if (logout.parentElement !== nav) nav.append(logout);
+    }
+
     function bindDesktopLabels() {
         const desktop = window.matchMedia('(min-width: 900px)').matches;
         const keysTitle = document.querySelector('#keys-page h1');
@@ -587,7 +599,11 @@
     function bind() {
         bindDesktopBrand();
         bindDesktopLabels();
-        window.addEventListener('resize', bindDesktopLabels);
+        placeDesktopLogout();
+        window.addEventListener('resize', () => {
+            bindDesktopLabels();
+            placeDesktopLogout();
+        });
         const homeLinks = document.getElementById('site-home-links');
         const homeMain = document.querySelector('#home-page main');
         if (homeLinks && homeMain) homeMain.append(homeLinks);
