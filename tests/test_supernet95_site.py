@@ -105,9 +105,12 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
     assert 'class="site-desk-brand"' in cabinet.text
-    assert "Баланс и текущая подписка." in cabinet.text
+    assert "Профиль, баланс и текущая подписка." in cabinet.text
     assert 'id="site-key-search-input"' in cabinet.text
-    assert 'id="site-home-balance"' in cabinet.text
+    assert 'id="user-profile-card-container"' in cabinet.text
+    assert 'id="home-balance"' in cabinet.text
+    assert 'id="purchase-btn"' in cabinet.text
+    assert 'id="renew-btn"' in cabinet.text
     assert 'id="finance-spent"' in cabinet.text
     assert 'id="finance-summary"' in cabinet.text
     assert ">Пополнить<" in cabinet.text

@@ -589,8 +589,14 @@
         const homeLinks = document.getElementById('site-home-links');
         const homeMain = document.querySelector('#home-page main');
         if (homeLinks && homeMain) homeMain.append(homeLinks);
-        const homeBalance = document.getElementById('site-home-balance');
-        if (homeBalance && homeMain) homeMain.prepend(homeBalance);
+        const purchaseBtn = document.getElementById('purchase-btn');
+        const renewBtn = document.getElementById('renew-btn');
+        if (homeMain && purchaseBtn && renewBtn && !document.getElementById('site-home-actions')) {
+            const actions = document.createElement('div');
+            actions.id = 'site-home-actions';
+            purchaseBtn.before(actions);
+            actions.append(purchaseBtn, renewBtn);
+        }
         const homeOverview = document.getElementById('site-home-overview');
         if (homeOverview && homeMain) homeMain.append(homeOverview);
         bindKeySearch();

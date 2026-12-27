@@ -1516,8 +1516,6 @@ body.site-login {
         display: block;
     }
 
-    body.website-cabinet #purchase-btn,
-    body.website-cabinet #renew-btn,
     body.website-cabinet #site-home-links,
     body.website-cabinet #keys-page main > .grid,
     body.website-cabinet #logout-btn,
@@ -1893,12 +1891,37 @@ body.website-cabinet .key-content .flex.justify-between.items-center {
     }
 }
 
-/* Cabinet shell: search on every page, airy column, home without profile actions. */
-body.website-cabinet #user-profile-card-container,
-body.website-cabinet #purchase-btn,
-body.website-cabinet #renew-btn,
+/* Cabinet shell: search on every page, airy column, profile and home actions. */
 body.website-cabinet #site-home-balance {
     display: none !important;
+}
+
+body.website-cabinet #user-profile-card-container,
+body.website-cabinet #site-home-actions {
+    width: 100%;
+}
+
+body.website-cabinet #user-profile-card-container .glass-card {
+    border-radius: 28px;
+    padding: 24px 22px;
+}
+
+body.website-cabinet #site-home-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+
+body.website-cabinet #purchase-btn,
+body.website-cabinet #renew-btn {
+    width: 100%;
+    min-height: 56px;
+    margin: 0;
+    border-radius: 18px;
+}
+
+body.website-cabinet #renew-btn {
+    background: rgba(23, 23, 23, 0.78);
 }
 
 body.website-cabinet #site-cabinet-chrome {
@@ -2200,6 +2223,36 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
 
     body.website-cabinet #site-home-balance strong {
         font-size: 44px;
+    }
+
+    body.website-cabinet #user-profile-card-container .glass-card {
+        padding: 28px 28px 24px;
+    }
+
+    body.website-cabinet #user-profile-card-container .text-base {
+        font-size: 22px !important;
+    }
+
+    body.website-cabinet #home-balance {
+        font-size: 28px !important;
+    }
+
+    body.website-cabinet #user-profile-card-container .grid-cols-3 > div {
+        min-height: 108px;
+        padding: 16px 10px;
+        border-radius: 20px;
+    }
+
+    body.website-cabinet #user-profile-card-container .grid-cols-3 .text-\[11px\] {
+        font-size: 16px !important;
+    }
+
+    body.website-cabinet #site-home-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    body.website-cabinet #site-home-actions:has(#renew-btn[style*="display: none"]) {
+        grid-template-columns: 1fr;
     }
 }
 
