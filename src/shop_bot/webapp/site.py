@@ -112,7 +112,7 @@ def _site_login_html():
     )
     template = template.replace(
         '<body class="site-login">',
-        '<body class="site-login">\n    <a class="site-back" href="/"><span class="material-symbols-rounded text-[18px]">arrow_back</span> На главную</a>',
+        '<body class="site-login">\n    <a class="site-back" href="/"><span class="material-symbols-rounded">arrow_back</span> На главную</a>',
         1,
     )
     brand = brand_settings()

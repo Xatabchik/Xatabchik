@@ -11,137 +11,166 @@
     <link rel="stylesheet" href="/static/css/app.css">
     <link rel="stylesheet" href="/static/css/site.css">
 </head>
-<body class="site-landing bg-background-dark text-gray-100 antialiased">
-    <div class="site-shell w-full max-w-md mx-auto min-h-screen px-4 pb-8">
-        <main class="flex flex-col gap-4 pt-8">
-            <section class="site-hero flex flex-col items-center text-center gap-4 pt-4">
-                <div class="absolute site-glow -top-10 left-1/2 -translate-x-1/2 w-40 h-40 bg-primary/20 rounded-full blur-[60px] pointer-events-none"></div>
-                <div class="w-20 h-20 bg-primary/10 rounded-3xl flex items-center justify-center border border-primary/20 overflow-hidden relative">
-                    {% if logo %}
-                    <img src="{{ logo }}" alt="" class="w-full h-full object-contain">
-                    {% else %}
-                    <svg class="w-10 h-10 text-primary" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.11.02-1.93 1.23-5.46 3.62-.51.35-.98.52-1.4.51-.46-.01-1.35-.26-2.01-.48-.81-.27-1.45-.42-1.39-.89.03-.24.36-.49.99-.75 3.88-1.69 6.47-2.8 7.76-3.34 3.69-1.54 4.45-1.81 4.95-1.82.11 0 .35.03.5.16.13.11.17.26.18.37 0 .01.01.12 0 .21z" />
-                    </svg>
-                    {% endif %}
-                </div>
-                <div class="flex flex-col items-center gap-2">
-                    <h1 class="text-xl font-black text-white uppercase tracking-tighter">{{ brand }}</h1>
-                    <p class="text-gray-400 text-sm leading-relaxed max-w-[280px]">Войдите через Telegram или по email, выберите тариф и подключите устройство по ссылке или QR-коду.</p>
-                </div>
-                <div class="flex flex-col gap-3 w-full px-1 max-w-[340px]">
-                    <a href="/cabinet" class="w-full bg-white text-black font-bold py-4 rounded-2xl text-sm shadow-md hover:scale-[1.01] active:scale-[0.98] transition-all flex items-center justify-center gap-3">
-                        <span>Открыть кабинет</span>
-                        <span class="material-symbols-rounded text-[18px]">arrow_forward</span>
-                    </a>
-                    <a href="/#connect" class="w-full glass-card border border-white/5 text-gray-300 font-bold py-4 rounded-2xl text-sm hover:bg-white/10 active:scale-[0.98] transition-all flex items-center justify-center gap-3">
-                        <span>Как подключиться</span>
-                    </a>
-                </div>
-            </section>
+<body class="site-landing">
+    <header class="site-top">
+        <a href="/#top" class="site-brand">
+            {% if logo %}
+            <img src="{{ logo }}" alt="">
+            {% else %}
+            <span class="site-brand-fallback" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.11.02-1.93 1.23-5.46 3.62-.51.35-.98.52-1.4.51-.46-.01-1.35-.26-2.01-.48-.81-.27-1.45-.42-1.39-.89.03-.24.36-.49.99-.75 3.88-1.69 6.47-2.8 7.76-3.34 3.69-1.54 4.45-1.81 4.95-1.82.11 0 .35.03.5.16.13.11.17.26.18.37 0 .01.01.12 0 .21z"/></svg>
+            </span>
+            {% endif %}
+            <span>{{ brand }}</span>
+        </a>
+        <nav class="site-nav" aria-label="Разделы сайта">
+            <a href="/#top">Главная</a>
+            <a href="/#tariffs">Тарифы</a>
+            <a href="/#connect">Подключение</a>
+            <a href="/#faq">FAQ</a>
+        </nav>
+        <a href="/cabinet" class="site-cta site-cta-small">Личный кабинет</a>
+    </header>
 
-            <section id="connect" class="site-section flex flex-col gap-3">
-                <div class="bg-gradient-to-br from-primary/10 to-primary/5 border border-primary/20 rounded-3xl p-5 relative overflow-hidden">
-                    <div class="flex items-start gap-4">
-                        <div class="w-10 h-10 bg-primary/20 rounded-2xl flex items-center justify-center shrink-0 border border-primary/20">
-                            <span class="material-symbols-rounded text-primary text-xl">lightbulb</span>
-                        </div>
-                        <div class="flex flex-col gap-1 text-left">
-                            <h2 class="text-xs font-black text-white uppercase tracking-widest">Подключение</h2>
-                            <p class="text-[11px] text-gray-400 leading-relaxed">Три шага до ключа. Цены и условия те же, что в боте.</p>
-                        </div>
-                    </div>
+    <main id="top">
+        <section class="site-hero">
+            <div class="site-hero-copy">
+                <p class="site-kicker">Твой пропуск в интернет</p>
+                <p class="site-wordmark">{{ brand }}</p>
+                <h1>Твой интернет.<br><em>Твои правила.</em></h1>
+                <p class="site-lead">Смотри, общайся и работай без лишних границ. VPN, который легко подключить и удобно держать под контролем.</p>
+                <div class="site-hero-actions">
+                    <a href="/cabinet" class="site-cta">Открыть кабинет <span class="material-symbols-rounded">arrow_forward</span></a>
+                    <a href="/#connect" class="site-text-link">Как это работает</a>
                 </div>
-                <div class="site-steps flex flex-col gap-3">
-                    <article class="glass-card border border-white/10 rounded-xl p-3 flex items-center gap-3">
-                        <div class="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center shrink-0">
-                            <span class="text-[11px] font-black text-primary">01</span>
-                        </div>
-                        <div class="text-left">
-                            <h3 class="text-sm font-bold text-white">Войдите в кабинет</h3>
-                            <p class="text-[11px] text-gray-400">Через Telegram или по email.</p>
-                        </div>
-                    </article>
-                    <article class="glass-card border border-white/10 rounded-xl p-3 flex items-center gap-3">
-                        <div class="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center shrink-0">
-                            <span class="text-[11px] font-black text-primary">02</span>
-                        </div>
-                        <div class="text-left">
-                            <h3 class="text-sm font-bold text-white">Выберите тариф</h3>
-                            <p class="text-[11px] text-gray-400">Цены и условия совпадают с ботом.</p>
-                        </div>
-                    </article>
-                    <article class="glass-card border border-white/10 rounded-xl p-3 flex items-center gap-3">
-                        <div class="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center shrink-0">
-                            <span class="text-[11px] font-black text-primary">03</span>
-                        </div>
-                        <div class="text-left">
-                            <h3 class="text-sm font-bold text-white">Подключите устройство</h3>
-                            <p class="text-[11px] text-gray-400">Добавьте ключ по ссылке или QR-коду.</p>
-                        </div>
-                    </article>
-                </div>
-            </section>
-
-            <section id="tariffs" class="site-section flex flex-col gap-3">
-                <div class="px-1">
-                    <p class="text-[9px] text-gray-500 font-bold uppercase tracking-[0.15em]">Тарифы</p>
-                    <h2 class="text-sm font-bold text-white mt-1">Актуальные предложения</h2>
-                </div>
-                <div class="site-plans flex flex-col gap-3">
-                    {% for plan in plans %}
-                    <article class="glass-card border border-white/10 rounded-xl p-3 flex flex-col gap-3">
-                        <div class="flex items-center justify-between gap-3">
-                            <div class="flex items-center gap-3 min-w-0">
-                                <div class="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center shrink-0">
-                                    <span class="material-symbols-rounded text-primary text-sm">key</span>
-                                </div>
-                                <div class="text-left min-w-0">
-                                    <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider">{{ plan.name or plan.duration }}</div>
-                                    <div class="text-xs font-bold text-white">{{ plan.duration }} · {{ plan.host }}</div>
-                                </div>
-                            </div>
-                            <div class="text-sm font-black text-white whitespace-nowrap">{{ plan.price }} ₽</div>
-                        </div>
-                        {% if plan.description %}<p class="text-[11px] text-gray-400 leading-relaxed">{{ plan.description }}</p>{% endif %}
-                        <a href="/cabinet#bay" class="w-full bg-white text-black py-3.5 rounded-xl font-bold text-sm flex items-center justify-center">Выбрать тариф</a>
-                    </article>
-                    {% else %}
-                    <p class="text-[11px] text-gray-500 px-1">Активные тарифы появятся здесь после настройки.</p>
-                    {% endfor %}
-                </div>
-            </section>
-
-            <section id="faq" class="site-section flex flex-col gap-3">
-                <div class="px-1">
-                    <p class="text-[9px] text-gray-500 font-bold uppercase tracking-[0.15em]">FAQ</p>
-                    <h2 class="text-sm font-bold text-white mt-1">Коротко о кабинете</h2>
-                </div>
-                <details class="glass-card border border-white/10 rounded-xl p-3" open>
-                    <summary class="text-sm font-bold text-white cursor-pointer">Как получить ключ?</summary>
-                    <p class="text-[11px] text-gray-400 leading-relaxed mt-2">Войдите в кабинет, выберите тариф и способ оплаты. После оплаты ключ появится в кабинете.</p>
-                </details>
-                <details class="glass-card border border-white/10 rounded-xl p-3">
-                    <summary class="text-sm font-bold text-white cursor-pointer">Нужен ли Telegram?</summary>
-                    <p class="text-[11px] text-gray-400 leading-relaxed mt-2">Можно войти через Telegram или зарегистрироваться по email.</p>
-                </details>
-                <details class="glass-card border border-white/10 rounded-xl p-3">
-                    <summary class="text-sm font-bold text-white cursor-pointer">Что делать, если VPN не подключается?</summary>
-                    <p class="text-[11px] text-gray-400 leading-relaxed mt-2">Откройте поддержку в кабинете и создайте обращение. Там же есть инструкция для ключа.</p>
-                </details>
-            </section>
-        </main>
-
-        <footer class="site-footer flex items-center justify-between gap-3 mt-6 pt-4 border-t border-white/5 text-[11px] text-gray-500">
-            <strong class="text-gray-400 font-bold">{{ brand }}</strong>
-            <nav aria-label="Правовые документы">
-                {% if terms_url %}
-                <a href="{{ terms_url }}" class="text-gray-500 hover:text-white">Пользовательское соглашение</a>
+                <p class="site-platforms">iOS <span>/</span> Android <span>/</span> Windows <span>/</span> macOS</p>
+            </div>
+            <div class="site-hero-art">
+                {% if logo %}
+                <img src="{{ logo }}" alt="">
                 {% else %}
-                <span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>
+                <div class="site-hero-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.11.02-1.93 1.23-5.46 3.62-.51.35-.98.52-1.4.51-.46-.01-1.35-.26-2.01-.48-.81-.27-1.45-.42-1.39-.89.03-.24.36-.49.99-.75 3.88-1.69 6.47-2.8 7.76-3.34 3.69-1.54 4.45-1.81 4.95-1.82.11 0 .35.03.5.16.13.11.17.26.18.37 0 .01.01.12 0 .21z"/></svg>
+                </div>
                 {% endif %}
-            </nav>
-        </footer>
-    </div>
+            </div>
+        </section>
+
+        <section class="site-section">
+            <p class="site-kicker">В твоём ритме</p>
+            <h2>Больше свободы.<br>Меньше лишнего.</h2>
+            <div class="site-about">
+                <article class="glass-card site-card site-card-wide">
+                    <span class="material-symbols-rounded">public</span>
+                    <h3>Смотри без пауз.</h3>
+                    <p>Любимые видео, трансляции и сервисы снова рядом. Подключайся и занимайся тем, что нравится.</p>
+                </article>
+                <article class="glass-card site-card">
+                    <span class="material-symbols-rounded">bolt</span>
+                    <h3>Живи на своей скорости.</h3>
+                    <p>Один ключ для работы, общения и всего, что не хочется откладывать.</p>
+                </article>
+                <article class="glass-card site-card">
+                    <span class="material-symbols-rounded">devices</span>
+                    <h3>Забирай с собой.</h3>
+                    <p>На телефоне, ноутбуке и других устройствах — {{ brand }} там, где тебе удобно.</p>
+                </article>
+            </div>
+        </section>
+
+        <section id="connect" class="site-section site-connect">
+            <div>
+                <p class="site-kicker">Подключение</p>
+                <h2>Три шага.<br>И ты в сети.</h2>
+                <p class="site-lead">Всё нужное для подключения — в одном кабинете.</p>
+                <div class="site-steps">
+                    <article class="glass-card site-step">
+                        <b>01</b>
+                        <div><strong>Войди в кабинет</strong><small>Через Telegram или по email.</small></div>
+                    </article>
+                    <article class="glass-card site-step">
+                        <b>02</b>
+                        <div><strong>Выбери доступ</strong><small>Выбери подходящий тариф.</small></div>
+                    </article>
+                    <article class="glass-card site-step">
+                        <b>03</b>
+                        <div><strong>Подключи устройство</strong><small>Добавь ключ по ссылке или QR-коду.</small></div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <section id="tariffs" class="site-section">
+            <div class="site-section-head">
+                <div>
+                    <p class="site-kicker">Тарифы</p>
+                    <h2>Свобода по подписке.</h2>
+                </div>
+                <p class="site-lead">Цены и условия здесь такие же, как в боте.</p>
+            </div>
+            <div class="site-plans">
+                {% for plan in plans %}
+                <article class="glass-card site-card site-plan">
+                    <p class="site-kicker">{{ plan.name or plan.duration }}</p>
+                    <h3>{{ plan.duration }}</h3>
+                    <p class="site-muted">{{ plan.host }}</p>
+                    {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
+                    <div class="site-price"><strong>{{ plan.price }}</strong><span> ₽</span></div>
+                    <a href="/cabinet#bay" class="site-cta">Выбрать тариф</a>
+                </article>
+                {% else %}
+                <p class="site-muted">Активные тарифы появятся здесь после настройки.</p>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section id="faq" class="site-section site-faq">
+            <p class="site-kicker">FAQ</p>
+            <h2>На связи.<br>С ответами.</h2>
+            <details class="glass-card site-card" open>
+                <summary>Как получить VPN ключ?</summary>
+                <p>Авторизуйтесь в личном кабинете, выберите тариф и способ оплаты. После оплаты ключ появится в кабинете.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>На каких устройствах работает VPN?</summary>
+                <p>Подключайте телефоны, компьютеры и другие устройства. В кабинете есть ссылка, QR-код и инструкция.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>Что делать, если VPN не подключается?</summary>
+                <p>Откройте поддержку в кабинете и создайте обращение. Там же есть инструкция для ключа.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>Нужен ли Telegram для входа?</summary>
+                <p>Можно войти через Telegram или зарегистрироваться по email.</p>
+            </details>
+        </section>
+
+        <section class="site-final">
+            <p class="site-kicker">{{ brand }}</p>
+            <h2>Меньше границ.<br>Больше тебя.</h2>
+            <p class="site-lead">Выбери тариф и управляй доступом в кабинете.</p>
+            <a href="/cabinet" class="site-cta">Открыть кабинет <span class="material-symbols-rounded">arrow_forward</span></a>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div>
+            <strong>{{ brand }}</strong>
+            <p>Управляй VPN-доступом в удобном кабинете.</p>
+        </div>
+        <nav aria-label="Разделы сайта">
+            <a href="/#tariffs">Тарифы</a>
+            <a href="/#connect">Подключение</a>
+            <a href="/#faq">FAQ</a>
+            <a href="/cabinet">Кабинет</a>
+        </nav>
+        <nav aria-label="Правовые документы">
+            {% if terms_url %}
+            <a href="{{ terms_url }}">Пользовательское соглашение</a>
+            {% else %}
+            <span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>
+            {% endif %}
+        </nav>
+    </footer>
 </body>
 </html>

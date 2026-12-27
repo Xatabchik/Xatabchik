@@ -19,27 +19,31 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "Xatab VPN" in landing.text
     assert "SuperNet95" not in landing.text
     assert 'class="site-hero' in landing.text
-    assert "glass-card" in landing.text
     assert "Открыть кабинет" in landing.text
     assert "Базовый" in landing.text and "150,5" in landing.text
-    assert "/static/css/app.css" in landing.text
+    assert "/static/css/site.css" in landing.text
     assert "/uploads/webapp_logo.png" in landing.text
     assert "no-store" in landing.headers["cache-control"]
     assert 'aria-label="Правовые документы"' in landing.text
     assert '<span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>' in landing.text
     temp_db.update_setting("terms_url", "https://example.net/terms")
     assert 'href="https://example.net/terms"' in site.get("/").text
-    assert "Пользовательское соглашение" in site.get("/").text
 
     browser_login = site.get("/login")
     assert browser_login.status_code == 200
     assert "site-login" in browser_login.text
+    assert "На главную" in browser_login.text
     assert "/cabinet" in browser_login.text
     assert "Xatab VPN" in browser_login.text
     assert "Войти через Telegram" in browser_login.text
+    assert "Войти по Email" in browser_login.text
     mini_login = mini.get("/")
     assert mini_login.status_code == 200
     assert "site-login" not in mini_login.text
+    site_css = site.get("/static/css/site.css")
+    assert site_css.status_code == 200
+    assert "@media (min-width: 900px)" in site_css.text
+    assert "website-cabinet #bottom-nav" in site_css.text
     assert mini.get("/static/css/site.css").status_code == 200
 
 
@@ -62,6 +66,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert cabinet.status_code == 200
     assert 'id="profile-page"' in cabinet.text or 'id="home-page"' in cabinet.text
     assert "website-cabinet" in cabinet.text
+    assert "На сайт" in cabinet.text
     assert "Xatab VPN" in cabinet.text
     assert "SuperNet95" not in cabinet.text
     assert "{{ panel_brand_title }}" not in cabinet.text
