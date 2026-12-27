@@ -172,6 +172,10 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "span:not(.material-symbols-rounded)" in cabinet_css.text
     assert "font-size: 10px !important;" in cabinet_css.text
     assert "@media (min-width: 900px) and (max-width: 979px)" in cabinet_css.text
+    assert "@media (max-width: 359px)" in cabinet_css.text
+    assert "#profile-keys-list-container .grid-cols-3" not in cabinet_css.text
+    assert "#keys-search-results .grid-cols-3" not in cabinet_css.text
+    assert "#gifts-content .grid-cols-3" not in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text
