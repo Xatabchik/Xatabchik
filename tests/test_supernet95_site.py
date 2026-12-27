@@ -125,6 +125,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="nav-setup"' not in cabinet.text
     assert "Установка" not in cabinet.text
     assert 'class="site-desk-heading"' in cabinet.text
+    assert "<h1>Ключи</h1>" in cabinet.text
+    assert "Подписки" not in cabinet.text
     assert 'id="site-gift-buy"' not in cabinet.text
     assert 'id="site-notifications-read-all"' in cabinet.text
     assert 'id="site-settings-password"' in cabinet.text
@@ -156,6 +158,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'class="site-home-overview-head"' in cabinet.text
     assert 'data-site-hash="subscriptions">Все</button>' in cabinet.text
     assert "bindDesktopBrand" in cabinet_js.text
+    assert "Подписки" not in cabinet_js.text
+    assert "keysLabel.textContent = 'Ключи'" in cabinet_js.text
     cabinet_css = site.get("/static/css/site.css")
     assert cabinet_css.status_code == 200
     assert "--site-shell-left" in cabinet_css.text

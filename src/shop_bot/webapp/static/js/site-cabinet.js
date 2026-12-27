@@ -462,10 +462,10 @@
         const desktop = window.matchMedia('(min-width: 900px)').matches;
         const keysTitle = document.querySelector('#keys-page h1');
         const referralTitle = document.querySelector('#referral-page h1');
-        if (keysTitle) keysTitle.textContent = desktop ? 'Подписки' : 'Ключи';
+        if (keysTitle) keysTitle.textContent = 'Ключи';
         if (referralTitle) referralTitle.textContent = desktop ? 'Партнёрка' : 'Рефералка';
         const keysLabel = document.querySelector('#nav-keys span:last-child');
-        if (keysLabel) keysLabel.textContent = desktop ? 'Подписки' : 'Ключи';
+        if (keysLabel) keysLabel.textContent = 'Ключи';
         const referralLabel = document.querySelector('#nav-referral span:last-child');
         if (referralLabel) referralLabel.textContent = desktop ? 'Партнёрка' : 'Рефералка';
         if (!desktop) return;
