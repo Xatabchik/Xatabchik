@@ -14,7 +14,6 @@
         pro: 'nav-settings',
         bay: 'nav-buy',
         rebay: 'nav-renew',
-        setup: 'nav-setup',
         subscriptions: 'nav-keys',
         keys: 'nav-keys',
         earn: 'nav-referral',
@@ -111,7 +110,11 @@
             showMiniPage('referral-page', 'nav-referral');
             return;
         }
-        if (!hasActiveKeys && (hash === 'rebay' || hash === 'setup')) {
+        if (hash === 'setup') {
+            go('');
+            return;
+        }
+        if (!hasActiveKeys && hash === 'rebay') {
             go('');
             return;
         }
@@ -409,7 +412,7 @@
         } catch (error) {
             hasActiveKeys = true;
         }
-        ['nav-renew', 'nav-setup', 'renew-btn', 'setup-btn'].forEach((id) => {
+        ['nav-renew', 'renew-btn'].forEach((id) => {
             const el = document.getElementById(id);
             if (el && window.matchMedia('(min-width: 900px)').matches) {
                 el.style.display = hasActiveKeys ? '' : 'none';

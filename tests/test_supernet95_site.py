@@ -46,7 +46,8 @@ def test_standalone_site_and_miniapp_keep_separate_entrypoints(temp_db):
     assert "website-cabinet #bottom-nav" in site_css.text
     assert "site-desk-heading" in site_css.text
     assert "#purchase-page .server-plans-container" in site_css.text
-    assert "#setup-page main" in site_css.text
+    assert "#renew-plans-grid-container .server-plans-container" in site_css.text
+    assert 'id="nav-setup"' not in site_css.text
     assert mini.get("/static/css/site.css").status_code == 200
 
 
@@ -76,7 +77,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="gifts-page"' in cabinet.text
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
-    assert "Настройка на устройстве" in cabinet.text
+    assert "Настройка на устройстве" not in cabinet.text
+    assert 'id="nav-setup"' not in cabinet.text
+    assert "Установка" not in cabinet.text
     assert 'class="site-desk-heading"' in cabinet.text
     assert 'id="site-gift-buy"' in cabinet.text
     assert 'id="site-notifications-read-all"' in cabinet.text

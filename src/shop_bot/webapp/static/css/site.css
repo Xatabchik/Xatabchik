@@ -360,11 +360,14 @@ body.website-cabinet .site-home-link {
     display: none;
 }
 
+body.website-cabinet #setup-page {
+    display: none !important;
+}
+
 body.website-cabinet #home-page,
 body.website-cabinet #keys-page,
 body.website-cabinet #purchase-page,
 body.website-cabinet #renew-page,
-body.website-cabinet #setup-page,
 body.website-cabinet #finance-page,
 body.website-cabinet #referral-page,
 body.website-cabinet #support-page,
@@ -833,15 +836,14 @@ body.site-login {
     body.website-cabinet #nav-keys { order: 2; }
     body.website-cabinet #nav-buy { order: 3; }
     body.website-cabinet #nav-renew { order: 4; }
-    body.website-cabinet #nav-setup { order: 5; }
-    body.website-cabinet #nav-finance { order: 6; }
-    body.website-cabinet #nav-referral { order: 7; }
-    body.website-cabinet #nav-gifts { order: 8; }
-    body.website-cabinet #nav-notifications { order: 9; }
-    body.website-cabinet #nav-settings { order: 10; }
-    body.website-cabinet #nav-support { order: 11; }
-    body.website-cabinet .site-desk-link { order: 12; }
-    body.website-cabinet #site-nav-logout { order: 13; }
+    body.website-cabinet #nav-finance { order: 5; }
+    body.website-cabinet #nav-referral { order: 6; }
+    body.website-cabinet #nav-gifts { order: 7; }
+    body.website-cabinet #nav-notifications { order: 8; }
+    body.website-cabinet #nav-settings { order: 9; }
+    body.website-cabinet #nav-support { order: 10; }
+    body.website-cabinet .site-desk-link { order: 11; }
+    body.website-cabinet #site-nav-logout { order: 12; }
 
     body.website-cabinet .site-desk-nav,
     body.website-cabinet .site-desk-link {
@@ -879,7 +881,6 @@ body.site-login {
     body.website-cabinet #keys-page,
     body.website-cabinet #purchase-page,
     body.website-cabinet #renew-page,
-    body.website-cabinet #setup-page,
     body.website-cabinet #finance-page,
     body.website-cabinet #referral-page,
     body.website-cabinet #support-page,
@@ -892,8 +893,7 @@ body.site-login {
     }
 
     body.website-cabinet #purchase-page,
-    body.website-cabinet #renew-page,
-    body.website-cabinet #setup-page {
+    body.website-cabinet #renew-page {
         max-width: none;
         width: min(1120px, calc(100vw - 268px));
         margin-left: calc(228px + max(20px, (100vw - 228px - 1120px) / 2));
@@ -904,10 +904,8 @@ body.site-login {
 
     body.website-cabinet #purchase-page > header,
     body.website-cabinet #renew-page > header,
-    body.website-cabinet #setup-page > header,
     body.website-cabinet #purchase-page > .absolute,
-    body.website-cabinet #renew-page > .absolute,
-    body.website-cabinet #setup-page > .absolute {
+    body.website-cabinet #renew-page > .absolute {
         display: none;
     }
 
@@ -945,8 +943,7 @@ body.site-login {
     }
 
     body.website-cabinet #purchase-page main,
-    body.website-cabinet #renew-page main,
-    body.website-cabinet #setup-page main {
+    body.website-cabinet #renew-page main {
         flex-grow: 0;
         padding-top: 0;
     }
@@ -993,8 +990,7 @@ body.site-login {
     }
 
     body.website-cabinet #purchase-page footer,
-    body.website-cabinet #renew-page footer,
-    body.website-cabinet #setup-page footer {
+    body.website-cabinet #renew-page footer {
         padding-top: 4px;
         padding-bottom: 8px;
     }
@@ -1051,23 +1047,5 @@ body.site-login {
         grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         align-items: start;
         gap: 12px;
-    }
-
-    body.website-cabinet #setup-page main {
-        display: grid;
-        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
-        gap: 22px;
-        align-items: start;
-    }
-
-    body.website-cabinet #setup-page main > .px-1 {
-        grid-column: 1;
-        margin: 0;
-        padding: 0;
-    }
-
-    body.website-cabinet #setup-page main > .flex.flex-col.gap-3 {
-        grid-column: 2;
-        margin: 0;
     }
 }

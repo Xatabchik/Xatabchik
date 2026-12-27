@@ -65,10 +65,6 @@ _SITE_NAV = """
             <span class="material-symbols-rounded text-[22px]">autorenew</span>
             <span class="text-[9px] font-bold">Продление</span>
         </button>
-        <button type="button" id="nav-setup" class="nav-tab site-desk-nav" data-site-hash="setup">
-            <span class="material-symbols-rounded text-[22px]">download</span>
-            <span class="text-[9px] font-bold">Установка</span>
-        </button>
         <button type="button" id="nav-gifts" class="nav-tab site-desk-nav" data-site-hash="gifts">
             <span class="material-symbols-rounded text-[22px]">card_giftcard</span>
             <span class="text-[9px] font-bold">Подарки</span>
@@ -157,15 +153,6 @@ def _inject_website_cabinet(content: str) -> str:
         <section class="site-desk-heading">
             <div><p>Продление</p><h1>Продлите активный ключ</h1></div>
             <span>Выберите ключ, срок продления и оплатите подписку.</span>
-        </section>""",
-    )
-    content = _inject_desk_heading(
-        content,
-        "setup-page",
-        """
-        <section class="site-desk-heading">
-            <div><p>Установка</p><h1>Настройка на устройстве</h1></div>
-            <span>Откройте инструкцию для выбранного ключа и подключите VPN.</span>
         </section>""",
     )
     return content
