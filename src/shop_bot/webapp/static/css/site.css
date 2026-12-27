@@ -418,6 +418,10 @@ body.website-cabinet .site-cabinet-page {
     padding-top: 36px;
 }
 
+body.website-cabinet #logout-btn {
+    display: none !important;
+}
+
 body.website-cabinet .site-desk-nav,
 body.website-cabinet .site-desk-link,
 body.website-cabinet .site-desk-heading,
