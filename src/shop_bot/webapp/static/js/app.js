@@ -3622,14 +3622,14 @@ async function loadReferralInfo() {
                 <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Ссылка в Telegram</div>
                 <div class="flex items-center gap-2">
                     <div class="flex-1 bg-black/30 rounded-lg px-3 py-2 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(botLink)}</div>
-                    <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
                     </button>
-                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(botLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="shrink-0 bg-primary/20 text-primary rounded-lg px-2.5 py-2 text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(botLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
                         QR
                     </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
-                       class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+                       class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
                 </div>
@@ -3639,14 +3639,14 @@ async function loadReferralInfo() {
                 <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Ссылка на сайт</div>
                 <div class="flex items-center gap-2">
                     <div class="flex-1 bg-black/30 rounded-lg px-3 py-2 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(webLink)}</div>
-                    <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
                     </button>
-                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(webLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="shrink-0 bg-primary/20 text-primary rounded-lg px-2.5 py-2 text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(webLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
                         QR
                     </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(webLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
-                       class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+                       class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
                 </div>

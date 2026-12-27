@@ -1420,6 +1420,17 @@ body.site-login {
         justify-self: start;
     }
 
+    body.website-cabinet #site-gifts-list .site-gift-link-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        width: 100%;
+    }
+
+    body.website-cabinet #site-gifts-list .site-gift-link-actions .site-cabinet-secondary {
+        width: 100%;
+        white-space: nowrap;
+    }
+
     body.website-cabinet #support-create-view > .glass-card {
         width: min(100%, 420px);
     }
@@ -1752,6 +1763,12 @@ body.website-cabinet .key-content button[data-key-action]:not([data-key-action="
     font-size: 14px !important;
 }
 
+@media (min-width: 1100px) {
+    body.website-cabinet #site-gifts-list .site-gift-link-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (min-width: 900px) and (max-width: 979px) {
     body.website-cabinet .key-content button[data-key-action]:not([data-key-action="copy-key"]):not([data-key-action="open-key"]) span:not(.material-symbols-rounded) {
         font-size: 9px !important;
@@ -1762,6 +1779,23 @@ body.website-cabinet .key-content button[data-key-action]:not([data-key-action="
     body.website-cabinet .key-content button[data-key-action]:not([data-key-action="copy-key"]):not([data-key-action="open-key"]) span:not(.material-symbols-rounded) {
         font-size: 9px !important;
     }
+}
+
+body.website-cabinet .link-action-btn,
+body.website-cabinet a.link-action-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px !important;
+    padding: 0 !important;
+    font-size: 10px !important;
+    line-height: 1;
+    border-radius: 10px;
+}
+
+body.website-cabinet .link-action-btn .material-symbols-rounded {
+    font-size: 18px !important;
+    line-height: 1;
 }
 
 body.website-cabinet #pay-button span:not(.material-symbols-rounded),

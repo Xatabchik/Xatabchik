@@ -176,6 +176,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "#profile-keys-list-container .grid-cols-3" not in cabinet_css.text
     assert "#keys-search-results .grid-cols-3" not in cabinet_css.text
     assert "#gifts-content .grid-cols-3" not in cabinet_css.text
+    assert "body.website-cabinet .link-action-btn" in cabinet_css.text
+    assert "min-height: 36px !important;" in cabinet_css.text
+    assert "site-gift-link-actions .site-cabinet-secondary" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text

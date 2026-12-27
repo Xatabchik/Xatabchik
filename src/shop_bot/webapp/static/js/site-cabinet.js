@@ -371,7 +371,7 @@
                 const link = safeLink(gift.link);
                 if (link) {
                     const actions = document.createElement('div');
-                    actions.className = 'flex flex-wrap items-center gap-2';
+                    actions.className = 'site-gift-link-actions flex flex-wrap items-center gap-2';
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'site-cabinet-secondary';

@@ -36,6 +36,10 @@ def test_link_rows_offer_a_qr_button_next_to_copy():
     # Копирование по-прежнему читает текст ссылки у предыдущего соседа.
     assert 'data-copy-action="clipboard"' in gifts
     assert gifts.index('data-copy-action="clipboard"') < gifts.index('data-qr-action="link"')
+    assert gifts.count("link-action-btn") == 3
+    assert keys.count("link-action-btn") == 4
+    assert keys_js.count("link-action-btn") == 3
+    assert js.count("link-action-btn") == 6
 
 
 def test_link_qr_requires_login_and_http_url(temp_db):
