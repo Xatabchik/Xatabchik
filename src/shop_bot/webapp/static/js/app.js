@@ -1968,7 +1968,7 @@ function renderPaymentMethods(methods, container) {
                 ${iconData.html}
             </div>
             <div class="text-left flex-1">
-                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${m.name}</div>
+                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${escapeHtmlAttr(m.name)}</div>
                 <div class="text-[9px] text-gray-600 font-bold uppercase tracking-[0.12em]">Комиссия 0%</div>
             </div>
             <span class="material-symbols-rounded text-gray-700 group-hover:text-gray-500 transition-colors text-sm">chevron_right</span>
@@ -2062,7 +2062,7 @@ async function processPayment() {
                 const descEl = document.getElementById('waiting-desc');
                 if (descEl) {
                     descEl.innerHTML = `
-                        Оплатите счет через <span class="text-white font-bold">${selectedMethod.name}</span><br>
+                        Оплатите счет через <span class="text-white font-bold">${escapeHtmlAttr(selectedMethod.name)}</span><br>
                         <span class="opacity-70 mt-1 block">После оплаты окно обновится автоматически</span>
                     `;
                 }
@@ -2746,7 +2746,7 @@ function restorePendingPayment() {
 
             const descEl = document.getElementById('waiting-desc');
             if (descEl) {
-                descEl.innerHTML = `Оплатите счет в сервисе ${data.methodName} <span class="material-symbols-rounded text-[10px]">open_in_new</span>`;
+                descEl.innerHTML = `Оплатите счет в сервисе ${escapeHtmlAttr(data.methodName)} <span class="material-symbols-rounded text-[10px]">open_in_new</span>`;
                 descEl.className = "text-[10px] text-gray-400 font-medium leading-relaxed max-w-[200px] cursor-pointer hover:text-white transition-colors border-b border-transparent hover:border-gray-500";
                 descEl.setAttribute('data-payment-action', 'go-link');
             }
@@ -3953,7 +3953,7 @@ function _renderTopUpMethodsStep(contentEl, amount, methods) {
                 ${iconData.html}
             </div>
             <div class="text-left flex-1">
-                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${m.name}</div>
+                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${escapeHtmlAttr(m.name)}</div>
                 <div class="text-[9px] text-gray-600 font-bold uppercase tracking-[0.12em]">Комиссия 0%</div>
             </div>
             <span class="material-symbols-rounded text-gray-700 group-hover:text-gray-500 transition-colors text-sm">chevron_right</span>
@@ -4093,7 +4093,7 @@ function _renderTopUpWaiting(contentEl, amount, methodName, paymentId, paymentUr
                 <div id="topup-waiting-desc" class="text-[11px] text-gray-400 leading-relaxed">
                     ${isStars
                         ? 'Счёт Stars отправлен в бот. Оплатите его в Telegram — баланс обновится автоматически.'
-                        : `Оплатите <span class="text-white font-bold">${Number(amount).toFixed(2)} ₽</span> через <span class="text-white font-bold">${methodName}</span>. После оплаты окно обновится автоматически.`}
+                        : `Оплатите <span class="text-white font-bold">${Number(amount).toFixed(2)} ₽</span> через <span class="text-white font-bold">${escapeHtmlAttr(methodName)}</span>. После оплаты окно обновится автоматически.`}
                 </div>
             </div>
             ${paymentUrl && !isStars ? `

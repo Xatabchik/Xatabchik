@@ -212,8 +212,8 @@ function _giftCardHtml(g) {
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-rounded text-amber-400 text-base">card_giftcard</span>
                     <div>
-                        <div class="text-[10px] font-bold text-white">${g.host_name || 'Подарок'}</div>
-                        <div class="text-[9px] text-gray-500">${g.created_at ? g.created_at.slice(0,10) : ''}</div>
+                        <div class="text-[10px] font-bold text-white">${escapeHtmlAttr(g.host_name || 'Подарок')}</div>
+                        <div class="text-[9px] text-gray-500">${escapeHtmlAttr(g.created_at ? g.created_at.slice(0,10) : '')}</div>
                     </div>
                 </div>
                 <span class="text-[9px] text-amber-400 font-bold uppercase">Не активирован</span>

@@ -28,3 +28,7 @@ ticket_files/
 
 # Сборка локальных CSS/шрифтов Mini App (артефакты коммитятся в static/)
 tools/webapp_assets/node_modules/
+
+# Секреты кабинета ФНС и очередь чеков «Мой налог»
+.npd-private/
+*.sqlite

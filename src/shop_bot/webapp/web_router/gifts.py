@@ -81,8 +81,8 @@ def _get_gift_fallback_card_html(g: dict, badge_html: str, action_block_html: st
     """Карточка подарка на случай, если связанный VPN-ключ не найден (например,
     ещё не успел создаться) — но со всеми теми же полями/кнопками, что и у
     полной карточки, чтобы подарок был полноценно управляемым в любом случае."""
-    host_name = g.get("host_name") or "Подарок"
-    created_at = (g.get("created_at") or "")[:10]
+    host_name = _esc_gift(g.get("host_name") or "Подарок")
+    created_at = _esc_gift((g.get("created_at") or "")[:10])
     return f"""
         <div class="glass-card border border-white/10 rounded-2xl p-3 flex flex-col gap-2 mb-3">
             <div class="flex items-center justify-between">
