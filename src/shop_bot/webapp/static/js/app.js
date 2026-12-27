@@ -865,6 +865,11 @@ document.addEventListener('click', (event) => {
         copyToClipboard(((prev && prev.textContent) || '').trim(), copyBtn);
         return;
     }
+    const qrBtn = event.target.closest('[data-qr-action="link"]');
+    if (qrBtn) {
+        toggleLinkQr(qrBtn);
+        return;
+    }
     const syncBtn = event.target.closest('[data-sync-telegram]');
     if (syncBtn) {
         syncTelegram(syncBtn.getAttribute('data-bot-username') || '');
@@ -2281,6 +2286,76 @@ async function _fetchPaymentQr(paymentId, kind) {
     return image.indexOf('data:image/png;base64,') === 0 ? image : null;
 }
 
+async function _fetchLinkQr(url) {
+    const response = await fetch('/api/link/qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: _paymentRequestBody({ url: String(url || '') })
+    });
+    const data = await response.json();
+    const image = data && data.ok ? String(data.image || '') : '';
+    return image.indexOf('data:image/png;base64,') === 0 ? image : null;
+}
+
+function _remeasureExpandedKeyCard(fromEl) {
+    const content = fromEl && fromEl.closest ? fromEl.closest('.key-content.expanded') : null;
+    if (!content) return;
+    content.style.maxHeight = '';
+    const height = content.scrollHeight;
+    content.style.maxHeight = (height || 2000) + 'px';
+}
+
+function _linkQrAnchor(btn) {
+    const row = btn.parentElement;
+    if (row && row.classList.contains('flex') && row.querySelector('[data-copy-action="clipboard"], [data-key-action="copy-key"], .site-cabinet-secondary')) {
+        return row;
+    }
+    return btn;
+}
+
+async function toggleLinkQr(btn) {
+    if (!btn || btn.disabled) return;
+    const url = (btn.getAttribute('data-url') || '').trim();
+    const anchor = _linkQrAnchor(btn);
+    let holder = anchor.nextElementSibling;
+    if (!holder || !holder.classList.contains('site-link-qr')) {
+        holder = document.createElement('div');
+        holder.className = 'site-link-qr hidden justify-center pt-2';
+        const img = document.createElement('img');
+        img.alt = 'QR-код ссылки';
+        img.width = 176;
+        img.height = 176;
+        img.style.cssText = 'width:176px;height:176px;background:#fff;padding:8px;border-radius:12px;image-rendering:pixelated';
+        holder.appendChild(img);
+        anchor.after(holder);
+    }
+    if (!holder.classList.contains('hidden')) {
+        holder.classList.add('hidden');
+        holder.classList.remove('flex');
+        _remeasureExpandedKeyCard(btn);
+        return;
+    }
+    const img = holder.querySelector('img');
+    if (!img.getAttribute('src')) {
+        if (!_isHttpUrl(url)) {
+            showNotification('Не удалось показать QR-код', 'error');
+            return;
+        }
+        btn.disabled = true;
+        let src = null;
+        try { src = await _fetchLinkQr(url); } catch (e) { src = null; }
+        btn.disabled = false;
+        if (!src) {
+            showNotification('Не удалось показать QR-код', 'error');
+            return;
+        }
+        img.src = src;
+    }
+    holder.classList.remove('hidden');
+    holder.classList.add('flex');
+    _remeasureExpandedKeyCard(btn);
+}
+
 function _bindSuccessQrToggle(btn, holder, img, paymentId, kind) {
     let loaded = false;
     let busy = false;
@@ -3550,6 +3625,9 @@ async function loadReferralInfo() {
                     <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
                     </button>
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(botLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="shrink-0 bg-primary/20 text-primary rounded-lg px-2.5 py-2 text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                        QR
+                    </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
                        class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
@@ -3563,6 +3641,9 @@ async function loadReferralInfo() {
                     <div class="flex-1 bg-black/30 rounded-lg px-3 py-2 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(webLink)}</div>
                     <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
+                    </button>
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(webLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="shrink-0 bg-primary/20 text-primary rounded-lg px-2.5 py-2 text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                        QR
                     </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(webLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
                        class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">

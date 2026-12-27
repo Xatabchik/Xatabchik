@@ -167,6 +167,12 @@ class PaymentQrRequest(BaseModel):
     init_data: str | None = None
 
 
+class LinkQrRequest(BaseModel):
+    url: str
+    token: str | None = None
+    init_data: str | None = None
+
+
 class VerifyPlategaPaymentRequest(BaseModel):
     token: str | None = None
     init_data: str | None = None
@@ -240,6 +246,7 @@ __all__ = [
     "KeysLiveStateRequest",
     "CheckPaymentRequest",
     "PaymentQrRequest",
+    "LinkQrRequest",
     "VerifyPlategaPaymentRequest",
     "KeyActionRequest",
     "DeleteDeviceRequest",

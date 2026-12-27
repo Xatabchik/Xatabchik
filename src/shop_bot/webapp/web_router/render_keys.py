@@ -802,6 +802,10 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
                             class="w-7 h-7 rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
                              <span class="material-symbols-rounded text-sm">content_copy</span>
                          </button>
+                         <button type="button" data-qr-action="link" data-url="{sub_url}" title="QR-код ссылки" aria-label="QR-код ссылки"
+                            class="h-7 px-1.5 rounded-lg bg-white/5 text-white text-[9px] font-bold flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                             QR
+                         </button>
                      </div>
 
                      <button type="button" data-key-action="open-key" data-url="{sub_url}"
@@ -958,6 +962,10 @@ def _get_setup_keys_html(keys: list) -> str:
                          <button type="button" data-key-action="copy-key" data-url="{sub_url}"
                             class="w-7 h-7 rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
                              <span class="material-symbols-rounded text-sm">content_copy</span>
+                         </button>
+                         <button type="button" data-qr-action="link" data-url="{sub_url}" title="QR-код ссылки" aria-label="QR-код ссылки"
+                            class="h-7 px-1.5 rounded-lg bg-white/5 text-white text-[9px] font-bold flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                             QR
                          </button>
                      </div>
 

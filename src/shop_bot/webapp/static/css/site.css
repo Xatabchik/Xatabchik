@@ -2288,6 +2288,15 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
         white-space: normal;
     }
 
+    body.website-cabinet #profile-keys-list-container .font-mono.truncate,
+    body.website-cabinet #gifts-content .font-mono.truncate,
+    body.website-cabinet #referral-page .font-mono.truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+    }
+
     body.website-cabinet #home-page main {
         display: flex;
         flex-direction: column;

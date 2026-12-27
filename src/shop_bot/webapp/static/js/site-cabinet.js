@@ -370,6 +370,8 @@
                 item.append(head, body, state);
                 const link = safeLink(gift.link);
                 if (link) {
+                    const actions = document.createElement('div');
+                    actions.className = 'flex flex-wrap items-center gap-2';
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'site-cabinet-secondary';
@@ -382,7 +384,16 @@
                             note('Не удалось скопировать ссылку');
                         }
                     });
-                    item.append(button);
+                    const qr = document.createElement('button');
+                    qr.type = 'button';
+                    qr.className = 'site-cabinet-secondary';
+                    qr.setAttribute('data-qr-action', 'link');
+                    qr.setAttribute('data-url', link);
+                    qr.title = 'QR-код ссылки';
+                    qr.setAttribute('aria-label', 'QR-код ссылки');
+                    qr.textContent = 'QR-код';
+                    actions.append(button, qr);
+                    item.append(actions);
                 }
                 list.append(item);
             });

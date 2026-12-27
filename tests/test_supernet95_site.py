@@ -157,6 +157,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "border-radius: 28px" in cabinet_css.text
     assert "body.website-cabinet #site-nav-logout:hover" in cabinet_css.text
     assert "placeDesktopLogout" in cabinet_js.text
+    assert 'data-qr-action' in cabinet_js.text
+    assert "QR-код" in cabinet_js.text
     assert "--site-logout-h" in cabinet_css.text
     assert "max-height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" in cabinet_css.text
     assert "\n        height: calc(100dvh - var(--site-chrome-h) - 16px - var(--site-logout-h));" not in cabinet_css.text
@@ -165,6 +167,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "body.website-cabinet #notifications-page::-webkit-scrollbar" in cabinet_css.text
     assert "scrollbar-width: none;" in cabinet_css.text
     assert "body.website-cabinet #referral-page > .absolute" in cabinet_css.text
+    assert "body.website-cabinet #gifts-content .font-mono.truncate" in cabinet_css.text
     assert "pay_balance" in cabinet_js.text
     assert "/api/user/profile/change-password" in cabinet_js.text
     assert "Отметить прочитанными" not in cabinet_js.text

@@ -187,6 +187,9 @@ function _giftLinkRowHtml(label, link, shareText) {
                 <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-1.5 hover:bg-primary/30 active:scale-95 transition-all">
                     <span class="material-symbols-rounded text-sm">content_copy</span>
                 </button>
+                <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(link)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="shrink-0 bg-primary/20 text-primary rounded-lg px-2 py-1.5 text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                    QR
+                </button>
                 <a href="https://t.me/share/url?url=${encodeURIComponent(link)}&text=${text}" target="_blank"
                    class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-1.5 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                     <span class="material-symbols-rounded text-sm">send</span>
