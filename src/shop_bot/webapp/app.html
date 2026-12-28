@@ -237,6 +237,61 @@
             line-height: 1;
         }
 
+        .ref-tier, .ref-list, .ref-stats {
+            overflow-wrap: anywhere;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .ref-tier {
+            background: linear-gradient(115deg, rgba(16,185,129,.13), transparent 65%), rgba(23,23,23,.85);
+        }
+
+        .ref-tier progress {
+            display: block;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            border: 0;
+            border-radius: 6px;
+            overflow: hidden;
+            background: rgba(255,255,255,.1);
+            accent-color: #10b981;
+        }
+
+        .ref-tier progress::-webkit-progress-bar { background: transparent; }
+        .ref-tier progress::-webkit-progress-value { background: #10b981; }
+        .ref-tier progress::-moz-progress-bar { background: #10b981; }
+        .ref-tier summary { cursor: pointer; padding: 10px 0; }
+
+        .ref-stats, .ref-actions {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .ref-actions button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-height: 44px;
+            padding: 6px;
+        }
+
+        .ref-actions .material-symbols-rounded { font-size: 18px; }
+        .ref-list button { min-height: 40px; }
+        .ref-list button:disabled { opacity: .4; cursor: default; }
+
+        @media (max-width: 359px) {
+            .ref-actions .material-symbols-rounded { display: none; }
+        }
+
+        @media (min-width: 900px) {
+            body.website-cabinet .ref-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+            body.website-cabinet .ref-tier, body.website-cabinet .ref-actions button { font-size: 14px; }
+            body.website-cabinet #referral-info-content { gap: 16px; }
+        }
+
         .pb-safe {
             padding-bottom: max(calc(64px + env(safe-area-inset-bottom)), 16px) !important;
         }
