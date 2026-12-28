@@ -159,7 +159,7 @@
 
 - `database` / `rw_repo` — пользователи, ключи, настройки;
 - `remnawave_api` — выдача/удаление ключа с панели;
-- `speedtest_runner`, `resource_monitor`, `backup_manager`;
+- `resource_monitor`, `backup_manager`;
 - `module_loader` — вкл/выкл плагинов;
 - `telegram_reachability.handle_send_exception` — рассылка.
 
@@ -177,7 +177,7 @@
 | Модули `/modules/*` | `get_global_module_loader` | ZIP, enable, proxy-роуты |
 | Франшиза `/franchise*` | `_apply_franchise_runtime` | `ManagedBotsService` |
 | Support `/support*` | `run_bulk_ticket_followup` | `database` + `ticket_media` |
-| Monitor / speedtest | — | `resource_monitor`, `speedtest_runner` |
+| Мониторинг `/monitor` | — | `resource_monitor` → `ssh_monitor` для удалённых хостов |
 | Backup | — | `backup_manager` |
 
 Полный список URL: [ADMIN_PANEL_DOCUMENTATION.md](ADMIN_PANEL_DOCUMENTATION.md).
@@ -209,7 +209,6 @@ Auth: постоянный `auth_token`, Telegram `initData`, email+пароль
 | `check_broadcast_campaigns` | `telegram_reachability` | Плановые рассылки |
 | `_maybe_run_daily_backup` | `backup_manager` | ZIP админам |
 | `_maybe_collect_resource_metrics` | `resource_monitor` | Дашборд + алерты |
-| `_maybe_run_periodic_speedtests` | `speedtest_runner` | SSH-цели раз в 8 ч |
 | `_maybe_auto_close_idle_tickets` | `idle_close` | Тикеты без ответа пользователя |
 | `_maybe_purge_closed_ticket_media` | `ticket_media` | TTL вложений |
 

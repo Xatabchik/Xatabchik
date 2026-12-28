@@ -46,7 +46,7 @@
 
 ### Дашборд и аналитика
 
-`/`, `/dashboard`, partials статистики и транзакций, `/dashboard/charts.json`, `/dashboard/run-speedtests`.
+`/`, `/dashboard`, partials статистики и транзакций, `/dashboard/charts.json`.
 
 `/analytics/*` — транзакции (+ CSV), тарифы, методы оплаты, рефералы, купоны CRUD, UTM, экономика серверов, прогноз, плановые рассылки.
 
@@ -79,8 +79,10 @@
 
 `GET/POST /settings` — вся `bot_settings`.  
 SMTP test, webapp nginx (`/settings/webapp/*`).  
-Мониторинг `/monitor` + JSON series.  
-SSH-цели и speedtest `/admin/ssh-targets/*`, `/admin/hosts/<name>/speedtest/*`.  
+Мониторинг `/monitor`: метрики панели (`local`) и хостов (`host`), графики `/monitor/series/<scope>/<name>.json`.
+
+SSH-параметры хоста для мониторинга: `POST /admin/hosts/ssh/update`.
+
 Бэкап `/admin/db/backup`, `/admin/db/restore`.  
 Конструктор кнопок `/button-constructor` + `/api/button-configs*`.
 

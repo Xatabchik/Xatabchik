@@ -4,31 +4,31 @@
 Связи «кто вызывает» — эвристика по имени вызываемой функции (последний атрибут `foo.bar()` → `bar`).
 Полные взаимосвязи подсистем см. [ARCHITECTURE.md](../ARCHITECTURE.md) и [FUNCTIONS_AND_RELATIONS.md](../FUNCTIONS_AND_RELATIONS.md).
 
-**Всего функций/методов:** 2109  
+**Всего функций/методов:** 2039<br>
 **Классов:** 95  
 **Файлов:** 50
 
 ## Оглавление по файлам
 
-1. [`src/shop_bot/data_manager/database.py`](#srcshopbotdatamanagerdatabasepy) — 429
-2. [`src/shop_bot/bot/admin_handlers.py`](#srcshopbotbotadminhandlerspy) — 367
-3. [`src/shop_bot/bot/handlers.py`](#srcshopbotbothandlerspy) — 249
-4. [`src/shop_bot/webhook_server/app.py`](#srcshopbotwebhookserverapppy) — 241
+1. [`src/shop_bot/data_manager/database.py`](#srcshopbotdatamanagerdatabasepy) — 419
+2. [`src/shop_bot/bot/admin_handlers.py`](#srcshopbotbotadminhandlerspy) — 349
+3. [`src/shop_bot/bot/handlers.py`](#srcshopbotbothandlerspy) — 248
+4. [`src/shop_bot/webhook_server/app.py`](#srcshopbotwebhookserverapppy) — 229
 5. [`src/shop_bot/webapp/handlers.py`](#srcshopbotwebapphandlerspy) — 144
-6. [`src/shop_bot/bot/keyboards.py`](#srcshopbotbotkeyboardspy) — 118
+6. [`src/shop_bot/bot/keyboards.py`](#srcshopbotbotkeyboardspy) — 117
 7. [`modules/ramadan_tracker/bot_handlers.py`](#modulesramadantrackerbothandlerspy) — 86
 8. [`src/shop_bot/modules/remnawave_api.py`](#srcshopbotmodulesremnawaveapipy) — 86
 9. [`src/shop_bot/data_manager/remnawave_repository.py`](#srcshopbotdatamanagerremnawaverepositorypy) — 64
 10. [`src/shop_bot/core/module_loader.py`](#srcshopbotcoremoduleloaderpy) — 46
-11. [`src/shop_bot/data_manager/scheduler.py`](#srcshopbotdatamanagerschedulerpy) — 39
+11. [`src/shop_bot/data_manager/scheduler.py`](#srcshopbotdatamanagerschedulerpy) — 33
 12. [`src/shop_bot/support_bot/handlers.py`](#srcshopbotsupportbothandlerspy) — 33
 13. [`src/shop_bot/support_bot/ticket_media.py`](#srcshopbotsupportbotticketmediapy) — 27
-14. [`src/shop_bot/data_manager/speedtest_runner.py`](#srcshopbotdatamanagerspeedtestrunnerpy) — 25
+14. [`src/shop_bot/data_manager/ssh_monitor.py`](#srcshop_botdata_managerssh_monitorpy) — 4
 15. [`src/shop_bot/bot_controller.py`](#srcshopbotbotcontrollerpy) — 11
 16. [`src/shop_bot/factory_bot/service.py`](#srcshopbotfactorybotservicepy) — 10
 17. [`src/shop_bot/support_bot_controller.py`](#srcshopbotsupportbotcontrollerpy) — 10
 18. [`src/shop_bot/data_manager/captcha_utils.py`](#srcshopbotdatamanagercaptchautilspy) — 9
-19. [`src/shop_bot/data_manager/resource_monitor.py`](#srcshopbotdatamanagerresourcemonitorpy) — 8
+19. [`src/shop_bot/data_manager/resource_monitor.py`](#srcshop_botdata_managerresource_monitorpy) — 7
 20. [`modules/ramadan_tracker/panel_routes.py`](#modulesramadantrackerpanelroutespy) — 7
 21. [`src/shop_bot/__main__.py`](#srcshopbotmainpy) — 7
 22. [`src/shop_bot/modules/platega_fulfillment.py`](#srcshopbotmodulesplategafulfillmentpy) — 7
@@ -90,7 +90,7 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 278 | `_ensure_table_column(cursor, table, column, definition)` | — | `src/shop_bot/data_manager/database.py::_ensure_analytics_tables`<br>`src/shop_bot/data_manager/database.py::_ensure_email_verification_columns`<br>`src/shop_bot/data_manager/database.py::_ensure_hosts_columns`<br>`src/shop_bot/data_manager/database.py::_ensure_key_usage_monitor_columns`<br>`src/shop_bot/data_manager/database.py::_ensure_plans_columns`<br>`src/shop_bot/data_manager/database.py::_ensure_promo_tables` |
 | 284 | `_ensure_unique_index(cursor, name, table, column)` | — | `src/shop_bot/data_manager/database.py::_ensure_auth_pending_actions_table`<br>`src/shop_bot/data_manager/database.py::_ensure_users_columns`<br>`src/shop_bot/data_manager/database.py::_finalize_vpn_key_indexes` |
 | 288 | `_ensure_index(cursor, name, table, column)` | — | `src/shop_bot/data_manager/database.py::_ensure_analytics_tables`<br>`src/shop_bot/data_manager/database.py::_ensure_auth_pending_actions_table`<br>`src/shop_bot/data_manager/database.py::_ensure_gift_tokens_table`<br>`src/shop_bot/data_manager/database.py::_ensure_promo_tables`<br>`src/shop_bot/data_manager/database.py::_ensure_user_gifts_table`<br>`src/shop_bot/data_manager/database.py::_ensure_users_columns` |
-| 292 | `normalize_host_name(name)` | Normalize host name by trimming and removing invisible/unicode spaces. | `src/shop_bot/data_manager/database.py::_ensure_host_squads_table`<br>`src/shop_bot/data_manager/database.py::add_host_squad`<br>`src/shop_bot/data_manager/database.py::add_new_key`<br>`src/shop_bot/data_manager/database.py::create_host`<br>`src/shop_bot/data_manager/database.py::create_plan`<br>`src/shop_bot/data_manager/database.py::create_ssh_target` |
+| 292 | `normalize_host_name(name)` | Normalize host name by trimming and removing invisible/unicode spaces. | `src/shop_bot/data_manager/database.py::_ensure_host_squads_table`<br>`src/shop_bot/data_manager/database.py::add_host_squad`<br>`src/shop_bot/data_manager/database.py::add_new_key`<br>`src/shop_bot/data_manager/database.py::create_host`<br>`src/shop_bot/data_manager/database.py::create_plan` |
 | 300 | `initialize_db()` | — | `src/shop_bot/__main__.py::main` |
 | 894 | `_ensure_users_columns(cursor)` | — | `src/shop_bot/data_manager/database.py::run_migration` |
 | 919 | `_ensure_email_verification_columns(cursor)` | Добавляет поля для активации email (подтверждение владения адресом при веб-регистрации). | `src/shop_bot/data_manager/database.py::run_migration` |
@@ -130,7 +130,7 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 2005 | `_ensure_vpn_keys_schema(cursor)` | — | `src/shop_bot/data_manager/database.py::run_migration` |
 | 2037 | `_migrate_gift_tags(cursor)` | Обновить старые теги 'gift' и 'GIFT' на новый стандарт 'user_gift'. | `src/shop_bot/data_manager/database.py::run_migration` |
 | 2053 | `run_migration()` | — | `src/shop_bot/data_manager/backup_manager.py::restore_from_file`<br>`src/shop_bot/data_manager/database.py::initialize_db` |
-| 2132 | `insert_resource_metric(scope, object_name, cpu_percent, mem_percent, disk_percent, load1, net_bytes_sent, net_bytes_recv, raw_json)` | — | `simple_collect.py::collect_metrics_simple`<br>`simple_monitor_test.py::insert_test_metric`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 2132 | `insert_resource_metric(scope, object_name, cpu_percent, mem_percent, disk_percent, load1, net_bytes_sent, net_bytes_recv, raw_json)` | — | `simple_collect.py::collect_metrics_simple`<br>`simple_monitor_test.py::insert_test_metric`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 2168 | `get_latest_resource_metric(scope, object_name)` | — | `simple_collect.py::collect_metrics_simple` |
 | 2189 | `get_metrics_series(scope, object_name, since_hours, limit)` | — | `simple_collect.py::collect_metrics_simple`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::monitor_series_json` |
 | 2230 | `create_host(name, url, user, passwd, inbound, subscription_url)` | — | `src/shop_bot/bot/admin_handlers.py::admin_hosts_add_squad_uuid`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::add_host_route`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
@@ -147,20 +147,15 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 2491 | `list_hosts_by_class(node_class)` | — | — |
 | 2507 | `update_host_name(old_name, new_name)` | Переименовать хост во всех связанных таблицах (xui_hosts, plans, vpn_keys, host_squads). | `src/shop_bot/bot/admin_handlers.py::admin_hosts_rename_input`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::rename_host_route` |
 | 2551 | `delete_host(host_name)` | — | `src/shop_bot/bot/admin_handlers.py::admin_hosts_delete_confirm`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::delete_host_route` |
-| 2569 | `_decrypt_row_secrets(row, *fields)` | Расшифровать at-rest поля (enc1$ / legacy plaintext) в копии строки. | `src/shop_bot/data_manager/database.py::get_all_hosts`<br>`src/shop_bot/data_manager/database.py::get_all_ssh_targets`<br>`src/shop_bot/data_manager/database.py::get_host`<br>`src/shop_bot/data_manager/database.py::get_ssh_target`<br>`src/shop_bot/data_manager/database.py::list_hosts_by_class`<br>`src/shop_bot/data_manager/remnawave_repository.py::_decrypt_host_secrets` |
-| 2580 | `get_host(host_name)` | — | `src/shop_bot/bot/admin_handlers.py::admin_hosts_add_squad_uuid`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/bot/admin_handlers.py::show_admin_host_detail`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_host`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_net_probe` |
-| 2593 | `update_host_ssh_settings(host_name, ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path)` | Обновить SSH-параметры для speedtest/maintenance по хосту. | `src/shop_bot/bot/admin_handlers.py::admin_hosts_set_ssh_input`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::update_host_ssh_route` |
+| 2569 | `_decrypt_row_secrets(row, *fields)` | Расшифровать at-rest поля (enc1$ / legacy plaintext) в копии строки. | `src/shop_bot/data_manager/database.py::get_all_hosts`<br>`src/shop_bot/data_manager/database.py::get_host`<br>`src/shop_bot/data_manager/database.py::list_hosts_by_class`<br>`src/shop_bot/data_manager/remnawave_repository.py::_decrypt_host_secrets` |
+| 2580 | `get_host(host_name)` | — | `src/shop_bot/bot/admin_handlers.py::admin_hosts_add_squad_uuid`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/bot/admin_handlers.py::show_admin_host_detail`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
+| 2593 | `update_host_ssh_settings(host_name, ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path)` | Обновить SSH-параметры для мониторинга хоста. | `src/shop_bot/bot/admin_handlers.py::admin_hosts_set_ssh_input`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::update_host_ssh_route` |
 | 2634 | `delete_key_by_id(key_id)` | — | `src/shop_bot/bot/handlers.py::get_user_router`<br>`src/shop_bot/bot/handlers.py::show_key_handler`<br>`src/shop_bot/bot/handlers.py::sync_user_keys_with_remnawave`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::delete_key_route`<br>`src/shop_bot/webhook_server/app.py::sweep_expired_keys_route` |
 | 2652 | `update_key_comment(key_id, comment)` | — | `src/shop_bot/webapp/handlers.py::api_key_comment`<br>`src/shop_bot/webhook_server/app.py::create_key_ajax_route`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::update_key_comment_route` |
 | 2664 | `update_key_name(key_id, new_name)` | Обновить пользовательское название ключа. | `src/shop_bot/bot/handlers.py::get_user_router`<br>`src/shop_bot/bot/handlers.py::remove_key_name`<br>`src/shop_bot/bot/handlers.py::rename_key_process`<br>`src/shop_bot/webapp/handlers.py::api_key_rename` |
 | 2700 | `get_all_hosts()` | — | `src/shop_bot/bot/admin_handlers.py::_resolve_host_from_digest`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_back_to_hosts`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_key_for_user`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_pick_user`<br>`src/shop_bot/bot/admin_handlers.py::admin_host_keys_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_hostkeys_back_to_hosts` |
-| 2718 | `get_speedtests(host_name, limit)` | Получить последние результаты спидтестов по хосту (ssh/net), новые сверху. | `src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::host_speedtests_json` |
-| 2746 | `get_latest_speedtest(host_name)` | Получить последний по времени спидтест для хоста. | `src/shop_bot/bot/handlers.py::get_user_router`<br>`src/shop_bot/bot/handlers.py::user_speedtest_last_handler`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::dashboard_page`<br>`src/shop_bot/webhook_server/app.py::settings_page` |
-| 2770 | `insert_host_speedtest(host_name, method, ping_ms, jitter_ms, download_mbps, upload_mbps, server_name, server_id, ok, error)` | Сохранить результат спидтеста в таблицу host_speedtests. | `src/shop_bot/data_manager/speedtest_runner.py::run_and_store_net_probe`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest_for_target` |
-| 2817 | `_ensure_ssh_targets_table(cursor)` | Миграция: создать таблицу speedtest_ssh_targets при необходимости и добавить недостающие столбцы. | `src/shop_bot/data_manager/database.py::run_migration` |
 | 2849 | `_ensure_ssh_known_hosts_table(cursor)` | — | `src/shop_bot/data_manager/database.py::run_migration` |
-| 2863 | `get_ssh_known_host_key(host, port)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_apply_ssh_host_key_policy` |
-| 2881 | `save_ssh_known_host_key(host, port, key_type, key_base64)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_apply_ssh_host_key_policy`<br>`src/shop_bot/data_manager/speedtest_runner.py::_save` |
+| 2863 | `get_ssh_known_host_key(host, port)` | Получить ранее сохранённый ключ сервера. | `src/shop_bot/data_manager/ssh_monitor.py::connect` |
 | 2905 | `_ensure_gift_tokens_table(cursor)` | Миграция для таблиц подарочных токенов. | `src/shop_bot/data_manager/database.py::run_migration` |
 | 2941 | `_ensure_user_gifts_table(cursor)` | Миграция для таблицы неактивированных пользовательских подарков. | `src/shop_bot/data_manager/database.py::run_migration` |
 | 2965 | `_ensure_auth_pending_actions_table(cursor)` | Миграция для таблицы pending action — единого механизма "открыл ссылку | `src/shop_bot/data_manager/database.py::run_migration` |
@@ -171,11 +166,6 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 3096 | `cleanup_expired_pending_actions(max_age_hours)` | Удалить давно истёкшие pending actions (профилактическая очистка, | — |
 | 3114 | `_ensure_promo_tables(cursor)` | Создание таблиц промокодов и истории их использования. | `src/shop_bot/data_manager/database.py::run_migration` |
 | 3178 | `_ensure_analytics_tables(cursor)` | Таблицы для раздела админки «Продажи и аналитика». | `src/shop_bot/data_manager/database.py::run_migration` |
-| 3287 | `get_all_ssh_targets()` | Вернуть все SSH-цели для спидтестов (включая неактивные), сортировка по sort_order, затем по имени. | `src/shop_bot/bot/admin_handlers.py::_resolve_target_from_hash`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_menu`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all_targets`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_ssh_targets` |
-| 3301 | `get_ssh_target(target_name)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest_for_target` |
-| 3315 | `create_ssh_target(target_name, ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path, description, sort_order, is_active)` | — | `src/shop_bot/webhook_server/app.py::create_ssh_target_route`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
-| 3356 | `update_ssh_target_fields(target_name, ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path, description, sort_order, is_active)` | — | `src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::update_ssh_target_route` |
-| 3423 | `delete_ssh_target(target_name)` | — | `src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::delete_ssh_target_route` |
 | 3436 | `get_admin_stats()` | Return aggregated statistics for the admin dashboard. | `src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/bot/admin_handlers.py::show_admin_menu`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::statistics_page` |
 | 3528 | `get_sales_overview()` | Главный дашборд продаж (Этап 4.1 плана): выручка/транзакции/чек/плательщики | `src/shop_bot/data_manager/database.py::get_economics_summary`<br>`src/shop_bot/webhook_server/app.py::analytics_overview_page`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
 | 3651 | `get_revenue_series(days)` | Ряд выручки/транзакций по дням для графика раздела «Продажи и аналитика». | `src/shop_bot/webhook_server/app.py::analytics_overview_charts_json`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
@@ -223,7 +213,7 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 4770 | `update_key_host(key_id, new_host_name)` | — | — |
 | 4773 | `create_gift_key(user_id, host_name, key_email, months, remnawave_user_uuid)` | Создать подарочный ключ: expiry = now + months. | — |
 | 4809 | `get_setting(key)` | — | `modules/ramadan_tracker/bot_handlers.py::_build_support_url`<br>`modules/ramadan_tracker/bot_handlers.py::_create_withdrawal_ticket`<br>`simple_monitor_test.py::test_settings`<br>`src/shop_bot/__main__.py::main`<br>`src/shop_bot/__main__.py::start_services`<br>`src/shop_bot/bot/admin_handlers.py::_get_bool_setting` |
-| 4823 | `get_admin_ids()` | Возвращает множество ID администраторов из настроек. | `src/shop_bot/__main__.py::main`<br>`src/shop_bot/__main__.py::start_services`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_admin_process`<br>`src/shop_bot/bot/admin_handlers.py::admin_remove_admin_process`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all` |
+| 4823 | `get_admin_ids()` | Возвращает множество ID администраторов из настроек. | `src/shop_bot/__main__.py::main`<br>`src/shop_bot/__main__.py::start_services`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_admin_process`<br>`src/shop_bot/bot/admin_handlers.py::admin_remove_admin_process` |
 | 4862 | `is_admin(user_id)` | Проверка прав администратора по списку ID из настроек. | `modules/ramadan_tracker/bot_handlers.py::_is_admin`<br>`src/shop_bot/bot/admin_handlers.py::AdminAccessMiddleware.__call__`<br>`src/shop_bot/bot/admin_handlers.py::IsAdminFilter.__call__`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_admin_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_admin_process`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_balance_entry` |
 | 4869 | `_connect_pending_db()` | Connection helper for high-contention tables (webhooks/bot). | `src/shop_bot/data_manager/database.py::_complete_pending`<br>`src/shop_bot/data_manager/database.py::_get_pending_metadata`<br>`src/shop_bot/data_manager/database.py::_work`<br>`src/shop_bot/data_manager/database.py::cancel_pending_transaction`<br>`src/shop_bot/data_manager/database.py::claim_processed_payment`<br>`src/shop_bot/data_manager/database.py::create_payload_pending` |
 | 4883 | `_retry_sqlite(work, attempts, base_sleep)` | — | `src/shop_bot/data_manager/database.py::_complete_pending`<br>`src/shop_bot/data_manager/database.py::_get_pending_metadata`<br>`src/shop_bot/data_manager/database.py::cancel_pending_transaction`<br>`src/shop_bot/data_manager/database.py::claim_processed_payment`<br>`src/shop_bot/data_manager/database.py::create_payload_pending`<br>`src/shop_bot/data_manager/database.py::find_and_complete_pending_transaction` |
@@ -431,8 +421,8 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 10018 | `resolve_factory_bot_id(telegram_bot_user_id)` | Return internal managed bot id for a Telegram bot user id. | `src/shop_bot/bot/handlers.py::franchise_create_bot`<br>`src/shop_bot/bot/handlers.py::get_user_router`<br>`src/shop_bot/bot/handlers.py::partner_cabinet`<br>`src/shop_bot/bot/handlers.py::partner_requisite_add`<br>`src/shop_bot/bot/handlers.py::partner_requisite_bank`<br>`src/shop_bot/bot/handlers.py::partner_requisite_delete` |
 | 10042 | `_managed_bot_token_secret()` | Ключ шифрования токенов клонов: SHOPBOT_SECRET_KEY или стабильная запись в settings. | `src/shop_bot/data_manager/database.py::decrypt_managed_bot_token`<br>`src/shop_bot/data_manager/database.py::encrypt_managed_bot_token` |
 | 10054 | `_managed_bot_token_pad(secret, nonce, n)` | — | `src/shop_bot/data_manager/database.py::decrypt_managed_bot_token`<br>`src/shop_bot/data_manager/database.py::encrypt_managed_bot_token` |
-| 10063 | `_backfill_encrypt_secrets_at_rest()` | Зашифровать уже сохранённые plaintext-секреты (settings / hosts / SSH-цели). | `src/shop_bot/data_manager/database.py::initialize_db`<br>`src/shop_bot/data_manager/database.py::run_migration` |
-| 10118 | `encrypt_managed_bot_token(token)` | Зашифровать токен клона для хранения. Уже enc1$ не трогаем. | `src/shop_bot/data_manager/database.py::_backfill_encrypt_secrets_at_rest`<br>`src/shop_bot/data_manager/database.py::create_managed_bot`<br>`src/shop_bot/data_manager/database.py::create_ssh_target`<br>`src/shop_bot/data_manager/database.py::update_host_remnawave_settings`<br>`src/shop_bot/data_manager/database.py::update_host_ssh_settings`<br>`src/shop_bot/data_manager/database.py::update_setting` |
+| 10063 | `_backfill_encrypt_secrets_at_rest()` | Зашифровать уже сохранённые plaintext-секреты (settings / hosts). | `src/shop_bot/data_manager/database.py::initialize_db`<br>`src/shop_bot/data_manager/database.py::run_migration` |
+| 10118 | `encrypt_managed_bot_token(token)` | Зашифровать токен клона для хранения. Уже enc1$ не трогаем. | `src/shop_bot/data_manager/database.py::_backfill_encrypt_secrets_at_rest`<br>`src/shop_bot/data_manager/database.py::create_managed_bot`<br>`src/shop_bot/data_manager/database.py::update_host_remnawave_settings`<br>`src/shop_bot/data_manager/database.py::update_host_ssh_settings`<br>`src/shop_bot/data_manager/database.py::update_setting` |
 | 10134 | `decrypt_managed_bot_token(stored)` | Расшифровать токен. Legacy plaintext (без enc1$) возвращается как есть. | `src/shop_bot/data_manager/database.py::_decrypt_row_secrets`<br>`src/shop_bot/data_manager/database.py::_row_with_decrypted_token`<br>`src/shop_bot/data_manager/database.py::get_all_settings`<br>`src/shop_bot/data_manager/database.py::get_setting`<br>`src/shop_bot/data_manager/database.py::seed_global_remnawave_from_hosts`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
 | 10157 | `_row_with_decrypted_token(row)` | — | `src/shop_bot/data_manager/database.py::get_managed_bot`<br>`src/shop_bot/data_manager/database.py::get_managed_bot_by_telegram_id`<br>`src/shop_bot/data_manager/database.py::list_active_managed_bots` |
 | 10166 | `get_managed_bot(bot_id)` | — | `src/shop_bot/bot/handlers.py::_notify_user_key_creation_error`<br>`src/shop_bot/bot/handlers.py::get_user_router`<br>`src/shop_bot/bot/handlers.py::partner_cabinet`<br>`src/shop_bot/bot/handlers.py::partner_requisite_add`<br>`src/shop_bot/bot/handlers.py::partner_requisite_bank`<br>`src/shop_bot/bot/handlers.py::partner_requisite_delete` |
@@ -499,7 +489,7 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 
 ## src/shop_bot/bot/admin_handlers.py
 
-Админ-меню Telegram: хосты, тарифы, пользователи, рассылка, speedtest, модули, бэкап.
+Админ-меню Telegram: хосты, тарифы, пользователи, рассылка, мониторинг, модули, бэкап.
 
 **Классы:** `AdminSettings`, `AdminModules`, `Broadcast`, `IsAdminFilter`, `AdminAccessMiddleware`, `ButtonConstructor`, `AdminPayments`, `AdminReferral`, `AdminFranchise`, `AdminHosts`, `AdminTrial`, `AdminLteSettings`, `AdminNotifications`, `AdminPlans`, `AdminPromoCreate`, `AdminRestoreDB`, `AdminUserSearch`, `AdminExtendSingleKey`, `AdminAddAdmin`, `AdminRemoveAdmin`, `AdminEditKeyEmail`, `AdminGiftKey`, `AdminMainRefill`, `AdminMainDeduct`, `AdminHostKeys`, `AdminQuickDeleteKey`, `AdminExtendKey`, `AdminAutoRenew`
 
@@ -510,8 +500,6 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 136 | `async IsAdminFilter.__call__(self, event, event_from_user)` | — | — |
 | 156 | `async AdminAccessMiddleware.__call__(self, handler, event, data)` | — | — |
 | 178 | `get_admin_router()` | — | `src/shop_bot/bot_controller.py::BotController.start` |
-| 186 | `_format_user_mention(u)` | — | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_run`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all_targets`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_target`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_target_hashed`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 203 | `_resolve_target_from_hash(cb_data)` | — | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_autoinstall_target_hashed`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_target_hashed`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 222 | `async show_admin_menu(message, edit_message)` | — | `src/shop_bot/bot/admin_handlers.py::admin_add_admin_process`<br>`src/shop_bot/bot/admin_handlers.py::admin_cancel_handler`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_pick_days`<br>`src/shop_bot/bot/admin_handlers.py::admin_hostkeys_back_to_users`<br>`src/shop_bot/bot/admin_handlers.py::admin_plans_back_to_admin`<br>`src/shop_bot/bot/admin_handlers.py::admin_remove_admin_process` |
 | 260 | `async show_admin_promo_menu(message, edit_message)` | — | `src/shop_bot/bot/admin_handlers.py::admin_promo_menu_handler`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 274 | `_parse_datetime_input(raw)` | — | `src/shop_bot/bot/admin_handlers.py::admin_promo_set_valid_from`<br>`src/shop_bot/bot/admin_handlers.py::admin_promo_set_valid_until`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
@@ -748,21 +736,9 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 5461 | `async admin_promo_list(callback, state)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_promo_list')` | — |
 | 5481 | `async admin_promo_change_page(callback, state)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_promo_page_'))` | — |
 | 5506 | `async admin_promo_toggle(callback, state)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_promo_toggle_'))` | — |
-| 5536 | `async admin_speedtest_entry(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_speedtest')` | — |
-| 5556 | `async admin_speedtest_ssh_targets(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_speedtest_ssh_targets')` | — |
-| 5575 | `async admin_speedtest_run(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_speedtest_pick_host_'))` | — |
-| 5609 | `fmt_part(title, d)` | — | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_run`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 5663 | `async admin_speedtest_run_target_hashed(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('stt:'))` | — |
-| 5734 | `async admin_speedtest_run_target(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_speedtest_pick_target_'))` | — |
-| 5805 | `async admin_speedtest_back(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_speedtest_back_to_users')` | — |
-| 5814 | `async admin_speedtest_run_all(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_speedtest_run_all')` | — |
-| 5859 | `async admin_speedtest_run_all_targets(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_speedtest_run_all_targets')` | — |
 | 5909 | `async admin_backup_db(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_backup_db')` | — |
 | 5944 | `async admin_restore_db_prompt(callback, state)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_restore_db')` | — |
 | 5964 | `async admin_restore_db_receive(message, state)` | HTTP-маршрут: `admin_router.message(AdminRestoreDB.waiting_file)` | — |
-| 5992 | `async admin_speedtest_autoinstall(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_speedtest_autoinstall_'))` | — |
-| 6017 | `async admin_speedtest_autoinstall_target(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_speedtest_autoinstall_target_'))` | — |
-| 6049 | `async admin_speedtest_autoinstall_target_hashed(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('stti:'))` | — |
 | 6085 | `async admin_users_handler(callback, state)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_users'))` | — |
 | 6117 | `async admin_users_search_process(message, state)` | HTTP-маршрут: `admin_router.message(AdminUserSearch.waiting_for_query)` | — |
 | 6205 | `async admin_view_user_handler(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('admin_view_user_'))` | — |
@@ -843,20 +819,16 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 8137 | `async decline_withdraw_handler(message)` | HTTP-маршрут: `admin_router.message(Command(commands=['decline_withdraw']))` | — |
 | 8152 | `async admin_monitor_menu(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_monitor')` | — |
 | 8186 | `async admin_monitor_local(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_monitor_local')` | — |
-| 8285 | `get_status_emoji(value, warning, critical)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8285 | `get_status_emoji(value, warning, critical)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 8293 | `format_bytes(bytes_val)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8302 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8302 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 8357 | `async admin_monitor_host(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('rmh:'))` | — |
-| 8400 | `get_status_emoji(value, warning, critical)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8410 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8423 | `format_loadavg(loads)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8465 | `async admin_monitor_target(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data.startswith('rmt:'))` | — |
-| 8530 | `get_status_emoji(value, warning, critical)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8540 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8553 | `format_loadavg(loads)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8400 | `get_status_emoji(value, warning, critical)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8410 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8423 | `format_loadavg(loads)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 8595 | `async admin_monitor_detailed(callback)` | HTTP-маршрут: `admin_router.callback_query(F.data == 'admin_monitor_detailed')` | — |
 | 8616 | `format_bytes(bytes_val)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
-| 8625 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
+| 8625 | `format_uptime(seconds)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 8730 | `async admin_captcha_settings_handler(callback)` | Показать страницу настроек капчи. | `src/shop_bot/bot/admin_handlers.py::admin_captcha_toggle_handler`<br>`src/shop_bot/bot/admin_handlers.py::admin_captcha_type_set_handler`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 8767 | `async admin_captcha_toggle_handler(callback)` | Включить/отключить капчу. | — |
 | 8781 | `async admin_captcha_type_handler(callback)` | Выбрать тип капчи. | — |
@@ -1023,7 +995,6 @@ SQLite-схема, миграции и CRUD всех сущностей прое
 | 5139 | `async referral_withdraw_choose_method(cb, state)` | HTTP-маршрут: `user_router.callback_query(F.data.startswith('rwd_method:'), ReferralWithdraw.waiting_withdraw_choose_method)` | — |
 | 5165 | `async referral_withdraw_amount(message, state)` | HTTP-маршрут: `user_router.message(ReferralWithdraw.waiting_withdraw_amount)` | — |
 | 5220 | `async about_handler(callback)` | HTTP-маршрут: `user_router.callback_query(F.data == 'show_about')` | — |
-| 5241 | `async user_speedtest_last_handler(callback)` | HTTP-маршрут: `user_router.callback_query(F.data == 'user_speedtest_last')` | — |
 | 5292 | `async about_handler(callback)` | HTTP-маршрут: `user_router.callback_query(F.data == 'show_help')` | — |
 | 5313 | `async support_menu_handler(callback)` | HTTP-маршрут: `user_router.callback_query(F.data == 'support_menu')` | — |
 | 5334 | `async support_external_handler(callback)` | HTTP-маршрут: `user_router.callback_query(F.data == 'support_external')` | — |
@@ -1171,7 +1142,6 @@ Flask-админка, вебхуки платежей, CRUD сущностей, 
 | 943 | `update_brand_title_route()` | HTTP-маршрут: `flask_app.route('/brand-title', methods=['POST'])` | — |
 | 955 | `index()` | HTTP-маршрут: `flask_app.route('/')` | — |
 | 960 | `dashboard_page()` | HTTP-маршрут: `flask_app.route('/dashboard')` | — |
-| 1004 | `run_speedtests_route()` | HTTP-маршрут: `flask_app.route('/dashboard/run-speedtests', methods=['POST'])` | — |
 | 1014 | `dashboard_stats_partial()` | HTTP-маршрут: `flask_app.route('/dashboard/stats.partial')` | — |
 | 1026 | `dashboard_transactions_partial()` | HTTP-маршрут: `flask_app.route('/dashboard/transactions.partial')` | — |
 | 1034 | `dashboard_charts_json()` | HTTP-маршрут: `flask_app.route('/dashboard/charts.json')` | — |
@@ -1222,8 +1192,7 @@ Flask-админка, вебхуки платежей, CRUD сущностей, 
 | 2267 | `monitor_page()` | HTTP-маршрут: `flask_app.route('/monitor')` | — |
 | 2282 | `monitor_local_json()` | HTTP-маршрут: `flask_app.route('/monitor/local.json')` | — |
 | 2291 | `monitor_host_json(host_name)` | HTTP-маршрут: `flask_app.route('/monitor/host/<host_name>.json')` | — |
-| 2300 | `monitor_target_json(target_name)` | HTTP-маршрут: `flask_app.route('/monitor/target/<target_name>.json')` | — |
-| 2310 | `monitor_series_json(scope, name)` | HTTP-маршрут: `flask_app.route('/monitor/series/<scope>/<name>.json')` | — |
+| 2310 | `monitor_series_json(scope, name)` | HTTP-маршрут: `flask_app.route('/monitor/series/<any(local,host):scope>/<name>.json')` | — |
 | 2325 | `support_table_partial()` | HTTP-маршрут: `flask_app.route('/support/table.partial')` | — |
 | 2334 | `support_open_count_partial()` | HTTP-маршрут: `flask_app.route('/support/open-count.partial')` | — |
 | 2350 | `users_page()` | HTTP-маршрут: `flask_app.route('/users')` | — |
@@ -1268,12 +1237,6 @@ Flask-админка, вебхуки платежей, CRUD сущностей, 
 | 4034 | `bulk_extend_user_keys_route()` | Изменить срок у всех ключей одного пользователя (карточка пользователя). | — |
 | 4070 | `update_key_comment_route(key_id)` | HTTP-маршрут: `flask_app.route('/admin/keys/<int:key_id>/comment', methods=['POST'])` | — |
 | 4079 | `update_host_ssh_route()` | HTTP-маршрут: `flask_app.route('/admin/hosts/ssh/update', methods=['POST'])` | — |
-| 4102 | `run_ssh_target_speedtest_route(target_name)` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/<target_name>/speedtest/run', methods=['POST'])` | — |
-| 4128 | `run_all_ssh_target_speedtests_route()` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/speedtests/run-all', methods=['POST'])` | — |
-| 4163 | `run_host_speedtest_route(host_name)` | HTTP-маршрут: `flask_app.route('/admin/hosts/<host_name>/speedtest/run', methods=['POST'])` | — |
-| 4195 | `host_speedtests_json(host_name)` | HTTP-маршрут: `flask_app.route('/admin/hosts/<host_name>/speedtests.json')` | — |
-| 4211 | `run_all_speedtests_route()` | HTTP-маршрут: `flask_app.route('/admin/speedtests/run-all', methods=['POST'])` | — |
-| 4246 | `auto_install_speedtest_route(host_name)` | HTTP-маршрут: `flask_app.route('/admin/hosts/<host_name>/speedtest/install', methods=['POST'])` | — |
 | 4274 | `admin_balance_page()` | HTTP-маршрут: `flask_app.route('/admin/balance')` | — |
 | 4294 | `support_list_page()` | HTTP-маршрут: `flask_app.route('/support')` | — |
 | 4316 | `_schedule_bulk_ticket_followup(action, forum_targets, media_ticket_ids)` | — | `src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::support_bulk_close_route`<br>`src/shop_bot/webhook_server/app.py::support_bulk_delete_route` |
@@ -1297,10 +1260,6 @@ Flask-админка, вебхуки платежей, CRUD сущностей, 
 | 4946 | `module_page_proxy(module_id, subpath)` | Proxy request to module's panel routes if they exist. | — |
 | 4995 | `wrapped_render_template(template_name_or_list, **kwargs)` | — | — |
 | 5025 | `module_upload_route()` | Upload and install a module from ZIP file. | — |
-| 5077 | `create_ssh_target_route()` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/create', methods=['POST'])` | — |
-| 5106 | `update_ssh_target_route(target_name)` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/<target_name>/update', methods=['POST'])` | — |
-| 5132 | `delete_ssh_target_route(target_name)` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/<target_name>/delete', methods=['POST'])` | — |
-| 5141 | `auto_install_speedtest_on_target_route(target_name)` | HTTP-маршрут: `flask_app.route('/admin/ssh-targets/<target_name>/speedtest/install', methods=['POST'])` | — |
 | 5169 | `smtp_test_route()` | HTTP-маршрут: `flask_app.route('/settings/smtp/test', methods=['POST'])` | — |
 | 5207 | `backup_db_route()` | HTTP-маршрут: `flask_app.route('/admin/db/backup', methods=['POST'])` | — |
 | 5222 | `restore_db_route()` | HTTP-маршрут: `flask_app.route('/admin/db/restore', methods=['POST'])` | — |
@@ -1642,7 +1601,6 @@ FastAPI Mini App: кабинет пользователя, оплата, тик�
 | 1973 | `get_buy_button()` | — | — |
 | 1977 | `create_admin_users_pick_keyboard(users, page, page_size, action)` | — | `src/shop_bot/bot/admin_handlers.py::admin_add_balance_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_add_balance_pick_user_page`<br>`src/shop_bot/bot/admin_handlers.py::admin_deduct_balance_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_deduct_balance_pick_user_page`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_back_to_users`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_key_entry` |
 | 2002 | `create_admin_hosts_pick_keyboard(hosts, action)` | — | `src/shop_bot/bot/admin_handlers.py::admin_gift_back_to_hosts`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_key_for_user`<br>`src/shop_bot/bot/admin_handlers.py::admin_gift_pick_user`<br>`src/shop_bot/bot/admin_handlers.py::admin_host_keys_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_hostkeys_back_to_hosts`<br>`src/shop_bot/bot/admin_handlers.py::admin_hostkeys_page` |
-| 2032 | `create_admin_ssh_targets_keyboard(ssh_targets)` | — | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_entry`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_ssh_targets`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 2056 | `create_admin_keys_for_host_keyboard(host_name, keys, page, page_size)` | — | `src/shop_bot/bot/admin_handlers.py::admin_host_keys_pick_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_hostkeys_page`<br>`src/shop_bot/bot/admin_handlers.py::admin_key_back`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router` |
 | 2113 | `create_admin_months_pick_keyboard(action)` | — | — |
 | 2122 | `create_dynamic_keyboard(menu_type, user_keys, trial_available, is_admin, show_create_bot, show_partner_cabinet, gifts_count)` | Create a keyboard based on database configuration | `src/shop_bot/bot/keyboards.py::create_dynamic_admin_menu_keyboard`<br>`src/shop_bot/bot/keyboards.py::create_dynamic_admin_settings_menu_keyboard`<br>`src/shop_bot/bot/keyboards.py::create_dynamic_admin_system_menu_keyboard`<br>`src/shop_bot/bot/keyboards.py::create_dynamic_main_menu_keyboard`<br>`src/shop_bot/bot/keyboards.py::create_dynamic_profile_keyboard`<br>`src/shop_bot/bot/keyboards.py::create_dynamic_support_menu_keyboard` |
@@ -2009,9 +1967,6 @@ Discover/enable/disable/ZIP-импорт плагинов из modules/.
 | 1521 | `_maybe_auto_close_idle_tickets()` | После ответа админа пользователь молчит N дней — закрываем тикет. SQL сразу, Telegram в фоне. | `src/shop_bot/data_manager/scheduler.py::periodic_subscription_check` |
 | 1531 | `async periodic_subscription_check(bot_controller)` | — | `src/shop_bot/__main__.py::main`<br>`src/shop_bot/__main__.py::start_services` |
 | 1576 | `async _maybe_sync_keys_with_panels()` | Sync with Remnawave panels is expensive; throttle to reduce bot latency. | `src/shop_bot/data_manager/scheduler.py::periodic_subscription_check` |
-| 1588 | `async _maybe_run_periodic_speedtests()` | — | `src/shop_bot/data_manager/scheduler.py::periodic_subscription_check` |
-| 1599 | `async _run_speedtests_for_all_hosts()` | — | — |
-| 1629 | `async _run_speedtests_for_all_ssh_targets()` | — | `src/shop_bot/data_manager/scheduler.py::_maybe_run_periodic_speedtests` |
 | 1659 | `async _maybe_collect_resource_metrics(bot)` | Периодический сбор метрик (локально + SSH на хостах) и отправка алертов при превышении порогов. | `src/shop_bot/data_manager/scheduler.py::periodic_subscription_check` |
 | 1681 | `_to_int(s, default)` | — | `modules/ramadan_tracker/bot_handlers.py::_get_settings`<br>`src/shop_bot/bot/handlers.py::notify_admin_of_purchase`<br>`src/shop_bot/bot/handlers.py::process_successful_payment`<br>`src/shop_bot/data_manager/scheduler.py::_maybe_collect_resource_metrics` |
 | 1742 | `async _maybe_run_daily_backup(bot)` | Ежедневный автобэкап базы и отправка админам. Интервал задаётся в настройках backup_interval_days. | `src/shop_bot/data_manager/scheduler.py::periodic_subscription_check` |
@@ -2096,39 +2051,18 @@ Discover/enable/disable/ZIP-импорт плагинов из modules/.
 | 516 | `save_ticket_media_bytes(payload, ticket_id)` | Сохраняет вложение из WebApp (байты), те же jail/квота/magic, что у бота. | `src/shop_bot/webapp/handlers.py::api_support_upload` |
 | 566 | `async save_ticket_media(bot, message, ticket_id)` | Сохраняет изображение из сообщения. Контракт как у прежнего хелпера. | `src/shop_bot/support_bot/handlers.py::_save_ticket_media`<br>`src/shop_bot/support_bot/handlers.py::get_support_router` |
 
-## src/shop_bot/data_manager/speedtest_runner.py
+## src/shop_bot/data_manager/ssh_monitor.py
 
-SSH-speedtest и HTTP net-probe хостов.
+SSH-подключение для сбора метрик хостов.
 
 **Классы:** `StoredHostKeyPolicy`
 
 | Строка | Сигнатура | Назначение | Кто вызывает (по имени) |
 |------:|-----------|------------|-------------------------|
-| 24 | `StoredHostKeyPolicy.__init__(self, expected_b64, accept_new, on_save)` | — | `src/shop_bot/data_manager/remnawave_repository.py::PromoUnavailableError.__init__`<br>`src/shop_bot/data_manager/remnawave_repository.py::_PromoTxnAbort.__init__`<br>`src/shop_bot/support_bot/ticket_media.py::_CappedSeekBuffer.__init__` |
-| 35 | `StoredHostKeyPolicy.missing_host_key(self, client, hostname, key)` | — | — |
-| 49 | `_apply_ssh_host_key_policy(ssh, ssh_host, ssh_port, accept_new_host_key)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_run_ssh`<br>`src/shop_bot/data_manager/speedtest_runner.py::_ssh_connect`<br>`src/shop_bot/data_manager/speedtest_runner.py::ssh_speedtest_for_host` |
-| 59 | `_save(key_type, key_b64)` | — | — |
-| 67 | `_parse_host_port_from_url(url)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_probe_target_error`<br>`src/shop_bot/data_manager/speedtest_runner.py::net_probe_for_host` |
-| 83 | `_parse_host_port_from_url(url)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_probe_target_error`<br>`src/shop_bot/data_manager/speedtest_runner.py::net_probe_for_host` |
-| 96 | `_is_blocked_probe_ip(ip_obj)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_probe_target_error` |
-| 107 | `_probe_target_error(url)` | Return an error string if the probe URL must not be contacted. | `src/shop_bot/data_manager/speedtest_runner.py::net_probe_for_host` |
-| 135 | `async net_probe_for_host(host_row)` | Lightweight network probe from panel to host_url: TCP connect + HTTP GET / (HEAD). | `src/shop_bot/data_manager/speedtest_runner.py::run_and_store_net_probe` |
-| 203 | `_ssh_exec_json(ssh, commands)` | Try commands sequentially; expect JSON on stdout. Returns (json_obj, error). | `src/shop_bot/data_manager/speedtest_runner.py::_run_ssh`<br>`src/shop_bot/data_manager/speedtest_runner.py::ssh_speedtest_for_host` |
-| 229 | `_parse_ookla_json(data)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_run_ssh`<br>`src/shop_bot/data_manager/speedtest_runner.py::ssh_speedtest_for_host` |
-| 249 | `_parse_speedtest_cli_json(data)` | — | `src/shop_bot/data_manager/speedtest_runner.py::_run_ssh`<br>`src/shop_bot/data_manager/speedtest_runner.py::ssh_speedtest_for_host` |
-| 269 | `async ssh_speedtest_for_host(host_row, accept_new_host_key)` | Run speedtest on remote host via SSH. Tries Ookla CLI first, then speedtest-cli. | `src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest_for_target` |
-| 294 | `_run_ssh()` | — | — |
-| 345 | `async run_and_store_net_probe(host_name)` | — | `src/shop_bot/data_manager/speedtest_runner.py::run_both_for_host`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::run_host_speedtest_route` |
-| 365 | `async run_and_store_ssh_speedtest(host_name, accept_new_host_key)` | — | `src/shop_bot/data_manager/speedtest_runner.py::run_both_for_host`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::run_host_speedtest_route` |
-| 385 | `async run_both_for_host(host_name)` | — | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_run`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/data_manager/scheduler.py::_run_speedtests_for_all_hosts`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::run_all_speedtests_route` |
-| 410 | `_ssh_connect(host_row, accept_new_host_key)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::_install`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_host`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_target` |
-| 438 | `_ssh_exec(ssh, cmd, timeout)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::_install`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_host`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_target` |
-| 446 | `async auto_install_speedtest_on_host(host_name, accept_new_host_key)` | Attempt to auto-install Ookla speedtest or speedtest-cli on remote host via SSH. | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_autoinstall`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::auto_install_speedtest_route`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
-| 454 | `_install()` | — | — |
-| 593 | `_target_to_host_row(target)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::_install`<br>`src/shop_bot/data_manager/speedtest_runner.py::auto_install_speedtest_on_target`<br>`src/shop_bot/data_manager/speedtest_runner.py::run_and_store_ssh_speedtest_for_target` |
-| 603 | `async run_and_store_ssh_speedtest_for_target(target_name, accept_new_host_key)` | Выполнить SSH-спидтест для отдельной цели (speedtest_ssh_targets) и сохранить результат как host_speedtests с именем цели. | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_all_targets`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_target`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_run_target_hashed`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/data_manager/scheduler.py::_run_speedtests_for_all_ssh_targets`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
-| 625 | `async auto_install_speedtest_on_target(target_name, accept_new_host_key)` | Автоустановка speedtest на отдельной SSH-цели. | `src/shop_bot/bot/admin_handlers.py::admin_speedtest_autoinstall_target`<br>`src/shop_bot/bot/admin_handlers.py::admin_speedtest_autoinstall_target_hashed`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::auto_install_speedtest_on_target_route`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app` |
-| 631 | `_install()` | — | — |
+| 13 | `StoredHostKeyPolicy.__init__(self, expected_b64)` | Запомнить ожидаемый ключ сервера для проверки. | `src/shop_bot/data_manager/ssh_monitor.py::connect` |
+| 16 | `StoredHostKeyPolicy.missing_host_key(self, client, hostname, key)` | Отклонить неизвестный или изменившийся ключ сервера. | Paramiko |
+| 24 | `connect(host_row)` | Подключиться по SSH с проверкой ключа по адресу и порту. | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
+| 53 | `exec_command(ssh, cmd, timeout)` | Выполнить команду сбора метрик и вернуть код завершения и вывод. | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
 
 ## src/shop_bot/bot_controller.py
 
@@ -2212,12 +2146,11 @@ SSH-speedtest и HTTP net-probe хостов.
 |------:|-----------|------------|-------------------------|
 | 19 | `_safe_percent(numerator, denominator)` | — | `src/shop_bot/data_manager/resource_monitor.py::_parse_free_m` |
 | 29 | `get_local_metrics()` | Собрать базовые метрики локальной системы (панели). | `src/shop_bot/bot/admin_handlers.py::admin_monitor_detailed`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/data_manager/scheduler.py::_maybe_collect_resource_metrics`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::monitor_local_json` |
-| 215 | `_parse_free_m(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target` |
-| 245 | `_parse_loadavg(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target` |
-| 253 | `_parse_df_h(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target` |
-| 281 | `_compute_cpu_percent(loadavg, cpu_count)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host`<br>`src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_target` |
+| 215 | `_parse_free_m(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
+| 245 | `_parse_loadavg(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
+| 253 | `_parse_df_h(text)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
+| 281 | `_compute_cpu_percent(loadavg, cpu_count)` | — | `src/shop_bot/data_manager/resource_monitor.py::get_remote_metrics_for_host` |
 | 294 | `get_remote_metrics_for_host(host_name)` | Собрать базовые метрики по SSH для хоста из xui_hosts. | `src/shop_bot/bot/admin_handlers.py::admin_monitor_host`<br>`src/shop_bot/bot/admin_handlers.py::admin_monitor_local`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/data_manager/scheduler.py::_maybe_collect_resource_metrics`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::monitor_host_json` |
-| 419 | `get_remote_metrics_for_target(target_name)` | — | `src/shop_bot/bot/admin_handlers.py::admin_monitor_target`<br>`src/shop_bot/bot/admin_handlers.py::get_admin_router`<br>`src/shop_bot/webhook_server/app.py::create_webhook_app`<br>`src/shop_bot/webhook_server/app.py::monitor_target_json` |
 
 ## modules/ramadan_tracker/panel_routes.py
 

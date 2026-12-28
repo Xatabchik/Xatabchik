@@ -27,7 +27,7 @@ HTTP-клиент панели: `src/shop_bot/modules/remnawave_api.py` (фун�
 ### Основные возможности
 - ✅ Управление несколькими VPN-серверами
 - ✅ Интеграция с Remnawave API (мультитенантность через Squad UUID)
-- ✅ SSH-мониторинг (speedtest и ресурсы)
+- ✅ Мониторинг ресурсов хостов по SSH
 - ✅ Привязка тарифов к конкретным серверам
 - ✅ Автоматическое создание ключей на выбранном сервере
 
@@ -72,7 +72,7 @@ HTTP-клиент панели: `src/shop_bot/modules/remnawave_api.py` (фун�
 │  │         Внешний Remnawave Server               │  │
 │  │  API: https://panel.example.com/api/v1/        │  │
 │  │  Squad UUID: организует мультитенантность      │  │
-│  │  SSH: speedtest и мониторинг ресурсов          │  │
+│  │  SSH: мониторинг ресурсов                      │  │
 │  └──────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -103,8 +103,7 @@ CREATE TABLE IF NOT EXISTS xui_hosts (
     sort_order INTEGER DEFAULT 0,
     metadata TEXT,
     created_at TEXT,
-    updated_at TEXT,
-    speedtest_last_run TEXT
+    updated_at TEXT
 )
 ```
 
@@ -129,7 +128,6 @@ CREATE TABLE IF NOT EXISTS xui_hosts (
 | `metadata` | TEXT | Дополнительные метаданные (JSON) |
 | `created_at` | TEXT | Дата создания (ISO 8601) |
 | `updated_at` | TEXT | Дата последнего обновления |
-| `speedtest_last_run` | TEXT | Дата последнего speedtest |
 | `lte_default_limit_bytes` | INTEGER | Базовый LTE-лимит хоста (0/NULL — не задан). Наследуется тарифами с `plans.lte_limit_bytes = 0` |
 
 LTE-пакеты хоста лежат в `traffic_packages` (`pool='lte'`, `plan_id=0`, `host_name=<хост>`) и общие для тарифов хоста без собственных LTE-пакетов; правило разрешения «override тарифа → хост → ничего» описано в [TARIFFS_GUIDE.md](TARIFFS_GUIDE.md#lte-параметры-хоста-и-наследование). `update_host_name` переносит `host_name` пакетов хоста вместе с тарифами и ключами, `delete_host` удаляет пакеты хоста.
@@ -371,7 +369,7 @@ def update_host_ssh_settings(
     ssh_key_path: str = None,
 ) -> None:
     """
-    Обновить SSH настройки для хоста (для speedtest и мониторинга).
+    Обновить SSH-настройки для мониторинга хоста.
     
     Args:
         host_name: Имя хоста
@@ -550,37 +548,9 @@ def get_all_hosts() -> list[dict]:
 
 ## 🖥️ SSH и мониторинг
 
-### Speedtest через SSH
+`resource_monitor.get_remote_metrics_for_host(host_name)` берёт параметры SSH из `xui_hosts` и собирает данные о загрузке CPU, использовании памяти и диска, сетевом трафике и времени работы сервера.
 
-Бот может запускать speedtest на удаленном сервере через SSH и сохранять результаты.
-
-**Таблица `speedtest_results`:**
-
-```sql
-CREATE TABLE IF NOT EXISTS speedtest_results (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    host_name TEXT NOT NULL,
-    timestamp TEXT NOT NULL,
-    download_speed REAL,
-    upload_speed REAL,
-    ping REAL,
-    metadata TEXT
-)
-```
-
-**Файл:** `src/shop_bot/data_manager/speedtest_runner.py`
-
-### Мониторинг ресурсов
-
-**Файл:** `src/shop_bot/data_manager/resource_monitor.py`
-
-Мониторит:
-- CPU использование
-- RAM использование
-- Disk использование
-- Network трафик
-
-через SSH подключение к серверу.
+`ssh_monitor.connect` сверяет ключ сервера с записью в `ssh_known_hosts` для пары `ssh_host` и `ssh_port`. Если записи нет или ключ отличается, соединение отклоняется. Пароль и приватный ключ пользователя (`ssh_key_path`) не заменяют эту проверку.
 
 ---
 
@@ -744,7 +714,7 @@ def update_host_remnawave_route():
         flash(f"Ошибка: {e}", "danger")
     return redirect(url_for("settings_page"))
 
-@app.route("/update-host-ssh", methods=["POST"])
+@app.route("/admin/hosts/ssh/update", methods=["POST"])
 @requires_auth
 def update_host_ssh_route():
     """Обновить SSH настройки хоста."""
@@ -1177,9 +1147,9 @@ database.delete_host("server-eu-1")
 
 ### Проблема: SSH мониторинг не работает
 
-**Причина:** Не настроены SSH параметры или неверный пароль/ключ.
+**Причина:** Не настроены параметры SSH, неверны учётные данные или не удалось подтвердить ключ сервера. При ошибках `unknown SSH host key` и `SSH host key mismatch` проверьте адрес и порт хоста. Смена пароля не исправит несовпадение ключа сервера.
 
-**Решение:**
+**Пример исправления параметров подключения:**
 ```python
 database.update_host_ssh_settings(
     host_name="server-eu-1",
@@ -1220,24 +1190,19 @@ def get_host_statistics():
 ### Мониторинг доступности хостов
 
 ```python
-from src.shop_bot.data_manager import resource_monitor
+from src.shop_bot.data_manager import database, resource_monitor
 
-async def check_all_hosts_health():
+def check_all_hosts_health():
     """Проверить состояние всех хостов."""
     hosts = database.get_all_hosts()
     for host in hosts:
         if not host.get('ssh_host'):
             continue
-        try:
-            stats = await resource_monitor.get_system_stats(
-                ssh_host=host['ssh_host'],
-                ssh_port=host['ssh_port'],
-                ssh_user=host['ssh_user'],
-                ssh_password=host['ssh_password']
-            )
-            print(f"✅ {host['host_name']}: CPU {stats['cpu']}%, RAM {stats['ram']}%")
-        except Exception as e:
-            print(f"❌ {host['host_name']}: {e}")
+        stats = resource_monitor.get_remote_metrics_for_host(host['host_name'])
+        if stats['ok']:
+            print(f"✅ {host['host_name']}: CPU {stats['cpu_percent']}%, RAM {stats['mem_percent']}%")
+        else:
+            print(f"❌ {host['host_name']}: {stats['error']}")
 ```
 
 ---
@@ -1247,7 +1212,7 @@ async def check_all_hosts_health():
 Система управления хостами обеспечивает:
 - ✅ Гибкую конфигурацию множества VPN-серверов
 - ✅ Интеграцию с Remnawave API (включая мультитенантность)
-- ✅ SSH мониторинг и speedtest
+- ✅ Мониторинг ресурсов по SSH
 - ✅ Привязку тарифов и ключей к конкретным серверам
 - ✅ Удобные интерфейсы управления (Telegram бот + web панель)
 
