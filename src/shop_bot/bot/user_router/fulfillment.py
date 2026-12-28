@@ -40,6 +40,7 @@ from shop_bot.config import get_purchase_success_text
 from shop_bot.contests import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
+from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 
 __all__ = [
@@ -321,6 +322,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             if not claim_processed_payment(payment_id):
                 logger.info(f"process_successful_payment: duplicate payment ignored: {payment_id}")
                 log_payment_stage("claim_duplicate", payment_id, metadata.get("yookassa_payment_id"))
+                if action in ("new", "gift") and database.payment_fulfillment_claimed(f"refund:{payment_id}"):
+                    return False
                 return True
         except Exception as e:
             logger.error(f"process_successful_payment: idempotency check failed for {payment_id}: {e}", exc_info=True)
@@ -925,12 +928,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         price = float(metadata.get('price'))
         result = None
 
-        if action == "new":
-            try:
-                candidate_email = rw_repo.generate_key_email_for_user(user_id)
-            except Exception:
-                candidate_email = f"{user_id}-{int(time.time())}@bot.local"
-        elif action == "gift":
+        if action == "gift":
             # Генерируем временный email для подарка (он будет использован, пока подарок не активирован)
             # uuid уже импортирован на уровне модуля (см. верх файла) — НЕ импортируем повторно здесь:
             # локальный `import uuid` делает имя `uuid` локальным для ВСЕЙ функции
@@ -938,8 +936,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             # падали с UnboundLocalError на uuid.uuid4().
             gift_code = str(uuid.uuid4())[:12]
             candidate_email = f"gift-{gift_code}@bot.local"
-        else:
-
+        elif action != "new":
             existing_key = rw_repo.get_key_by_id(key_id)
             if not existing_key or not existing_key.get('key_email'):
                 await _abort_key_fulfillment(
@@ -1075,22 +1072,29 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 expiry_timestamp_ms = None
 
         try:
-            result = await remnawave_api.create_or_update_key_on_host(
+            options = dict(
                 host_name=host_name,
-                email=candidate_email,
                 days_to_add=int(days_to_add),
                 expiry_timestamp_ms=expiry_timestamp_ms,
                 traffic_limit_bytes=traffic_limit_bytes,
                 traffic_limit_strategy=traffic_limit_strategy,
                 hwid_device_limit=hwid_device_limit,
                 plan_id=plan_id_int,
-                raise_on_error=True,
                 payment_id=payment_id,
             )
+            if action == "new":
+                result = await rw_repo.create_numbered_key_on_host(user_id, **options)
+            else:
+                result = await remnawave_api.create_or_update_key_on_host(
+                    email=candidate_email, create_only=action == "gift", raise_on_error=True, **options,
+                )
         except Exception as exc:
             action_label = _format_key_action_label(action, price=price, key_id=key_id)
             await _abort_key_fulfillment(
                 bot,
+                # При потере ответа POST мог примениться. Повтор вебхука не
+                # должен зарезервировать ещё один номер для того же платежа.
+                keep_claim=action in ("new", "gift") and isinstance(exc, remnawave_api.RemnawaveAmbiguousError),
                 payment_id=payment_id,
                 user_id=user_id,
                 price=price,
@@ -1133,6 +1137,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                     payment_method=payment_method,
                     action_label=_format_key_action_label(action, price=price, key_id=0),
                     exc=RuntimeError("failed to persist key after Remnawave create"),
+                    keep_claim=True,
                     factory_bot_id=factory_bot_id,
                     processing_message=processing_message,
                     fail_text="❌ Не удалось сохранить ключ. Попробуйте позже.",
@@ -1224,6 +1229,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                                 payment_method=payment_method,
                                 action_label=_format_key_action_label(action, price=price, key_id=key_id),
                                 exc=RuntimeError("failed to create gift record"),
+                                keep_claim=True,
                                 factory_bot_id=factory_bot_id,
                                 processing_message=processing_message,
                                 fail_text="❌ Не удалось создать запись о подарке.",
@@ -1238,6 +1244,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                             payment_method=payment_method,
                             action_label=_format_key_action_label(action, price=price, key_id=0),
                             exc=RuntimeError("failed to persist gift key"),
+                            keep_claim=True,
                             factory_bot_id=factory_bot_id,
                             processing_message=processing_message,
                             fail_text="❌ Не удалось сохранить ключ подарка.",
@@ -1257,6 +1264,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                         factory_bot_id=factory_bot_id,
                         processing_message=processing_message,
                         fail_text="❌ Ошибка при создании подарка.",
+                        keep_claim=True,
                     )
                     return False
             else:
@@ -1518,8 +1526,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             connection_string = None
             new_expiry_date = None
         
-        all_user_keys = get_user_keys(user_id)
-        key_number = next((i + 1 for i, key in enumerate(all_user_keys) if key['key_id'] == key_id), len(all_user_keys))
+        issued_key = rw_repo.get_key_by_id(key_id) or {"key_id": key_id}
 
         # Получаем информацию о подарке для этого ключа, если это подарок
         if action == 'gift':
@@ -1530,7 +1537,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
 
         final_text = get_purchase_success_text(
             action="extend" if action == "extend" else "new",
-            key_number=key_number,
+            key_number=display_key_number(issued_key),
             expiry_date=new_expiry_date or datetime.now(),
             connection_string=connection_string or ""
         )
@@ -1579,6 +1586,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                     factory_bot_id=factory_bot_id,
                     processing_message=processing_message,
                     fail_text="❌ Ошибка при выдаче ключа.",
+                    keep_claim=action in ("new", "gift") and bool(result),
                 )
             except Exception:
                 await _deliver_to_user(

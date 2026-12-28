@@ -16,6 +16,7 @@ from shop_bot.data_manager.remnawave_repository import (
     get_key_by_id,
 )
 import shop_bot.data_manager.remnawave_repository as rw_repo
+from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 from shop_bot.data_manager.database import (
     format_next_traffic_reset_display,
@@ -444,20 +445,8 @@ def _process_key_data(key: dict) -> dict:
     percent = max(0, min(100, percent))
     percent_str = f"{percent:.1f}%"
     
-    # 4. Display Name (prefer user-set name, fall back to email/uuid)
-    key_name = key.get('user_key_name') or key.get('name')
-    if not key_name:
-        # User requested: Key #email_username (sannilo@bot.local -> Ключ #sannilo)
-        email = key.get('email') or key.get('key_email') or ""
-        if email.endswith("@bot.local"):
-            email = email[:-10]
-        
-        if email:
-            key_name = f"Ключ #{email}"
-        elif key.get('short_uuid'):
-            key_name = f"Ключ #{key.get('short_uuid')}"
-        else:
-            key_name = f"Ключ #{key.get('key_id')}"
+    # 4. Название пользователя либо стабильный номер, независимо от порядка карточек.
+    key_name = key.get('user_key_name') or key.get('name') or f"Ключ #{display_key_number(key)}"
         
     # 5. Subscription URL
     sub_url = key.get('subscription_url') or key.get('key') or ""

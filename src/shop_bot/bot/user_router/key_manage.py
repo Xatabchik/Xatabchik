@@ -267,8 +267,6 @@ def register_key_manage(user_router: Router) -> None:
             
             if details and details.get('connection_string'):
                 connection_string = details['connection_string']
-                all_user_keys = get_user_keys(user_id)
-                key_number = next((i + 1 for i, key in enumerate(all_user_keys) if key['key_id'] == key_id), 0)
                 
                 user_payload = details.get('user') if isinstance(details, dict) else None
                 devices_connected = await _get_connected_devices_count(key_data, user_payload)
@@ -279,7 +277,6 @@ def register_key_manage(user_router: Router) -> None:
                 
                 final_text = get_key_info_text(
                     key_data,
-                    key_number,
                     devices_connected=devices_connected,
                     plan_group=plan_group,
                     plan_name=plan_name,
@@ -342,8 +339,6 @@ def register_key_manage(user_router: Router) -> None:
             
             if details and details.get('connection_string'):
                 connection_string = details['connection_string']
-                all_user_keys = get_user_keys(user_id)
-                key_number = next((i + 1 for i, key in enumerate(all_user_keys) if key['key_id'] == key_id), 0)
                 
                 user_payload = details.get('user') if isinstance(details, dict) else None
                 devices_connected = await _get_connected_devices_count(key_data, user_payload)
@@ -354,7 +349,6 @@ def register_key_manage(user_router: Router) -> None:
                 
                 final_text = get_key_info_text(
                     key_data,
-                    key_number,
                     devices_connected=devices_connected,
                     plan_group=plan_group,
                     plan_name=plan_name,
@@ -405,8 +399,6 @@ def register_key_manage(user_router: Router) -> None:
             
             if details and details.get('connection_string'):
                 connection_string = details['connection_string']
-                all_user_keys = get_user_keys(user_id)
-                key_number = next((i + 1 for i, key in enumerate(all_user_keys) if key['key_id'] == key_id), 0)
                 
                 user_payload = details.get('user') if isinstance(details, dict) else None
                 devices_connected = await _get_connected_devices_count(key_data, user_payload)
@@ -417,7 +409,6 @@ def register_key_manage(user_router: Router) -> None:
                 
                 final_text = get_key_info_text(
                     key_data,
-                    key_number,
                     devices_connected=devices_connected,
                     plan_group=plan_group,
                     plan_name=plan_name,

@@ -187,6 +187,8 @@ def test_key_purchase_is_paid_only_after_the_key_exists(temp_db, monkeypatch):
 
     bot = _fake_bot(monkeypatch, panel_result=_panel_ok("keypaid"))
     assert asyncio.run(process_successful_payment(bot, meta)) is True
+    assert asyncio.run(process_successful_payment(bot, meta)) is True
+    assert database.get_next_key_number(OWNER_ID) == 2
 
     keys = database.get_user_keys(OWNER_ID)
     assert len(keys) == 1, keys
@@ -196,6 +198,28 @@ def test_key_purchase_is_paid_only_after_the_key_exists(temp_db, monkeypatch):
     assert data.get("paid") is True, data
     assert data.get("message") == "Оплата успешно подтверждена"
     assert "processing" not in data
+
+
+def test_lost_create_response_does_not_issue_a_second_key(temp_db, monkeypatch):
+    from shop_bot.bot.user_router.fulfillment import process_successful_payment
+    from shop_bot.modules import remnawave_api
+
+    token, _, plan_id = _seed(temp_db)
+    pid = "aaaa0000-0000-0000-0000-000000000012"
+    meta = _key_purchase_meta(pid, plan_id)
+    _confirmed_invoice(temp_db, payment_id=pid, meta=meta, amount=100.0)
+    bot = _fake_bot(monkeypatch, panel_result=None)
+    attempts = []
+
+    async def lost_response(**kwargs):
+        attempts.append(kwargs["email"])
+        raise remnawave_api.RemnawaveAmbiguousError("timeout")
+
+    monkeypatch.setattr(remnawave_api, "create_or_update_key_on_host", lost_response)
+    for _ in range(2):
+        assert asyncio.run(process_successful_payment(bot, meta)) is False
+    assert attempts == [f"{OWNER_ID}-1@bot.local"]
+    assert _check({"payment_id": pid, "token": token})["paid"] is False
 
 
 def test_top_up_is_paid_only_after_balance_is_credited(temp_db, monkeypatch):

@@ -3512,7 +3512,6 @@ def create_webhook_app(bot_controller_instance):
             user_id = int(request.form.get('user_id'))
             host_name = (request.form.get('host_name') or '').strip()
             Remnawave_uuid = (request.form.get('Remnawave_client_uuid') or '').strip()
-            key_email = (request.form.get('key_email') or '').strip()
             expiry = request.form.get('expiry_date') or ''
             hwid_device_limit_raw = request.form.get('hwid_device_limit')
 
@@ -3524,12 +3523,6 @@ def create_webhook_app(bot_controller_instance):
         if not Remnawave_uuid:
             Remnawave_uuid = str(uuid.uuid4())
 
-        if not key_email:
-            try:
-                key_email = rw_repo.generate_key_email_for_user(user_id)
-            except Exception:
-                key_email = f"{user_id}-{int(time.time())}@bot.local"
-
         hwid_device_limit = None
         if hwid_device_limit_raw is not None and str(hwid_device_limit_raw).strip() != "":
             try:
@@ -3540,9 +3533,8 @@ def create_webhook_app(bot_controller_instance):
         result = None
         try:
             result = asyncio.run(
-                remnawave_api.create_or_update_key_on_host(
-                    host_name,
-                    key_email,
+                rw_repo.create_numbered_key_on_host(
+                    user_id, host_name,
                     expiry_timestamp_ms=expiry_ms or None,
                     hwid_device_limit=hwid_device_limit,
                 )
@@ -3667,15 +3659,9 @@ def create_webhook_app(bot_controller_instance):
         if mode == 'personal':
             try:
                 user_id = int(request.form.get('user_id'))
-                key_email = (request.form.get('key_email') or '').strip().lower()
             except Exception as e:
                 logger.error(f"create_key_ajax_route: неверные параметры персонального режима: {e}")
                 return jsonify({"ok": False, "error": "bad_request"}), 400
-            if not key_email:
-                try:
-                    key_email = rw_repo.generate_key_email_for_user(user_id)
-                except Exception:
-                    key_email = f"{user_id}-{int(time.time())}@bot.local"
             target_user = get_user(user_id)
             if not target_user:
                 return jsonify({"ok": False, "error": "user_not_found"}), 404
@@ -3684,9 +3670,8 @@ def create_webhook_app(bot_controller_instance):
                 expiry_ms = int((datetime.utcnow() + timedelta(days=days_total)).replace(tzinfo=timezone.utc).timestamp() * 1000)
 
             try:
-                result = asyncio.run(remnawave_api.create_or_update_key_on_host(
-                    host_name,
-                    key_email,
+                result = asyncio.run(rw_repo.create_numbered_key_on_host(
+                    user_id, host_name,
                     expiry_timestamp_ms=expiry_ms or None,
                     hwid_device_limit=hwid_device_limit,
                     traffic_limit_bytes=plan_traffic_limit,
@@ -3775,6 +3760,7 @@ def create_webhook_app(bot_controller_instance):
                 result = asyncio.run(remnawave_api.create_or_update_key_on_host(
                     host_name,
                     candidate_email,
+                    create_only=True,
                     expiry_timestamp_ms=expiry_ms or None,
                     description=comment or 'Gift key (created via admin panel)',
                     tag='user_gift',
@@ -3862,7 +3848,8 @@ def create_webhook_app(bot_controller_instance):
         except Exception:
             return jsonify({"ok": False, "error": "invalid user_id"}), 400
         try:
-            candidate_email = rw_repo.generate_key_email_for_user(user_id)
+            # GET не расходует номер; POST игнорирует устаревший адрес формы.
+            candidate_email = f"{user_id}-{rw_repo.get_next_key_number(user_id)}@bot.local"
             return jsonify({"ok": True, "email": candidate_email})
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500

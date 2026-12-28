@@ -306,20 +306,22 @@ async def _abort_key_fulfillment(
     factory_bot_id: int = 0,
     processing_message=None,
     fail_text: str = "❌ Не удалось создать ключ.",
+    keep_claim: bool = False,
 ) -> bool:
     """Компенсирующая транзакция при сбое выдачи ключа после оплаты.
 
-    1) снимает idempotency-lock (webhook может ретраить),
+    1) разрешает повтор вебхука, если создание на панели не могло состояться,
     2) один раз возвращает средства (Balance / ReferralBalance / внешние → баланс),
     3) уведомляет пользователя и админов.
 
     Возвращает True, если refund реально зачислен (первичный вызов).
     """
-    try:
-        rw_repo.unclaim_processed_payment(payment_id)
-        rw_repo.reset_pending_transaction(payment_id)
-    except Exception:
-        pass
+    if not keep_claim:
+        try:
+            rw_repo.unclaim_processed_payment(payment_id)
+            rw_repo.reset_pending_transaction(payment_id)
+        except Exception:
+            pass
 
     did_refund = False
     if price and float(price) > 0:

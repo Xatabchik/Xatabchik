@@ -205,7 +205,6 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
     database.activate_user_gift (условный UPDATE + проверка rowcount).
     """
     from shop_bot.data_manager import database
-    from shop_bot.data_manager import remnawave_repository as rw_repo
 
     try:
         gift = database.get_gift_by_code(gift_code)
@@ -235,13 +234,6 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
             if fresh.get("is_activated") and int(fresh.get("activated_by_user_id") or 0) == int(user_id):
                 return {"ok": True, "status": "already_activated", "message": "Подарок уже активирован на ваш аккаунт."}
             return {"ok": False, "status": "already_activated" if fresh.get("is_activated") else "error", "message": "Не удалось активировать подарок"}
-
-        # Переназначаем ключ активирующему пользователю (используем существующий сервис,
-        # не создаём новый ключ).
-        key_id = gift.get("key_id")
-        if key_id:
-            new_email = rw_repo.generate_key_email_for_user(user_id)
-            rw_repo.update_key(key_id, user_id=user_id, email=new_email, tag="")
 
         # Привязываем реферала от дарителя (если применимо) — используя существующую
         # бизнес-логику/условия (см. set_referred_by_from_gift).

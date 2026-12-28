@@ -5,7 +5,6 @@
 """
 
 import uuid
-import time
 from aiogram import (
     Router,
     F,
@@ -70,28 +69,20 @@ def register_gift_catcher(user_router: Router) -> None:
             recipient_user = get_user_by_username(text)
         except Exception:
             recipient_user = None
-        recipient_email = None
-        if recipient_user and recipient_user.get("telegram_id"):
-            try:
-                recipient_id = int(recipient_user["telegram_id"])
-            except Exception:
-                recipient_id = None
-            if recipient_id:
-                try:
-                    recipient_email = rw_repo.generate_key_email_for_user(recipient_id)
-                except Exception:
-                    recipient_email = f"{recipient_id}-{int(time.time())}@bot.local"
-        if not recipient_email:
-            recipient_email = f"gift-{uuid.uuid4().hex[:8]}@bot.local"
-        
+        recipient_id = (recipient_user or {}).get("telegram_id")
         try:
-            result = await remnawave_api.create_or_update_key_on_host(
+            options = dict(
                 host_name=host_name,
-                email=recipient_email,
                 days_to_add=int(days_to_add),
                 description=f"Gift for @{text} from {message.from_user.id}",
-                raise_on_error=True,
             )
+            if recipient_id:
+                result = await rw_repo.create_numbered_key_on_host(recipient_id, **options)
+            else:
+                result = await remnawave_api.create_or_update_key_on_host(
+                    email=f"gift-{uuid.uuid4().hex[:8]}@bot.local",
+                    create_only=True, raise_on_error=True, **options,
+                )
         except Exception as exc:
             try:
                 price = float(pending.get("price") or 0.0)

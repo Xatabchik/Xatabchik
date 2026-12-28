@@ -9,6 +9,7 @@ import logging
 import json
 from typing import Any
 
+from shop_bot.key_numbers import parse_numbered_key
 from ._core import _UNSET
 
 __all__ = (
@@ -50,6 +51,10 @@ __all__ = (
     "get_key_by_email",
     "update_key_info",
     "get_next_key_number",
+    "reserve_next_key_number",
+    "_reserve_key_number",
+    "_observe_key_numbers",
+    "observe_panel_key_numbers",
     "set_key_auto_renew",
     "set_all_keys_auto_renew_for_user",
     "get_keys_for_auto_renew",
@@ -548,8 +553,11 @@ def add_new_key(
                     description,
                 ),
             )
+            key_id = cursor.lastrowid
+            # Импорт и восстановление из панели могут миновать резервирование.
+            _observe_key_numbers(cursor, (email_normalized,))
             conn.commit()
-            return cursor.lastrowid
+            return key_id
     except sqlite3.IntegrityError as e:
         logging.error(
             "Failed to add new key for user %s due to integrity error: %s",
@@ -577,8 +585,11 @@ def _apply_key_updates(key_id: int, updates: dict[str, Any]) -> bool:
                 f"UPDATE vpn_keys SET {columns} WHERE key_id = ?",
                 tuple(values),
             )
+            changed = cursor.rowcount > 0
+            if changed and "email" in updates:
+                _observe_key_numbers(cursor, (updates["email"],))
             conn.commit()
-            return cursor.rowcount > 0
+            return changed
     except sqlite3.Error as e:
         logging.error("Failed to update key %s: %s", key_id, e)
         return False
@@ -978,8 +989,55 @@ def update_key_info(key_id: int, new_remnawave_uuid: str, new_expiry_ms: int, **
     )
 
 
+def _observe_key_numbers(cursor: sqlite3.Cursor, names) -> None:
+    """Поднять границы при импорте, никогда не понижать уже выданные номера."""
+    maxima = {}
+    for name in names:
+        parsed = parse_numbered_key(name)
+        if parsed:
+            uid, number = parsed
+            maxima[uid] = max(maxima.get(uid, 0), number)
+    if maxima:
+        cursor.executemany("""
+            INSERT INTO vpn_key_counters(user_id, last_key_number) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET last_key_number = excluded.last_key_number
+            WHERE excluded.last_key_number > vpn_key_counters.last_key_number
+        """, maxima.items())
+
+
+def observe_panel_key_numbers(names) -> None:
+    with sqlite3.connect(DB_FILE) as conn:
+        _observe_key_numbers(conn.cursor(), names)
+
+
+def _reserve_key_number(cursor: sqlite3.Cursor, user_id: int) -> int:
+    """Участвует в транзакции вызывающего кода (в т.ч. при активации подарка)."""
+    uid = int(user_id)
+    if uid <= 0:
+        raise ValueError("user_id must be positive")
+    row = cursor.execute("""
+        INSERT INTO vpn_key_counters(user_id, last_key_number) VALUES (?, 1)
+        ON CONFLICT(user_id) DO UPDATE SET last_key_number = last_key_number + 1
+        RETURNING last_key_number
+    """, (uid,)).fetchone()
+    return row[0]
+
+
+def reserve_next_key_number(user_id: int) -> int:
+    with sqlite3.connect(DB_FILE) as conn:
+        return _reserve_key_number(conn.cursor(), user_id)
+
+
 def get_next_key_number(user_id: int) -> int:
-    return len(get_user_keys(user_id)) + 1
+    """Только предпросмотр. При выдаче номер резервируется заново, атомарно."""
+    uid = int(user_id)
+    if uid <= 0:
+        raise ValueError("user_id must be positive")
+    with sqlite3.connect(DB_FILE) as conn:
+        row = conn.execute(
+            "SELECT last_key_number FROM vpn_key_counters WHERE user_id = ?", (uid,)
+        ).fetchone()
+        return row[0] + 1 if row else 1
 
 
 def set_key_auto_renew(key_id: int, enabled: bool) -> bool:

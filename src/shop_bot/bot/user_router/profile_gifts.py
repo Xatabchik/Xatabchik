@@ -266,7 +266,6 @@ def register_profile_gifts(user_router: Router) -> None:
             # Выводим ключ как обычно
             gift_text = get_key_info_text(
                 key_data,
-                key_number=1,
                 devices_connected=devices_connected,
                 plan_group=plan_group,
                 plan_name=plan_name,

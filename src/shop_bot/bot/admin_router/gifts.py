@@ -5,7 +5,6 @@
 """
 
 import logging
-import time
 import html as html_escape
 
 from aiogram import Router, F, types
@@ -21,7 +20,7 @@ from shop_bot.data_manager.remnawave_repository import (
     is_admin,
 )
 
-from shop_bot.modules.remnawave_api import create_or_update_key_on_host
+from shop_bot.key_numbers import display_key_number
 
 
 # Этот модуль ничего не отдаёт соседям: всё, что в нём есть, кроме
@@ -169,13 +168,7 @@ def register_gifts(admin_router: Router) -> None:
 
         user = get_user(user_id) or {}
         try:
-            generated_email = rw_repo.generate_key_email_for_user(user_id)
-        except Exception:
-            generated_email = f"{user_id}-{int(time.time())}@bot.local"
-
-
-        try:
-            host_resp = await create_or_update_key_on_host(host_name, generated_email, days_to_add=days)
+            host_resp = await rw_repo.create_numbered_key_on_host(user_id, host_name, days_to_add=days)
         except Exception as e:
             host_resp = None
             logging.error(f"Gift flow: failed to create client on host '{host_name}' for user {user_id}: {e}")
@@ -200,12 +193,12 @@ def register_gifts(admin_router: Router) -> None:
             user_part = f"{user_id} (@{username_readable})" if username_readable else f"{user_id}"
             text_admin = (
                 f"✅ 🎁 Подарочный ключ #{key_id} выдан пользователю {user_part} (сервер: {host_name}, {days} дн.)\n"
-                f"Email: {generated_email}"
+                f"Email: {host_resp['email']}"
             )
             await message.answer(text_admin)
             try:
                 notify_text = (
-                    f"🎁 Администратор выдал вам подарочный ключ #{key_id}\n"
+                    f"🎁 Администратор выдал вам подарочный ключ #{display_key_number(host_resp)}\n"
                     f"Сервер: {host_name}\n"
                     f"Срок: {days} дн.\n"
                 )

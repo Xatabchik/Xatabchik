@@ -56,34 +56,14 @@ async def _activate_gift_directly(
         if key_id:
             key_data = rw_repo.get_key_by_id(key_id)
             if key_data:
-                # Переассоциируем ключ на нового пользователя
-                try:
-                    # Генерируем новый email для пользователя
-                    new_email = rw_repo.generate_key_email_for_user(user_id)
-                    
-                    # Обновляем ключ в БД
-                    rw_repo.update_key(
-                        key_id,
-                        user_id=user_id,
-                        email=new_email,
-                        tag="",  # Убираем тег "user_gift" чтобы ключ появился в списке ключей
-                    )
-                    
-                    success_msg = (
-                        "🎁 <b>Подарок успешно активирован!</b>\n\n"
-                        f"✅ Ключ добавлен в ваш профиль\n"
-                        f"🖥️ Сервер: {key_data.get('host_name', 'Unknown')}\n"
-                        f"📅 Истекает: {key_data.get('expiry_date', 'Unknown')}"
-                    )
-                    await message.answer(success_msg, reply_markup=keyboards.main_reply_keyboard)
-                    await show_main_menu(message)
-                    
-                except Exception as e:
-                    logger.error(f"Error reassigning gift key {key_id} to user {user_id}: {e}")
-                    await message.answer(
-                        "⚠️ Подарок активирован, но произошла ошибка при привязке ключа. Свяжитесь с поддержкой.",
-                        reply_markup=keyboards.main_reply_keyboard
-                    )
+                success_msg = (
+                    "🎁 <b>Подарок успешно активирован!</b>\n\n"
+                    f"✅ Ключ добавлен в ваш профиль\n"
+                    f"🖥️ Сервер: {key_data.get('host_name', 'Unknown')}\n"
+                    f"📅 Истекает: {key_data.get('expiry_date', 'Unknown')}"
+                )
+                await message.answer(success_msg, reply_markup=keyboards.main_reply_keyboard)
+                await show_main_menu(message)
             else:
                 await message.answer(
                     "⚠️ Подарок активирован, но ключ не найден. Свяжитесь с поддержкой.",

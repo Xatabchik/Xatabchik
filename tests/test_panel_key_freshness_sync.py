@@ -353,6 +353,7 @@ def test_panel_expiry_past_grace_deletes_same_numeric_id(temp_db, monkeypatch):
 
     assert database.get_key_by_id(key_id) is None
     assert panel.deleted == [("alpha", "42")]
+    assert database.reserve_next_key_number(100001) == 2
 
 
 def test_renewal_between_snapshot_and_delete_keeps_the_key(temp_db, monkeypatch):

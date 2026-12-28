@@ -37,6 +37,10 @@ class RemnawaveAmbiguousError(RemnawaveAPIError):
     ambiguous = True
 
 
+class RemnawaveKeyConflict(RemnawaveAPIError):
+    """Email или username занят, новый ключ точно не создан. Можно выбрать другой номер."""
+
+
 # Remnawave backend-contract: enable/disable уже в нужном состоянии — HTTP 400.
 # A030 User already enabled, A029 User already disabled.
 _ALREADY_ENABLED = ("A030", "already enabled")
@@ -876,6 +880,7 @@ async def ensure_user(
     username: str | None = None,
     hwid_device_limit: int | None = None,
     extra_squad_uuids: list[str] | None = None,
+    create_only: bool = False,
 ) -> dict[str, Any]:
     if not email:
         raise RemnawaveAPIError("email is required for ensure_user")
@@ -891,13 +896,17 @@ async def ensure_user(
         # Панель может знать пользователя по username, но не по email (пустой/другой
         # email). POST тогда падает с A019 «User username already exists».
         current = await get_user_by_username(generated_username, host_name=host_name)
-        if current:
+        if current and not create_only:
             logger.info(
                 "Remnawave: %s не найден по email на '%s', найден по username '%s' — обновляю",
                 email,
                 host_name,
                 generated_username,
             )
+    if create_only and current:
+        if not (panel_user_ref_from_payload(current) or current.get("username") or current.get("email")):
+            raise RemnawaveAPIError("Remnawave API returned unexpected lookup payload")
+        raise RemnawaveKeyConflict(f"Remnawave: email {email} or username {generated_username} already exists")
     expire_iso = _to_iso(expire_at)
     traffic_limit_strategy = traffic_limit_strategy or "NO_RESET"
 
@@ -991,6 +1000,17 @@ async def ensure_user(
     try:
         response = await _request_for_host(host_name, method, path, json_payload=payload, expected_status=(200, 201))
     except RemnawaveAPIError as _exc:
+        if create_only:
+            # Между GET и POST номер могли занять. Только явный отказ позволяет
+            # пробовать новый номер: после таймаута пользователь уже мог появиться.
+            if _exc.ambiguous:
+                raise
+            detail = str(_exc)
+            if re.search(r"request failed:\s*(?:408|5\d\d)\b", detail):
+                raise RemnawaveAmbiguousError(detail) from _exc
+            if re.search(r"\bA019\b|\b(?:username|email) already exists\b", detail, re.IGNORECASE):
+                raise RemnawaveKeyConflict(detail) from _exc
+            raise
         # A019: username collision — user exists under a different email; find and PATCH instead.
         if method == "POST" and ("A019" in str(_exc) or "username already exists" in str(_exc).lower()):
             _uname = payload.get("username", "")
@@ -1027,11 +1047,22 @@ async def ensure_user(
             response = await _request_for_host(host_name, "PATCH", "/api/users", json_payload=_patch, expected_status=(200, 201))
         else:
             raise
-    data = response.json() or {}
+    try:
+        data = response.json() or {}
+    except ValueError as exc:
+        if create_only:
+            raise RemnawaveAmbiguousError("Remnawave API returned invalid JSON after POST") from exc
+        raise
     result = data.get("response") if isinstance(data, dict) else None
     if not result:
-        # PATCH уже мог примениться, поэтому исход неизвестен.
+        # POST/PATCH уже мог примениться, поэтому исход неизвестен.
         raise RemnawaveAmbiguousError("Remnawave API returned unexpected payload")
+    if create_only and (
+        not panel_user_ref_from_payload(result)
+        or result.get("username") not in (None, generated_username)
+        or result.get("email") not in (None, "", email)
+    ):
+        raise RemnawaveAmbiguousError("Remnawave API returned unexpected user after POST")
 
     action = "создан" if method == "POST" else "обновлён"
     logger.info(
@@ -2416,7 +2447,10 @@ async def _write_key_on_host(
     hwid_device_limit: int | None,
     payment_id: str | None,
     delta_on: bool,
+    create_only: bool = False,
 ) -> dict:
+    # Замок остаётся, но срок и журнал продлений не относятся к новой выдаче.
+    delta_on = delta_on and not create_only
     tracking_new = False
     if delta_on:
         lock_key = key_write_guard.make_lock_key(host_name, _normalize_email_for_remnawave(email))
@@ -2442,7 +2476,7 @@ async def _write_key_on_host(
         try:
             # На Remnawave 3.x by-email снят (всегда 404), поэтому после email нужен
             # lookup по username, как в ensure_user; иначе срок считается от «сейчас».
-            existing = await lookup_panel_user(None, email=email, host_name=host_name)
+            existing = None if create_only else await lookup_panel_user(None, email=email, host_name=host_name)
         except Exception:
             existing = None
         if isinstance(existing, dict):
@@ -2474,6 +2508,7 @@ async def _write_key_on_host(
             username=email.split('@')[0] if email else None,
             hwid_device_limit=hwid_device_limit,
             extra_squad_uuids=extra_squad_uuids or None,
+            create_only=create_only,
         )
     except RemnawaveAPIError as exc:
         # Однозначный отказ: PATCH не применялся, запись `started` больше не нужна.
@@ -2585,8 +2620,13 @@ async def create_or_update_key_on_host(
     include_lte_squad: bool | None = None,
     raise_on_error: bool = False,
     payment_id: str | None = None,
+    create_only: bool = False,
 ) -> dict | None:
     """Legacy совместимость: создаёт/обновляет пользователя Remnawave и возвращает данные по ключу.
+
+    `create_only=True` запрещает обновление существующего пользователя. Только подтверждённая
+    коллизия даёт `RemnawaveKeyConflict` независимо от `raise_on_error`. При прочих ошибках
+    или пустом результате пробовать другой номер нельзя: POST мог уже примениться.
 
     Двухпуловая схема (host_squads): помимо базового `squad_uuid` хоста (legacy-поле на xui_hosts),
     пользователь также добавляется в активный сквад класса 'lte' этого хоста (если он настроен),
@@ -2654,9 +2694,9 @@ async def create_or_update_key_on_host(
                 # Оплаченное продление не обходит исчерпанный LTE-лимит: ключу в
                 # disabled_premium_squad сквад возвращает только планировщик (или докупка).
                 # Явный include_lte_squad=True эту проверку не проходит; по коду его никто не передаёт.
-                if want_lte and _lte_squad_blocked_by_exhausted_limit(host_name, email):
+                if want_lte and not create_only and _lte_squad_blocked_by_exhausted_limit(host_name, email):
                     want_lte = False
-            else:
+            elif not create_only:
                 want_lte = _lte_squad_wanted_for_existing_key(host_name, email)
 
         extra_squad_uuids: list[str] = []
@@ -2695,6 +2735,7 @@ async def create_or_update_key_on_host(
             hwid_device_limit=hwid_device_limit,
             payment_id=pid or None,
             delta_on=delta_on,
+            create_only=create_only,
         )
         if not use_lock:
             with key_write_guard.track_inflight():
@@ -2711,6 +2752,8 @@ async def create_or_update_key_on_host(
             # Синхронно: при отмене задачи await в finally снова бросил бы CancelledError.
             if lock.acquired:
                 key_write_guard.release_lock(lock.lock_key, lock.owner)
+    except RemnawaveKeyConflict:
+        raise
     except RemnawaveAPIError as exc:
         logger.error("Remnawave: ошибка create_or_update_key_on_host %s/%s: %s", host_name, email, exc)
         if raise_on_error:
