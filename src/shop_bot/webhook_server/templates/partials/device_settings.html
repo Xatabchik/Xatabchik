@@ -68,7 +68,7 @@
                  value="{{ (pkg.devices if devices else pkg.size_gb) if pkg else '' }}">
         </label>
         <label>{{ '₽ за 30 дней' if devices else 'Цена, ₽' }}
-          <input type="number" name="price" min="0.01" step="0.01" required class="form-control" value="{{ pkg.price if pkg else '' }}">
+          <input type="number" name="price" min="0.01" step="0.01" required class="form-control" value="{{ (pkg.price|string).removesuffix('.0') if pkg else '' }}">
         </label>
         {% if pkg %}
           <label>Статус
@@ -78,7 +78,7 @@
             </select>
           </label>
         {% endif %}
-        <button class="btn btn-outline-secondary" type="submit">
+        <button class="btn btn-primary" type="submit">
           {{ 'Сохранить' if pkg else 'Добавить пакет' }}
         </button>
       </form>

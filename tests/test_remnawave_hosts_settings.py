@@ -158,9 +158,14 @@ def test_host_cards_keep_host_and_plan_actions_separate(temp_db, monkeypatch):
     devices = card.split('data-pane="devices"', 1)[1].split('data-pane="lte"', 1)[0]
     assert 'name="host_name" value="Дом &amp; офис"' in devices and 'name="plan_id"' not in devices
     assert "Синхронизировать лимиты ключей" in devices
+    assert 'value="120"' in devices and 'value="120.0"' not in devices
     packages = card.split(f'data-pane="packages-{pid}"', 1)[1]
     assert f'name="plan_id" value="{pid}"' in packages and 'name="host_name"' not in packages
     assert 'name="pool" value="main"' in packages and 'name="pool" value="lte"' in packages
+    result = client.post("/add-traffic-package", data=dict(plan_id=pid, size_gb=7, price=60, pool="lte"),
+                         follow_redirects=True).get_data(as_text=True)
+    assert "Пакет трафика добавлен." in result
+    assert 'value="60"' in result
 
 
 def test_edit_daily_plan_does_not_require_or_substitute_months(temp_db, monkeypatch):
