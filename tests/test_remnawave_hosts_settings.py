@@ -162,9 +162,11 @@ def test_host_cards_keep_host_and_plan_actions_separate(temp_db, monkeypatch):
     packages = card.split(f'data-pane="packages-{pid}"', 1)[1]
     assert f'name="plan_id" value="{pid}"' in packages and 'name="host_name"' not in packages
     assert 'name="pool" value="main"' in packages and 'name="pool" value="lte"' in packages
-    result = client.post("/add-traffic-package", data=dict(plan_id=pid, size_gb=7, price=60, pool="lte"),
-                         follow_redirects=True).get_data(as_text=True)
-    assert "Пакет трафика добавлен." in result
+    response = client.post("/add-traffic-package", data=dict(plan_id=pid, size_gb=7, price=60, pool="lte"))
+    assert response.status_code in (302, 303)
+    with client.session_transaction() as session:
+        assert ("success", "Пакет трафика добавлен.") in session["_flashes"]
+    result = client.get(response.location).get_data(as_text=True)
     assert 'value="60"' in result
 
 
