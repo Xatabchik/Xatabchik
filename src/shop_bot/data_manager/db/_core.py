@@ -269,7 +269,7 @@ def update_settings_block(changes: dict[str, str]) -> None:
 def update_setting(key: str, value: str):
     try:
         update_settings_block({key: value})
-            logging.info(f"Setting '{key}' updated.")
+        logging.info(f"Setting '{key}' updated.")
     except sqlite3.Error as e:
         logging.error(f"Failed to update setting '{key}': {e}")
 
