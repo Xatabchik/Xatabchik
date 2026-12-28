@@ -2553,6 +2553,31 @@ body.website-cabinet .site-contest-ticket-stub img {
     object-fit: contain;
 }
 
+body.website-cabinet .site-contest-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+}
+
+body.website-cabinet .site-contest-tabs button {
+    min-height: 48px;
+    padding: 8px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    color: #fff;
+    font-size: calc(12px + 1px * var(--site-fluid));
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+body.website-cabinet .site-contest-tabs button.is-active {
+    background: #fff;
+    color: #0a0a0a;
+    border-color: #fff;
+}
+
 body.website-cabinet .site-contest-ticket-copy {
     display: flex;
     flex-direction: column;

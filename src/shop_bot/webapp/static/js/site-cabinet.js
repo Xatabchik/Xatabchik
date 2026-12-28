@@ -25,6 +25,8 @@
     let notificationItems = [];
     let hasActiveKeys = true;
     let contestPage = 0;
+    let contestTab = 'contest';
+    let contestPayload = null;
 
     function hashName() {
         return (window.location.hash || '').replace('#', '');
@@ -293,6 +295,49 @@
         card.append(line);
     }
 
+    function contestTabButton(id, label) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = contestTab === id ? 'is-active' : '';
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', contestTab === id ? 'true' : 'false');
+        button.textContent = label;
+        button.addEventListener('click', () => {
+            contestTab = id;
+            if (contestPayload) renderContest(contestPayload);
+        });
+        return button;
+    }
+
+    function renderContestPanel(contest) {
+        if (contestTab === 'conditions') {
+            const rules = contestCard('Условия');
+            contestLine(rules, contest.description || 'Условия пока не указаны.');
+            return rules;
+        }
+        if (contestTab === 'help') {
+            const help = contestCard('Как получить билеты');
+            const rules = contest.rules || [];
+            if (!rules.length && !contest.help_text) {
+                contestLine(help, 'Правила начисления билетов пока не указаны.');
+            }
+            rules.forEach((rule) => {
+                contestLine(help, rule.label + ' — +' + String(rule.count));
+            });
+            contestLine(help, contest.help_text || '');
+            return help;
+        }
+        const summary = contestCard(contest.title || 'Конкурс');
+        contestLine(summary, contest.status_text || '');
+        if (contest.status !== 'drawn') {
+            contestLine(summary, 'Билеты до: ' + (contest.ends_at || ''));
+            contestLine(summary, 'Розыгрыш: ' + (contest.draw_at || ''));
+        }
+        if (contest.prizes) contestLine(summary, 'Призы: ' + contest.prizes);
+        contestLine(summary, 'Ваши билеты: ' + String(contest.ticket_count || 0));
+        return summary;
+    }
+
     function renderContest(data) {
         const status = document.getElementById('site-contest-status');
         const body = document.getElementById('site-contest-body');
@@ -300,37 +345,21 @@
         body.replaceChildren();
         const contest = data && data.contest;
         if (!contest) {
+            contestPayload = null;
             status.textContent = 'Сейчас нет открытых конкурсов.';
             return;
         }
+        contestPayload = data;
         status.textContent = '';
-        const summary = contestCard(contest.title || 'Конкурс');
-        contestLine(summary, contest.status_text || '');
-        if (contest.status !== 'drawn') {
-            contestLine(summary, 'Билеты до: ' + (contest.ends_at || ''));
-            contestLine(summary, 'Розыгрыш: ' + (contest.draw_at || ''));
-        }
-        contestLine(summary, 'Ваши билеты: ' + String(contest.ticket_count || 0));
-        body.append(summary);
-
-        if (contest.description) {
-            const rules = contestCard('Условия конкурса');
-            contestLine(rules, contest.description);
-            body.append(rules);
-        }
-        if (contest.prizes) {
-            const prizes = contestCard('Призы');
-            contestLine(prizes, contest.prizes);
-            body.append(prizes);
-        }
-        if ((contest.rules || []).length || contest.help_text) {
-            const help = contestCard('Как получать билеты');
-            (contest.rules || []).forEach((rule) => {
-                contestLine(help, rule.label + ' — +' + String(rule.count));
-            });
-            contestLine(help, contest.help_text || '');
-            body.append(help);
-        }
+        const tabs = document.createElement('div');
+        tabs.className = 'site-contest-tabs';
+        tabs.setAttribute('role', 'tablist');
+        tabs.append(
+            contestTabButton('contest', 'Конкурс'),
+            contestTabButton('conditions', 'Условия'),
+            contestTabButton('help', 'Как получить билеты'),
+        );
+        body.append(tabs, renderContestPanel(contest));
 
         const tickets = contestCard('Мои билеты');
         const numbers = contest.tickets || [];
@@ -396,6 +425,7 @@
             }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error('contest');
+            contestPayload = data;
             renderContest(data);
         } catch (error) {
             status.textContent = 'Не удалось загрузить конкурс';
