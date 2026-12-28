@@ -227,6 +227,13 @@ def record_key(
     try:
         if existing:
             key_id = existing['key_id']
+            if (existing["user_id"] != user_id
+                    or _normalize_email(existing.get("email")) != email_normalized
+                    or (host_name_norm and existing.get("host_name") != host_name_norm)
+                    or (remnawave_user_uuid and existing.get("remnawave_user_uuid")
+                        and str(existing["remnawave_user_uuid"]) != remnawave_user_uuid)):
+                logger.error("Отменена запись ключа: несовпадение привязки key_id=%s", key_id)
+                return None
             database.update_key_fields(
                 key_id,
                 host_name=host_name_norm or existing.get('host_name'),
@@ -465,29 +472,25 @@ def delete_key_by_email(email: str) -> bool:
 
 
 def generate_key_email_for_user(user_id: int, *, domain: str = "bot.local") -> str:
-    """Generate a unique key email based on Telegram ID + key number."""
-    try:
-        uid = int(user_id)
-    except Exception:
-        raise ValueError("user_id must be int")
-    if uid <= 0:
-        raise ValueError("user_id must be positive")
-    try:
-        next_number = int(database.get_next_key_number(uid))
-    except Exception:
-        next_number = 1
-    if next_number < 1:
-        next_number = 1
+    """Зарезервировать номер до обращения к панели, даже если выдача сорвётся."""
+    uid = int(user_id)
+    return f"{uid}-{database.reserve_next_key_number(uid)}@{domain}"
 
-    number = next_number
-    for _ in range(1000):
-        candidate = f"{uid}-{number}@{domain}"
-        if not database.get_key_by_email(candidate):
-            return candidate
-        number += 1
 
-    return f"{uid}-{int(datetime.utcnow().timestamp())}@{domain}"
+async def create_numbered_key_on_host(user_id: int, host_name: str, **options) -> dict | None:
+    """Только новая выдача. Повторяем лишь при подтверждённом конфликте имён."""
+    import asyncio
+    from shop_bot.modules import remnawave_api
 
+    for attempt in range(5):
+        email = await asyncio.to_thread(generate_key_email_for_user, user_id)
+        try:
+            return await remnawave_api.create_or_update_key_on_host(
+                host_name=host_name, email=email, create_only=True, raise_on_error=True, **options,
+            )
+        except remnawave_api.RemnawaveKeyConflict:
+            if attempt == 4:
+                raise
 
 
 

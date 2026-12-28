@@ -29,6 +29,7 @@ class _Panel:
     def __init__(self):
         self.requests: list[tuple[str, str, dict]] = []
         self.lookups: list[str] = []
+        self.user_exists = True
 
     @property
     def squads(self) -> list[str]:
@@ -49,10 +50,14 @@ def panel(temp_db, monkeypatch):
     async def request(host_name, method, path, *, json_payload=None, params=None, expected_status=(200,)):
         state.requests.append((method, path, dict(json_payload or {})))
         body = {"uuid": "panel-uuid", "id": 1, "username": "u", "expireAt": future}
+        if method == "POST":
+            body.update(json_payload)
         return httpx.Response(200, json={"response": body})
 
     async def existing_user(*args, **kwargs):
         state.lookups.append("panel")
+        if not state.user_exists:
+            return None
         return {"uuid": "panel-uuid", "id": 1, "username": "u", "expireAt": future}
 
     monkeypatch.setattr(socket.socket, "connect", _no_network)
@@ -417,8 +422,10 @@ def test_paid_extend_after_access_was_restored_returns_squad(paid, panel):
 
 def test_paid_new_key_gets_lte_squad(paid, panel):
     database = paid
+    panel.user_exists = False
     _host(database)
     plan_id = _make_plan(database, HOST, "own", lte_gb=10)
 
     assert _pay(database, action="new", plan_id=plan_id, pid="lte-new-key") is True
+    assert [method for method, _, _ in panel.requests] == ["POST"]
     assert panel.squads == [BASE, LTE]

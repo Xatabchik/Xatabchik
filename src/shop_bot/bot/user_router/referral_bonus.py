@@ -8,6 +8,7 @@ from datetime import (
 )
 from aiogram import Bot
 from shop_bot.data_manager.remnawave_repository import (
+    create_numbered_key_on_host,
     get_setting,
     get_user,
     get_user_keys,
@@ -126,16 +127,16 @@ async def grant_referrer_day_bonus_for_trial(*, referred_user_id: int, bot: Bot)
     target_email = None
     if chosen:
         target_email = chosen.get("key_email") or chosen.get("email")
-    if not target_email:
-        target_email = f"tg{referrer_id_i}+trialref{int(now_utc.timestamp())}@ref.local"
-
     try:
-        result = await remnawave_api.create_or_update_key_on_host(
+        options = dict(
             host_name=str(bonus_host),
-            email=str(target_email),
             days_to_add=1,
             description="Бонус за активацию триала рефералом (+1 день)",
         )
+        if target_email:
+            result = await remnawave_api.create_or_update_key_on_host(email=target_email, **options)
+        else:
+            result = await create_numbered_key_on_host(referrer_id_i, **options)
     except Exception:
         result = None
 

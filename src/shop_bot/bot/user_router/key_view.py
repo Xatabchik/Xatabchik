@@ -19,8 +19,6 @@ from shop_bot.bot import keyboards
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
     get_user,
-    get_next_key_number,
-    get_user_keys,
     get_plan_by_id,
     get_all_hosts,
     set_trial_used,
@@ -31,6 +29,7 @@ from shop_bot.config import (
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
+from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 from shop_bot.data_manager.database import delete_key_by_id
 
@@ -91,11 +90,6 @@ def register_key_view(user_router: Router) -> None:
 
         try:
 
-            try:
-                candidate_email = rw_repo.generate_key_email_for_user(user_id)
-            except Exception:
-                candidate_email = f"{user_id}-{int(datetime.now().timestamp())}@bot.local"
-
             # --- Trial limits (optional) ---
             traffic_limit_bytes = None
             hwid_device_limit = None
@@ -118,14 +112,13 @@ def register_key_view(user_router: Router) -> None:
                 hwid_device_limit = None
 
             try:
-                result = await remnawave_api.create_or_update_key_on_host(
+                result = await rw_repo.create_numbered_key_on_host(
+                    user_id=user_id,
                     host_name=host_name,
-                    email=candidate_email,
                     days_to_add=int(get_setting("trial_duration_days")),
                     traffic_limit_bytes=traffic_limit_bytes,
                     traffic_limit_strategy='NO_RESET' if traffic_limit_bytes is not None else None,
                     hwid_device_limit=hwid_device_limit,
-                    raise_on_error=True,
                 )
             except Exception as exc:
                 await _handle_key_creation_failure(
@@ -185,7 +178,8 @@ def register_key_view(user_router: Router) -> None:
             
             await message.delete()
             new_expiry_date = datetime.fromtimestamp(result['expiry_timestamp_ms'] / 1000)
-            final_text = get_purchase_success_text("new", get_next_key_number(user_id) -1, new_expiry_date, result['connection_string'])
+            new_key = rw_repo.get_key_by_id(new_key_id) or {"key_id": new_key_id, "email": result.get("email")}
+            final_text = get_purchase_success_text("new", display_key_number(new_key), new_expiry_date, result['connection_string'])
             await message.answer(text=final_text, reply_markup=keyboards.create_key_info_keyboard(new_key_id, result.get('connection_string')))
 
         except Exception as e:
@@ -234,9 +228,6 @@ def register_key_view(user_router: Router) -> None:
             connection_string = details['connection_string']
             expiry_date = datetime.fromisoformat(key_data['expiry_date'])
             created_date = datetime.fromisoformat(key_data['created_date'])
-            
-            all_user_keys = get_user_keys(user_id)
-            key_number = next((i + 1 for i, key in enumerate(all_user_keys) if key['key_id'] == key_id_to_show), 0)
             
             user_payload = details.get('user') if isinstance(details, dict) else None
             devices_connected = await _get_connected_devices_count(key_data, user_payload)
@@ -318,7 +309,6 @@ def register_key_view(user_router: Router) -> None:
 
             final_text = get_key_info_text(
                 key_data,
-                key_number,
                 devices_connected=devices_connected,
                 plan_group=plan_group,
                 plan_name=plan_name,
@@ -504,8 +494,6 @@ def register_key_view(user_router: Router) -> None:
                     connection_string = details['connection_string']
                     expiry_date = datetime.fromisoformat(updated_key['expiry_date'])
                     created_date = datetime.fromisoformat(updated_key['created_date'])
-                    all_user_keys = get_user_keys(callback.from_user.id)
-                    key_number = next((i + 1 for i, k in enumerate(all_user_keys) if k['key_id'] == key_id), 0)
                     user_payload = details.get('user') if isinstance(details, dict) else None
                     devices_connected = await _get_connected_devices_count(updated_key, user_payload)
                     plan_group, plan_name, device_limit = _get_tariff_info_for_key(updated_key, user_payload)
@@ -516,7 +504,6 @@ def register_key_view(user_router: Router) -> None:
                     
                     final_text = get_key_info_text(
                         updated_key,
-                        key_number,
                         devices_connected=devices_connected,
                         plan_group=plan_group,
                         plan_name=plan_name,
@@ -638,16 +625,12 @@ def register_key_view(user_router: Router) -> None:
                         
                         plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
                         
-                        all_user_keys = get_user_keys(callback.from_user.id)
-                        key_number = next((i + 1 for i, k in enumerate(all_user_keys) if k['key_id'] == key_id), 0)
-                        
                         # Получаем информацию о подарке, если это подарок
                         gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
                         domain = (get_setting("domain") or "").strip()
                         
                         final_text = get_key_info_text(
                             key_data,
-                            key_number,
                             devices_connected=devices_connected,
                             plan_group=plan_group,
                             plan_name=plan_name,

@@ -200,10 +200,8 @@ async def process_successful_payment(bot: Bot, metadata: dict):
     if not claim_processed_payment(payment_id):
         return  # Дубликат, пропускаем
     
-    # 2. Генерация уникального email для ключа
-    if action == "new":
-        email = generate_key_email_for_user(user_id)  # 12345-1@bot.local
-    elif action == "extend":
+    # 2. При новой покупке номер резервируется непосредственно перед выдачей
+    if action == "extend":
         email = existing_key['key_email']
     elif action == "gift":
         email = f"gift-{uuid4().hex[:8]}@bot.local"
@@ -218,13 +216,18 @@ async def process_successful_payment(bot: Bot, metadata: dict):
     days_to_add = duration_days if duration_days else months * 30
     
     # 4. Создание ключа на VPN-хосте через Remnawave API
-    result = await remnawave_api.create_or_update_key_on_host(
+    options = dict(
         host_name=host_name,
-        email=email,
         days_to_add=days_to_add,
         traffic_limit_bytes=traffic_limit_bytes,
         hwid_device_limit=hwid_device_limit,
     )
+    if action == "new":
+        result = await create_numbered_key_on_host(user_id, **options)
+    else:
+        result = await remnawave_api.create_or_update_key_on_host(
+            email=email, create_only=(action == "gift"), **options,
+        )
     
     # 5. Сохранение ключа в БД
     origin_desc = _build_key_origin_meta(
@@ -246,10 +249,9 @@ async def process_successful_payment(bot: Bot, metadata: dict):
     # 6. Начисление реферального бонуса
     # 7. Обновление статистики пользователя
     # 8. Отправка уведомления пользователю
-}
 ```
 
-**Файл:** [src/shop_bot/bot/handlers.py](src/shop_bot/bot/handlers.py#L6318-L6850)
+**Файл:** [fulfillment.py](src/shop_bot/bot/user_router/fulfillment.py)
 
 ### 8. Сохранение в БД
 
@@ -519,28 +521,25 @@ delete_key_by_email(email)
 
 ### Основные функции
 
-#### `generate_key_email_for_user()`
-```python
-def generate_key_email_for_user(user_id: int, *, domain: str = "bot.local") -> str:
-    """Генерирует уникальный email для ключа пользователя.
-    
-    Формат: {user_id}-{key_number}@{domain}
-    Например: 12345-1@bot.local, 12345-2@bot.local
-    """
-    next_number = get_next_key_number(user_id)
-    
-    # Проверка уникальности
-    for attempt in range(1000):
-        candidate = f"{user_id}-{next_number}@{domain}"
-        if not get_key_by_email(candidate):
-            return candidate
-        next_number += 1
-    
-    # Fallback на timestamp
-    return f"{user_id}-{int(time.time())}@{domain}"
-```
+#### Нумерация и `create_numbered_key_on_host()`
 
-**Файл:** [src/shop_bot/data_manager/remnawave_repository.py](src/shop_bot/data_manager/remnawave_repository.py#L268-L291)
+`get_next_key_number()` — только предпросмотр. `generate_key_email_for_user()` резервирует номер
+для `{user_id}-{номер}@bot.local` одним UPSERT с `RETURNING` в `vpn_key_counters` (SQLite ≥ 3.35).
+Хранится один максимум на пользователя, независимо от удаления ключей и аккаунта. Пропуски допустимы.
+При выдаче `create_numbered_key_on_host()` пробует другой номер только при подтверждённом конфликте
+на панели (до пяти попыток); чужая запись не обновляется. Продление использует прежний адрес.
+
+Миграция учитывает адреса ключей и журнал продлений. Если есть пропуски в старых `key_id`,
+для существующих пользователей нижней границей служит общий счётчик `sqlite_sequence` таблицы
+`vpn_keys`. Поэтому первый новый номер может быть больше ожидаемого. Снимки панели и импорт
+только повышают максимум. Для удалённых до миграции данных без следов полная история неизвестна.
+При откате сохраняйте таблицу счётчиков и не запускайте старый генератор параллельно с новым.
+
+У активированного подарка `vpn_keys.key_number` хранит номер получателя, не меняя адрес на панели.
+Для остальных ключей интерфейс берёт номер из адреса, для нестандартных адресов — `key_id`.
+Для действий с ключом используется `key_id`, не отображаемый номер.
+
+**Файлы:** [резервирование](src/shop_bot/data_manager/db/keys.py), [выдача](src/shop_bot/data_manager/remnawave_repository.py)
 
 ---
 
