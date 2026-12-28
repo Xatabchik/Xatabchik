@@ -42,6 +42,7 @@ __all__ = (
     "get_user_by_email",
     "create_user_by_email",
     "normalize_phone",
+    "telegram_phone_link",
     "get_user_phone",
     "set_user_phone",
     "clear_user_phone",
@@ -57,6 +58,26 @@ def normalize_phone(raw) -> str:
     if not (10 <= len(digits) <= 15) or digits.startswith("0"):
         raise ValueError(PHONE_ERROR)
     return "+" + digits
+
+
+def telegram_phone_link(telegram_id, phone) -> str:
+    """Ссылка на Telegram по номеру, если у пользователя есть Telegram и телефон."""
+    if is_email_only_user(telegram_id):
+        return ""
+    try:
+        user_id = int(telegram_id)
+    except (TypeError, ValueError):
+        return ""
+    if user_id <= 0:
+        return ""
+    raw = str(phone or "").strip()
+    if not raw:
+        return ""
+    try:
+        normalized = normalize_phone(raw)
+    except ValueError:
+        return ""
+    return f"https://t.me/{normalized}"
 
 
 def get_user_phone(telegram_id: int) -> str:

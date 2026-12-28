@@ -123,9 +123,25 @@
                 <div class="text-secondary small mb-1">Всего потрачено</div>
                 <div class="fw-semibold h4 mb-0" id="ud-spent">0.00 RUB</div>
               </div>
+              <div class="col-12 col-md-6">
+                <div class="text-secondary small mb-1">Телефон</div>
+                <div class="fw-semibold" id="ud-phone">—</div>
+              </div>
+              <div class="col-12 col-md-6">
+                <div class="text-secondary small mb-1">Почта</div>
+                <div class="fw-semibold" id="ud-email">—</div>
+              </div>
             </div>
 
             <hr />
+
+            <div class="mb-3">
+              <label class="form-label small" for="ud-message-text">Написать пользователю</label>
+              <form id="ud-message-form">
+                <textarea class="form-control mb-2" id="ud-message-text" rows="3" maxlength="3500" placeholder="Сообщение придёт в бот и на почту, если она указана" required></textarea>
+                <button type="submit" class="btn btn-primary btn-sm" id="ud-message-send">Отправить</button>
+              </form>
+            </div>
 
             <div class="mb-3">
               <label class="form-label small">Изменить баланс</label>
@@ -1360,6 +1376,18 @@
         document.getElementById('ud-balance').textContent = `${Number(u.balance || 0).toFixed(2)} RUB`;
         document.getElementById('ud-ref-balance').textContent = `${Number(u.referral_balance || 0).toFixed(2)} RUB`;
         document.getElementById('ud-spent').textContent = `${Number(u.total_spent || 0).toFixed(2)} RUB`;
+        const phoneEl = document.getElementById('ud-phone');
+        const emailEl = document.getElementById('ud-email');
+        const escContact = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+        if (phoneEl) {
+          const phone = u.phone || '';
+          phoneEl.innerHTML = (u.telegram_phone_url && phone)
+            ? `<a href="${escContact(u.telegram_phone_url)}" target="_blank" rel="noopener">${escContact(phone)}</a>`
+            : escContact(phone || 'не указан');
+        }
+        if (emailEl) emailEl.textContent = u.auth_email || 'не указана';
+        const messageBox = document.getElementById('ud-message-text');
+        if (messageBox) messageBox.value = '';
         document.getElementById('ud-keyscount').textContent = String(u.keys_count || 0);
         document.getElementById('ud-txcount').textContent = String(u.transactions_count || 0);
 
@@ -1429,6 +1457,39 @@
         openUserDetails(openUid);
       }
     } catch(_){}
+
+    document.getElementById('ud-message-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentUserId) return;
+      const input = document.getElementById('ud-message-text');
+      const btn = document.getElementById('ud-message-send');
+      const text = (input?.value || '').trim();
+      if (!text) return;
+      btn.disabled = true;
+      try {
+        const url = `{{ url_for('send_user_message_route', user_id=0) }}`.replace('/0/', `/${encodeURIComponent(currentUserId)}/`);
+        const fd = new FormData();
+        fd.append('csrf_token', getCsrf());
+        fd.append('text', text);
+        const resp = await fetch(url, {
+          method: 'POST', body: fd,
+          headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          credentials: 'same-origin'
+        });
+        const data = await resp.json().catch(() => null);
+        if (resp.ok && data && data.ok) {
+          try { window.showToast('success', data.message || 'Сообщение отправлено'); } catch(_){ }
+          if (input) input.value = '';
+        } else {
+          const msg = (data && (data.message || data.error)) || 'Не удалось отправить сообщение';
+          try { window.showToast('danger', msg); } catch(_){ }
+        }
+      } catch(_) {
+        try { window.showToast('danger', 'Ошибка сети'); } catch(_){ }
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     // Изменение баланса
     document.getElementById('ud-balance-form')?.addEventListener('submit', async (ev) => {

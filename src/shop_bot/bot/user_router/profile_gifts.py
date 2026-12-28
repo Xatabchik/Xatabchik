@@ -64,6 +64,11 @@ async def profile_handler_callback(callback: types.CallbackQuery):
         main_balance = 0.0
     phone = str(user_db_data.get("phone") or "").strip()
     final_text += f"\n\n📱 <b>Телефон:</b> {html_escape(phone) if phone else 'не указан'}"
+    telegram_link = rw_repo.telegram_phone_link(user_id, phone) if phone else ""
+    if telegram_link:
+        final_text += (
+            f'\n🔗 <a href="{html_escape(telegram_link)}">Telegram {html_escape(phone)}</a>'
+        )
     final_text += f"\n\n💼 <b>Основной баланс:</b> {main_balance:.0f} RUB"
 
     try:

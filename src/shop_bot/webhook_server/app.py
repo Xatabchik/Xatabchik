@@ -76,6 +76,7 @@ from shop_bot.data_manager.remnawave_repository import (
 
     get_all_ssh_targets, get_ssh_target, create_ssh_target, update_ssh_target_fields, delete_ssh_target,
     get_user,
+    telegram_phone_link,
     get_admin_stats,
 )
 from shop_bot.data_manager.database import (
@@ -314,6 +315,46 @@ def _dispatch_bot_notification(user_id: int, text: str) -> None:
             logger.error(f"Notification dispatch failed: {e}", exc_info=True)
 
     threading.Thread(target=_worker, name="shopbot-user-notification", daemon=True).start()
+
+
+def _send_bot_message_now(user_id: int, text: str) -> bool:
+    """Синхронно отправить сообщение пользователю бота и вернуть успех."""
+    loop = None
+    try:
+        loop = _bot_controller.get_loop()
+    except Exception:
+        loop = None
+
+    live_bot = None
+    try:
+        live_bot = _bot_controller.get_bot_instance() if _bot_controller else None
+    except Exception:
+        live_bot = None
+
+    async def _send(bot_instance):
+        await bot_instance.send_message(int(user_id), text, parse_mode="HTML")
+
+    if live_bot and loop and getattr(loop, "is_running", lambda: False)():
+        future = asyncio.run_coroutine_threadsafe(_send(live_bot), loop)
+        future.result(timeout=20)
+        return True
+
+    token = (get_setting("telegram_bot_token") or "").strip()
+    if not token:
+        return False
+
+    async def _run():
+        bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            await _send(bot)
+        finally:
+            try:
+                await bot.close()
+            except Exception:
+                pass
+
+    asyncio.run(_run())
+    return True
 
 
 
@@ -2690,9 +2731,57 @@ def create_webhook_app(bot_controller_instance):
                 "keys_count": keys_count,
                 "active_keys_count": active_keys_count,
                 "transactions_count": transactions_count,
+                "phone": str(user.get("phone") or "").strip(),
+                "auth_email": str(user.get("auth_email") or "").strip(),
+                "telegram_phone_url": telegram_phone_link(user_id, user.get("phone")),
             },
             "referrals": refs,
         })
+
+    @flask_app.route('/users/<int:user_id>/message', methods=['POST'])
+    @login_required
+    def send_user_message_route(user_id: int):
+        user = get_user(user_id)
+        if not user:
+            return jsonify({"ok": False, "message": "Пользователь не найден."}), 404
+        text = str(request.form.get("text") or "").strip()
+        if not text:
+            return jsonify({"ok": False, "message": "Введите сообщение."}), 400
+        if len(text) > 3500:
+            return jsonify({"ok": False, "message": "Сообщение слишком длинное."}), 400
+
+        from shop_bot.data_manager.database import is_email_only_user
+        from shop_bot.modules.email_sender import send_plain_email
+
+        bot_text = (
+            "✉️ <b>Сообщение от администратора</b>\n\n"
+            f"{html_escape.escape(text)}"
+        )
+        bot_sent = False
+        email_sent = False
+        if not is_email_only_user(user_id):
+            try:
+                bot_sent = _send_bot_message_now(user_id, bot_text)
+            except Exception as exc:
+                if not telegram_reachability.handle_send_exception(user_id, exc):
+                    logger.warning("Не удалось отправить сообщение пользователю %s: %s", user_id, exc)
+        email = str(user.get("auth_email") or "").strip()
+        if email:
+            email_sent = send_plain_email(
+                email,
+                "Сообщение от администратора",
+                text,
+            )
+        if bot_sent or email_sent:
+            parts = []
+            if bot_sent:
+                parts.append("бот")
+            if email_sent:
+                parts.append("почта")
+            return jsonify({"ok": True, "message": "Сообщение отправлено: " + ", ".join(parts)})
+        if email and not email_sent and is_email_only_user(user_id):
+            return jsonify({"ok": False, "message": "Не удалось отправить письмо."}), 502
+        return jsonify({"ok": False, "message": "Не удалось отправить сообщение."}), 502
 
     @flask_app.route('/users/<int:user_id>/balance/adjust', methods=['POST'])
     @login_required

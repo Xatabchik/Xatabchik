@@ -35,7 +35,7 @@ TICKET_REASONS = {
     "gift": "Подарок",
     "invite": "Приглашение",
 }
-TICKETS_PAGE_SIZE = 20
+TICKETS_PAGE_SIZE = 10
 
 
 def ui_hidden() -> bool:
@@ -112,6 +112,17 @@ def _db(write=False):
             "SELECT 1 FROM sqlite_master WHERE name='raffle_draw_notices'"
         ).fetchone():
             conn.executescript(NUMBERING_AND_NOTICES)
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS raffle_winner_notices (
+                contest_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                place INTEGER NOT NULL,
+                ticket INTEGER NOT NULL,
+                bot_done INTEGER NOT NULL DEFAULT 0,
+                email_done INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (contest_id, user_id)
+            )"""
+        )
         _ensure_ticket_storage(conn)
         if write:
             conn.execute("BEGIN IMMEDIATE")
@@ -316,6 +327,11 @@ def draw_due(*, now=None):
                 "UPDATE raffle_tickets SET status='won' WHERE number=?",
                 (ticket["number"],),
             )
+            conn.execute(
+                """INSERT OR IGNORE INTO raffle_winner_notices
+                   (contest_id, user_id, place, ticket) VALUES (?, ?, ?, ?)""",
+                (contest_id, ticket["user_id"], place, ticket["number"]),
+            )
             pool = [row for row in pool if row["user_id"] != ticket["user_id"]]
         conn.execute(
             """UPDATE raffle_tickets SET status='not_participating'
@@ -428,6 +444,106 @@ async def send_draw_notice(controller):
     await asyncio.to_thread(_mark_notice_sent, contest_id)
 
 
+def _pending_winner_notices():
+    with _db() as conn:
+        return conn.execute(
+            """SELECT n.contest_id, n.user_id, n.place, n.ticket, n.bot_done, n.email_done,
+                      c.title, num.label
+               FROM raffle_winner_notices n
+               JOIN raffle_contests c ON c.id=n.contest_id
+               JOIN raffle_ticket_numbers num ON num.ticket_id=n.ticket
+               WHERE n.bot_done=0 OR n.email_done=0
+               ORDER BY n.contest_id, n.place"""
+        ).fetchall()
+
+
+def _mark_winner_notice(contest_id, user_id, *, bot_done=None, email_done=None):
+    with _db(write=True) as conn:
+        if bot_done is not None:
+            conn.execute(
+                "UPDATE raffle_winner_notices SET bot_done=? WHERE contest_id=? AND user_id=?",
+                (1 if bot_done else 0, contest_id, user_id),
+            )
+        if email_done is not None:
+            conn.execute(
+                "UPDATE raffle_winner_notices SET email_done=? WHERE contest_id=? AND user_id=?",
+                (1 if email_done else 0, contest_id, user_id),
+            )
+
+
+def _winner_notice_text(title, place, label):
+    return (
+        "🏆 <b>Ваш билет выиграл</b>\n\n"
+        f"Конкурс: {escape(title)}\n"
+        f"Место: {place}\n"
+        f"Билет: <code>#{label}</code>"
+    )
+
+
+async def send_winner_notices(controller):
+    from shop_bot.data_manager.db.users import is_email_only_user
+    from shop_bot.modules.email_sender import send_plain_email
+    from shop_bot.modules import telegram_reachability
+
+    bot = None
+    if controller.get_status().get("is_running"):
+        bot = controller.get_bot_instance()
+    rows = await asyncio.to_thread(_pending_winner_notices)
+    for row in rows:
+        user = await asyncio.to_thread(database.get_user, row["user_id"]) or {}
+        text = _winner_notice_text(row["title"], row["place"], row["label"])
+        if not row["bot_done"]:
+            if is_email_only_user(row["user_id"]):
+                await asyncio.to_thread(
+                    _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
+                )
+            elif bot is None:
+                pass
+            else:
+                try:
+                    await asyncio.wait_for(
+                        bot.send_message(int(row["user_id"]), text, parse_mode="HTML"),
+                        timeout=30,
+                    )
+                    await asyncio.to_thread(
+                        _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
+                    )
+                except Exception as exc:
+                    if telegram_reachability.handle_send_exception(int(row["user_id"]), exc):
+                        await asyncio.to_thread(
+                            _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
+                        )
+                    else:
+                        logger.exception(
+                            "Could not send winner notice to %s for raffle %s",
+                            row["user_id"],
+                            row["contest_id"],
+                        )
+        email = str(user.get("auth_email") or "").strip()
+        if not row["email_done"]:
+            if not email:
+                await asyncio.to_thread(
+                    _mark_winner_notice, row["contest_id"], row["user_id"], email_done=True
+                )
+            else:
+                plain = (
+                    "Ваш билет выиграл\n\n"
+                    f"Конкурс: {row['title']}\n"
+                    f"Место: {row['place']}\n"
+                    f"Билет: #{row['label']}"
+                )
+                sent = await asyncio.to_thread(
+                    send_plain_email,
+                    email,
+                    f"Выигрыш в конкурсе «{row['title']}»",
+                    plain,
+                )
+                if sent:
+                    await asyncio.to_thread(
+                        _mark_winner_notice, row["contest_id"], row["user_id"], email_done=True
+                    )
+
+
 async def draw_worker(controller):
     while True:
         try:
@@ -435,6 +551,7 @@ async def draw_worker(controller):
             if result is not None:
                 logger.info("Raffle %s drawn", result)
             await send_draw_notice(controller)
+            await send_winner_notices(controller)
         except Exception:
             logger.exception("Raffle draw worker failed")
         await asyncio.sleep(15)

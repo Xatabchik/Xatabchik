@@ -1975,3 +1975,11 @@ body[data-page="contests_page"] .contest-list-card .btn {
     display: block;
   }
 }
+
+body[data-page="contests_page"] .contest-ticket-pager .pagination {
+  flex-wrap: wrap;
+}
+
+body[data-page="contests_page"] #contest-tickets-card {
+  scroll-margin-top: 5.5rem;
+}

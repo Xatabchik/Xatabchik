@@ -20,7 +20,17 @@ from shop_bot.data_manager.remnawave_repository import (
     get_referral_balance_all,
     get_referrals_for_user,
 )
-from shop_bot.data_manager.database import delete_user_completely
+from html import escape as html_escape
+
+from shop_bot.data_manager.database import delete_user_completely, telegram_phone_link
+
+
+def _admin_phone_line(user) -> str:
+    phone = str((user or {}).get("phone") or "").strip()
+    link = telegram_phone_link((user or {}).get("telegram_id"), phone)
+    if not link:
+        return ""
+    return f'\nTelegram: <a href="{html_escape(link)}">{html_escape(phone)}</a>'
 
 
 # Этот модуль ничего не отдаёт соседям: всё, что в нём есть, кроме
@@ -145,6 +155,7 @@ def register_users_1(admin_router: Router) -> None:
                 f"Забанен: {'да' if is_banned else 'нет'}\n"
                 f"Приглашён: {referred_by if referred_by else '—'}\n"
                 f"Ключей: {keys_count}"
+                f"{_admin_phone_line(user)}"
             )
 
             await message.answer(
@@ -197,6 +208,7 @@ def register_users_1(admin_router: Router) -> None:
             f"Забанен: {'да' if is_banned else 'нет'}\n"
             f"Приглашён: {referred_by if referred_by else '—'}\n"
             f"Ключей: {keys_count}"
+            f"{_admin_phone_line(user)}"
         )
         await callback.message.edit_text(
             text,
@@ -275,6 +287,7 @@ def register_users_1(admin_router: Router) -> None:
             f"Забанен: да\n"
             f"Приглашён: {referred_by if referred_by else '—'}\n"
             f"Ключей: {keys_count}"
+            f"{_admin_phone_line(user)}"
         )
         try:
             await callback.message.edit_text(
@@ -340,6 +353,7 @@ def register_users_2(admin_router: Router) -> None:
             f"Забанен: нет\n"
             f"Приглашён: {referred_by if referred_by else '—'}\n"
             f"Ключей: {keys_count}"
+            f"{_admin_phone_line(user)}"
         )
         try:
             await callback.message.edit_text(

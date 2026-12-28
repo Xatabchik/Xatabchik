@@ -50,9 +50,25 @@
                 <div class="text-secondary small mb-1">Всего потрачено</div>
                 <div class="fw-semibold h4 mb-0" id="ud-spent">0.00 RUB</div>
               </div>
+              <div class="col-12 col-md-6">
+                <div class="text-secondary small mb-1">Телефон</div>
+                <div class="fw-semibold" id="ud-phone">—</div>
+              </div>
+              <div class="col-12 col-md-6">
+                <div class="text-secondary small mb-1">Почта</div>
+                <div class="fw-semibold" id="ud-email">—</div>
+              </div>
             </div>
 
             <hr />
+
+            <div class="mb-3">
+              <label class="form-label small" for="ud-message-text">Написать пользователю</label>
+              <form id="ud-message-form">
+                <textarea class="form-control mb-2" id="ud-message-text" rows="3" maxlength="3500" placeholder="Сообщение придёт в бот и на почту, если она указана" required></textarea>
+                <button type="submit" class="btn btn-primary btn-sm" id="ud-message-send">Отправить</button>
+              </form>
+            </div>
 
             <div class="mb-3">
               <label class="form-label small">Изменить баланс</label>

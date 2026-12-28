@@ -96,6 +96,26 @@ def _send_once(host: str, port: int, settings: dict, to_email: str, message: MIM
             server.sendmail(settings["user"], [to_email], message.as_string())
 
 
+def send_plain_email(to_email: str, subject: str, body: str) -> bool:
+    """Отправить обычное письмо. False, если SMTP не настроен или отправка не удалась."""
+    settings = _get_smtp_settings()
+    address = str(to_email or "").strip()
+    if not address or not settings["host"] or not settings["user"] or not settings["password"]:
+        logger.error("SMTP не настроен или адрес пустой — письмо на %s не отправлено.", address or "—")
+        return False
+    service_name = _get_service_name()
+    message = MIMEText(str(body or ""), "plain", "utf-8")
+    message["Subject"] = str(subject or service_name)
+    message["From"] = formataddr((service_name, settings["from_email"] or settings["user"]))
+    message["To"] = address
+    try:
+        _send_once(settings["host"], settings["port"], settings, address, message, connect_timeout=10)
+        return True
+    except Exception as exc:
+        logger.error("Не удалось отправить письмо на %s: %s", address, exc)
+        return False
+
+
 def send_activation_code(to_email: str, code: str, max_attempts: int = 2, retry_delay_seconds: float = 1.5) -> bool:
     """Отправить письмо с одноразовым кодом активации email.
 

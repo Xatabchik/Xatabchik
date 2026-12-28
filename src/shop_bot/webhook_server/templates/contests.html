@@ -347,16 +347,33 @@
     </form>
     {% endfor %}
 
-    {% if ticket_table.pages > 1 %}
-    <ul class="pagination pagination-sm mt-3">
-      <li class="page-item{% if ticket_table.page <= 1 %} disabled{% endif %}">
-        <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tab='tickets', tickets_page=ticket_table.page - 1, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}">Назад</a>
-      </li>
-      <li class="page-item disabled"><span class="page-link">{{ ticket_table.page }} / {{ ticket_table.pages }}</span></li>
-      <li class="page-item{% if ticket_table.page >= ticket_table.pages %} disabled{% endif %}">
-        <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tab='tickets', tickets_page=ticket_table.page + 1, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}">Вперёд</a>
-      </li>
-    </ul>
+    {% if ticket_table.total %}
+    <div class="contest-ticket-pager mt-3">
+      <div class="text-secondary small mb-2">Билеты {{ ticket_table.page }} / {{ ticket_table.pages }} · всего {{ ticket_table.total }}</div>
+      <ul class="pagination pagination-sm mb-0">
+        {% set cp = ticket_table.page %}
+        {% set tp = ticket_table.pages %}
+        <li class="page-item{% if cp <= 1 %} disabled{% endif %}">
+          <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tab='tickets', tickets_page=cp - 1, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}#contest-tickets-card">Назад</a>
+        </li>
+        {% set ns = namespace(last=0) %}
+        {% for p in range(1, tp + 1) %}
+          {% set show = (tp <= 7) or (p <= 2) or (p > tp - 2) or (p >= cp - 1 and p <= cp + 1) %}
+          {% if show %}
+            {% if ns.last and (p - ns.last) > 1 %}
+              <li class="page-item disabled"><span class="page-link">…</span></li>
+            {% endif %}
+            <li class="page-item{% if p == cp %} active{% endif %}">
+              <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tab='tickets', tickets_page=p, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}#contest-tickets-card">{{ p }}</a>
+            </li>
+            {% set ns.last = p %}
+          {% endif %}
+        {% endfor %}
+        <li class="page-item{% if cp >= tp %} disabled{% endif %}">
+          <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tab='tickets', tickets_page=cp + 1, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}#contest-tickets-card">Вперёд</a>
+        </li>
+      </ul>
+    </div>
     {% endif %}
   </div>
 </section>

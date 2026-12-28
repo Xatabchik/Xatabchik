@@ -636,6 +636,7 @@ _LEGACY_FORWARDERS = (
     "get_inactive_subscribers",
     "get_pending_broadcast_recipients",
     "is_email_only_user",
+    "telegram_phone_link",
     "EMAIL_ONLY_TELEGRAM_ID_MIN",
     "EMAIL_ONLY_TELEGRAM_ID_MAX",
     "record_broadcast_sends",

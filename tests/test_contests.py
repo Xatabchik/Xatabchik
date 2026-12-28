@@ -490,5 +490,159 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     message.answer.assert_not_awaited()
 
 
+def test_admin_ticket_pagination_is_visible(temp_db):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    now = int(time.time())
+    contest_id = contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "title": "Страницы",
+            "starts_at": now - 60,
+            "ends_at": now + 3600,
+            "draw_at": now + 7200,
+            "winner_count": 1,
+        },
+        True,
+    )
+    for index in range(11):
+        user_id = 88100 + index
+        temp_db.register_user_if_not_exists(user_id, f"pager{index}", None)
+        assert contests.award(
+            f"pager-{index}", user_id, "new", 100, subscription_days=30, now=now
+        ) == 1
+    first = contests.list_tickets(contest_id, page=1)
+    second = contests.list_tickets(contest_id, page=2)
+    assert first["pages"] == 2
+    assert len(first["tickets"]) == 10
+    assert len(second["tickets"]) == 1
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get(f"/contests?id={contest_id}&tab=tickets")
+        assert page.status_code == 200
+        assert "Билеты 1 / 2".encode() in page.data
+        assert "tickets_page=2".encode() in page.data
+        next_page = client.get(f"/contests?id={contest_id}&tab=tickets&tickets_page=2")
+        assert next_page.status_code == 200
+        assert "Билеты 2 / 2".encode() in next_page.data
+
+
+def test_winner_notice_reaches_bot_and_email(temp_db, monkeypatch):
+    now = int(time.time())
+    contest_id = contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "title": "Финал",
+            "starts_at": now - 120,
+            "ends_at": now + 60,
+            "draw_at": now + 120,
+            "winner_count": 1,
+        },
+        True,
+    )
+    temp_db.register_user_if_not_exists(88201, "lucky", None)
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute(
+            "UPDATE users SET auth_email=? WHERE telegram_id=?",
+            ("lucky@example.test", 88201),
+        )
+    assert contests.award("win-pay", 88201, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.draw_due(now=now + 120) == contest_id
+
+    sent = []
+
+    def fake_email(to_email, subject, body):
+        sent.append((to_email, subject, body))
+        return True
+
+    monkeypatch.setattr(
+        "shop_bot.modules.email_sender.send_plain_email", fake_email
+    )
+    bot = SimpleNamespace(send_message=AsyncMock())
+    controller = SimpleNamespace(
+        get_status=lambda: {"is_running": True}, get_bot_instance=lambda: bot
+    )
+    asyncio.run(contests.send_winner_notices(controller))
+    asyncio.run(contests.send_winner_notices(controller))
+    bot.send_message.assert_awaited_once()
+    recipient, message = bot.send_message.await_args.args
+    assert recipient == 88201
+    assert "Ваш билет выиграл" in message
+    assert sent == [
+        (
+            "lucky@example.test",
+            "Выигрыш в конкурсе «Финал»",
+            sent[0][2],
+        )
+    ]
+    assert "Финал" in sent[0][2]
+
+
+def test_telegram_phone_link_only_for_real_telegram_user(temp_db):
+    assert temp_db.telegram_phone_link(88202, "+79001112233") == "https://t.me/+79001112233"
+    assert temp_db.telegram_phone_link(999000000001, "+79001112233") == ""
+    assert temp_db.telegram_phone_link(88202, "") == ""
+
+
+def test_admin_can_message_user_by_bot_and_email(temp_db, monkeypatch):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    temp_db.register_user_if_not_exists(88203, "writer", None)
+    temp_db.set_user_phone(88203, "+79005556677")
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute(
+            "UPDATE users SET auth_email=? WHERE telegram_id=?",
+            ("writer@example.test", 88203),
+        )
+
+    sent_bot = []
+    sent_email = []
+
+    def fake_bot(user_id, text):
+        sent_bot.append((user_id, text))
+        return True
+
+    def fake_email(to_email, subject, body):
+        sent_email.append((to_email, subject, body))
+        return True
+
+    monkeypatch.setattr("shop_bot.webhook_server.app._send_bot_message_now", fake_bot)
+    monkeypatch.setattr("shop_bot.modules.email_sender.send_plain_email", fake_email)
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        details = client.get("/users/88203/details.json")
+        assert details.status_code == 200
+        payload = details.get_json()["user"]
+        assert payload["phone"] == "+79005556677"
+        assert payload["telegram_phone_url"] == "https://t.me/+79005556677"
+        assert payload["auth_email"] == "writer@example.test"
+
+        page = client.get("/users")
+        token = re.search(
+            rb'name="csrf-token" content="([^"]+)"', page.data
+        ) or re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
+        assert token
+        response = client.post(
+            "/users/88203/message",
+            data={"csrf_token": token.group(1).decode(), "text": "Привет <друг>"},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        assert response.status_code == 200
+        assert response.get_json()["ok"] is True
+    assert sent_bot[0][0] == 88203
+    assert "Привет &lt;друг&gt;" in sent_bot[0][1]
+    assert sent_email == [("writer@example.test", "Сообщение от администратора", "Привет <друг>")]
+
+
 if __name__ == "__main__":
     unittest.main()
