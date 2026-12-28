@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiogram import Bot, Dispatcher
 from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendInvoice, SendMessage
-from aiogram.types import CallbackQuery, Chat, Message, PreCheckoutQuery, Update, User
+from aiogram.types import CallbackQuery, Chat, Message, PreCheckoutQuery, SuccessfulPayment, Update, User
 
 from conftest import FAKE_BOT_TOKEN, insert_user
 from shop_bot.data_manager import device_catalog, device_quota
@@ -75,9 +75,20 @@ def ui(temp_db, monkeypatch):
         asyncio.run(dp.feed_update(bot, Update(update_id=2, pre_checkout_query=query)))
         return session.await_args.args[1]
 
+    def paid(invoice):
+        msg = Message(
+            message_id=11, date=datetime.now(timezone.utc), chat=Chat(id=OWNER, type="private"),
+            from_user=User(id=OWNER, first_name="Test", is_bot=False),
+            successful_payment=SuccessfulPayment(
+                currency="XTR", total_amount=invoice.prices[0].amount, invoice_payload=invoice.payload,
+                telegram_payment_charge_id="charge", provider_payment_charge_id="",
+            ),
+        )
+        asyncio.run(dp.feed_update(bot, Update(update_id=3, message=msg)))
+
     return SimpleNamespace(
         key=key, package=package, pick=f"device_pick_{key}_{package}", lte_pick=f"lte_gb_pick_{key}_{lte}",
-        panel=panel, send=send, pre_checkout=pre_checkout,
+        panel=panel, send=send, pre_checkout=pre_checkout, paid=paid,
         fulfill=fulfill, quote=device_quota.quote(OWNER, key, package),
     )
 
@@ -228,6 +239,19 @@ def test_stars_invoice_persists_quote(ui, temp_db):
     assert ui.pre_checkout(invoice).ok is True
     temp_db.update_key_fields(ui.key, expire_at_ms=(EXPIRY - 1) * 1000)
     assert ui.pre_checkout(invoice).ok is False
+
+
+def test_duplicate_device_stars_update_cannot_pay_another_invoice(ui, temp_db):
+    temp_db.update_setting("stars_enabled", "true")
+    temp_db.update_setting("stars_per_rub", "2")
+    invoice = ui.send(_pay(ui.send(ui.pick), "stars"))
+    ui.paid(invoice)
+    ui.fulfill.assert_awaited_once()
+    assert ui.fulfill.await_args.args[1]["action"] == "device_topup"
+    another = ui.send(_pay(ui.send(ui.pick), "stars"))
+    ui.paid(invoice)
+    ui.fulfill.assert_awaited_once()
+    assert ui.pre_checkout(another).ok is True
 
 
 def test_yookassa_device_receipt_and_pending(ui, temp_db, monkeypatch):

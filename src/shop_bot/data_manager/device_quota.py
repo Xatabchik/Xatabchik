@@ -88,6 +88,14 @@ def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
             or key.get("missing_from_server_at") or database.key_is_unbilled_trial_or_gift(key)):
         return result
     maximum, packages = device_catalog.offers(plan)
+    if not packages:
+        return result
+    # Закрываем повторную покупку ещё до списания, пока неясен результат PATCH.
+    # apply_payment повторяет эту проверку под блокировкой ключа.
+    with sqlite3.connect(database.DB_FILE) as conn:
+        if conn.execute("SELECT 1 FROM key_device_addons WHERE key_id=? AND state='pending'",
+                        (key["key_id"],)).fetchone():
+            return result
     # Любая неполная часть суток считается за день. Округляем только итог до копеек.
     days = (expiry - now + 86399) // 86400
     if paid_days is not None:
@@ -206,9 +214,6 @@ async def apply_payment(metadata: dict) -> int:
                 raise ValueError(f"Изменились условия докупки: {field}")
         if float(metadata["price"]) != current["price"]:
             raise ValueError("Изменилась стоимость пакета")
-        with sqlite3.connect(database.DB_FILE) as conn:
-            if conn.execute("SELECT 1 FROM key_device_addons WHERE key_id=? AND state='pending'", (key_id,)).fetchone():
-                raise ValueError("Предыдущая покупка ожидает подтверждения")
         panel = await _panel(key)
         previous = current["base"] + current["extra"]
         if int(panel["hwidDeviceLimit"]) != previous:

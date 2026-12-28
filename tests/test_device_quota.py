@@ -136,6 +136,9 @@ def test_ambiguous_patch_reconciled_before_refund(subscription, applied, monkeyp
     assert not _pay(meta)
     assert db.get_balance(101) == 0
     assert not db.check_transaction_exists("invoice-1")
+    assert not device_quota.card(db.get_key_by_id(key))["packages"]
+    with pytest.raises(ValueError):
+        device_quota.quote(101, key, package)
     if applied:
         panel["hwidDeviceLimit"] = 3
     monkeypatch.setattr(device_quota, "_now", lambda: NOW + 300)
@@ -147,6 +150,7 @@ def test_ambiguous_patch_reconciled_before_refund(subscription, applied, monkeyp
     assert _pay(meta) is applied
     assert db.get_balance(101) == (0 if applied else 120)
     assert device_quota.extra_devices(key) == (2 if applied else 0)
+    assert bool(device_quota.card(db.get_key_by_id(key))["packages"]) is not applied
     assert remnawave_api._request_for_host.await_count == 1
 
 
