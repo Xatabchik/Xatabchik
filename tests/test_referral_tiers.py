@@ -147,6 +147,40 @@ def test_legacy_controls_cannot_override_newer_settings(temp_db):
     assert tiers.config()["enabled"] and tiers.config()["percentage"] == 11
 
 
+def test_pending_notifications_are_invalidated_when_terms_change(partner):
+    pay(2, "first")
+    cfg = tiers.config()
+    cfg["levels"][1].update(name="Новый", percentage=13)
+    tiers.save_config(cfg)
+    assert not tiers.claim_notifications()
+    pay(3, "second")
+    tiers.set_override(1, 19)
+    assert not tiers.claim_notifications()
+    with sqlite3.connect(partner.DB_FILE) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM referral_tier_events WHERE event='up'").fetchone()[0] == 2
+    assert tiers.summary(1)["percentage"] == 19
+
+
+def test_legacy_notification_switch_does_not_cancel_credits(temp_db, monkeypatch):
+    from shop_bot.bot.user_router import menu, referral_bonus
+
+    insert_user(temp_db.DB_FILE, 1)
+    insert_user(temp_db.DB_FILE, 2, referred_by=1)
+    temp_db.update_setting("referral_reward_type", "fixed_start_referrer")
+    temp_db.update_setting("referral_on_start_referrer_amount", "25")
+    temp_db.update_setting("referral_notifications", "false")
+    temp_db.update_setting("enable_referral_days_bonus", "true")
+    temp_db.update_setting("referral_days_bonus_host", "test")
+    bot = AsyncMock()
+    asyncio.run(menu._maybe_pay_referral_start_bonus(bot, 2, 1))
+    assert temp_db.get_referral_balance(1) == 25
+    monkeypatch.setattr(referral_bonus, "create_numbered_key_on_host", AsyncMock(return_value={"ok": True}))
+    monkeypatch.setattr(referral_bonus, "record_key_from_payload", lambda **kwargs: 1)
+    asyncio.run(referral_bonus.grant_referrer_day_bonus_for_trial(referred_user_id=2, bot=bot))
+    assert temp_db.get_user(2)["referral_trial_day_bonus_received"]
+    bot.send_message.assert_not_awaited()
+
+
 def test_no_fixed_or_day_bonus_no_duplicate_on_balance_spend(partner):
     from shop_bot.bot.user_router.referral_bonus import grant_referrer_day_bonus_for_trial
     partner.update_setting("referral_reward_type", "fixed_start_referrer")

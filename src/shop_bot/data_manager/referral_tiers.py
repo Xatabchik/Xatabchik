@@ -66,6 +66,11 @@ def _boolean(value):
     return str(value).strip().lower() in ("true", "1", "yes", "on", "y")
 
 
+def notifications_enabled():
+    value = database.get_setting("referral_notifications")
+    return value is None or _boolean(value)
+
+
 def _percent(value):
     try:
         number = Decimal(str(value).strip().replace(",", "."))
@@ -182,7 +187,10 @@ def save_config(data):
         conn.executemany("""INSERT INTO referral_levels(id,name,emoji,threshold,percentage)
                          VALUES (:id,:name,:emoji,:threshold,:percentage)""", data["levels"])
         after = _config(conn)
-        if not after["enabled"] or not after["notifications"] or mode != "tiered":
+        # Уведомление содержит снимок названия, ставки и даты пересмотра.
+        # После смены условий нельзя рассылать старые условия из очереди.
+        if (not after["enabled"] or not after["notifications"] or mode != "tiered"
+                or before["levels"] != after["levels"] or before["grace_days"] != after["grace_days"]):
             conn.execute("UPDATE referral_tier_events SET notify=0 WHERE notify=1")
         if after["enabled"] and mode == "tiered":
             reset = not before["enabled"] or before["mode"] != "tiered" or (
@@ -367,6 +375,7 @@ def set_override(user_id, percentage_or_None):
         info = _resolve(conn, uid, cfg, count, _now(conn), reset=cfg["mode"] != "tiered" or not cfg["enabled"])
         if info["override"] != value:
             conn.execute("UPDATE referral_tier_state SET override_percent=? WHERE user_id=?", (value, uid))
+            conn.execute("UPDATE referral_tier_events SET notify=0 WHERE user_id=? AND notify=1", (uid,))
             level = info["level"]
             _event(conn, uid, "override", level, level, count,
                    value if value is not None else level["percentage"])

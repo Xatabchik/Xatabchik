@@ -7,6 +7,7 @@ from datetime import (
     timezone,
 )
 from aiogram import Bot
+from shop_bot.data_manager import referral_tiers
 from shop_bot.data_manager.remnawave_repository import (
     create_numbered_key_on_host,
     get_setting,
@@ -162,6 +163,8 @@ async def grant_referrer_day_bonus_for_trial(*, referred_user_id: int, bot: Bot)
     except Exception:
         pass
 
+    if not referral_tiers.notifications_enabled():
+        return
     try:
         await bot.send_message(referrer_id_i, "🎁 Вам начислен бонус: +1 день к подписке за то, что ваш реферал активировал триал.")
     except Exception:
