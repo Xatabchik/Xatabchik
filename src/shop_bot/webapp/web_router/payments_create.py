@@ -750,7 +750,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
         return {"ok": False, "error": "Метод не поддерживается"}
     except Exception as e:
         logger.error(f"API Create Payment Error: {e}")
-        return {"ok": False, "error": str(e), "details": traceback.format_exc()}
+        return {"ok": False, "error": "Не удалось создать платёж"}
 
 
 def _rollback_internal_payment(

@@ -57,7 +57,7 @@ def test_personal_mark_is_unique_and_rejects_gifts(temp_db):
     ).json()
     assert gift["ok"] is False
 
-    status = client.get("/api/user-status", params={"token": token}).json()
+    status = client.get("/api/user-status", headers={"Authorization": f"Bearer {token}"}).json()
     personal = [key for key in status["keys"] if key.get("is_personal")]
     assert [key["key_id"] for key in personal] == [first]
     assert all(not key.get("is_gift") for key in status["keys"])
@@ -75,7 +75,7 @@ def test_personal_mark_is_unique_and_rejects_gifts(temp_db):
     assert remarked["ok"] is True
 
     assert database.delete_key_by_id(second) is True
-    status = client.get("/api/user-status", params={"token": token}).json()
+    status = client.get("/api/user-status", headers={"Authorization": f"Bearer {token}"}).json()
     assert all(not key.get("is_personal") for key in status["keys"])
     after_delete = client.post(
         "/api/key/personal",

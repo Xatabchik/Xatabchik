@@ -167,7 +167,7 @@ def test_user_status_returns_newest_key_first(temp_db):
     _seed_two_keys(database)
     token = issue_auth_token(USER_ID)
 
-    resp = _client().get("/api/user-status", params={"token": token})
+    resp = _client().get("/api/user-status", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data.get("ok") is True

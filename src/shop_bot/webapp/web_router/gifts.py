@@ -255,7 +255,7 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
         return {"ok": True, "status": "activated", "message": "Подарок успешно активирован! Ключ добавлен в ваш профиль."}
     except Exception as e:
         logger.error(f"Gift activate error for user {user_id}, gift {gift_code}: {e}")
-        return {"ok": False, "status": "error", "message": str(e)}
+        return {"ok": False, "status": "error", "message": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/gift/activate")
@@ -274,7 +274,7 @@ async def api_gift_activate(req: GiftActivateRequest, request: Request):
         return {"ok": True, "message": result["message"]}
     except Exception as e:
         logger.error(f"Gift activate error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

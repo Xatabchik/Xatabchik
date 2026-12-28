@@ -50,7 +50,7 @@ async def api_key_devices(req: KeyActionRequest, request: Request):
         return {"ok": True, "devices": devices}
     except Exception as e:
         logger.error(f"Error fetching devices: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/key/device/delete")
@@ -83,7 +83,7 @@ async def api_key_device_delete(req: DeleteDeviceRequest, request: Request):
         return {"ok": False, "error": "Не удалось удалить устройство"}
     except Exception as e:
         logger.error(f"Error deleting device: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/key/comment")
@@ -110,7 +110,7 @@ async def api_key_comment(req: CommentRequest, request: Request):
         return {"ok": True}
     except Exception as e:
         logger.error(f"Error updating comment: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

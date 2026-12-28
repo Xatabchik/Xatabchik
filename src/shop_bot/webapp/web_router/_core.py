@@ -17,6 +17,7 @@ import logging
 logger = logging.getLogger("shop_bot.webapp.handlers")
 
 TEMP_AUTH_TOKENS = {}
+TEMP_AUTH_BINDERS = {}
 
 TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 10 * 60
 
@@ -104,6 +105,7 @@ _GIFT_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 __all__ = [
     "logger",
     "TEMP_AUTH_TOKENS",
+    "TEMP_AUTH_BINDERS",
     "TELEGRAM_INIT_DATA_MAX_AGE_SECONDS",
     "limiter",
     "AUTH_RATE_LIMIT",

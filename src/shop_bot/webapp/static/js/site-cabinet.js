@@ -574,10 +574,7 @@
     }
 
     function syncCookieToken() {
-        const match = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
-        if (match && typeof window.setAuthToken === 'function') {
-            window.setAuthToken(decodeURIComponent(match[2]));
-        }
+        return;
     }
 
     let searchTimer = null;
@@ -884,8 +881,15 @@
             }
         });
         const logout = () => {
-            window.removeAuthToken();
-            window.location.href = loginUrl();
+            const done = () => {
+                window.removeAuthToken();
+                window.location.href = loginUrl();
+            };
+            if (typeof window.apiFetch === 'function') {
+                window.apiFetch('/api/auth/logout', { method: 'POST' }).finally(done);
+            } else {
+                done();
+            }
         };
         document.getElementById('site-settings-logout')?.addEventListener('click', logout);
         document.getElementById('site-nav-logout')?.addEventListener('click', logout);

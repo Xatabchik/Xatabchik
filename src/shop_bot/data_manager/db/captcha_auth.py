@@ -31,17 +31,25 @@ __all__ = (
     "mark_email_verified",
     "update_email_code_last_sent",
     "update_user_password_by_id",
+    "get_webapp_auth_binder_hash",
+    "otp_pepper",
+    "save_password_reset",
+    "load_password_reset",
+    "bump_password_reset_attempt",
+    "delete_password_reset",
+    "create_webapp_sync_code",
+    "consume_webapp_sync_code",
 )
 
 
-def create_webapp_auth_request(token: str) -> bool:
+def create_webapp_auth_request(token: str, binder_hash: str | None = None) -> bool:
     """Создаёт запись ожидания подтверждения входа через deep-link бота (user_id пока NULL)."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT OR REPLACE INTO webapp_auth_requests (token, user_id, created_at) VALUES (?, NULL, CURRENT_TIMESTAMP)",
-                (str(token),),
+                "INSERT OR REPLACE INTO webapp_auth_requests (token, user_id, binder_hash, created_at) VALUES (?, NULL, ?, CURRENT_TIMESTAMP)",
+                (str(token), binder_hash),
             )
             conn.commit()
             return True
@@ -67,6 +75,20 @@ def confirm_webapp_auth_request(token: str, user_id: int) -> bool:
     except sqlite3.Error as e:
         logging.error(f"Failed to confirm webapp auth request {token}: {e}")
         return False
+
+
+def get_webapp_auth_binder_hash(token: str) -> str | None:
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT binder_hash FROM webapp_auth_requests WHERE token = ?",
+                (str(token),),
+            )
+            row = cursor.fetchone()
+            return str(row[0]) if row and row[0] else None
+    except sqlite3.Error:
+        return None
 
 
 def get_webapp_auth_request(token: str, *, consume: bool = False) -> int | None:
@@ -218,8 +240,28 @@ def update_user_password(email: str, new_password: str) -> bool:
         return False
 
 
+def otp_pepper() -> str:
+    """Серверный секрет для HMAC одноразовых кодов. Сохраняется в bot_settings."""
+    existing = (get_setting("webapp_otp_pepper") or "").strip()
+    if existing:
+        return existing
+    token = (get_setting("telegram_bot_token") or "").strip()
+    if token:
+        return token
+    generated = secrets.token_hex(32)
+    try:
+        update_setting("webapp_otp_pepper", generated)
+    except Exception:
+        pass
+    return generated
+
+
 def _hash_verification_code(user_id: int, code: str) -> str:
-    return hashlib.sha256(f"{int(user_id)}:{code}".encode("utf-8")).hexdigest()
+    return hmac.new(
+        otp_pepper().encode("utf-8"),
+        f"{int(user_id)}:{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def set_email_verification_code(user_id: int, code: str, ttl_seconds: int = 600) -> bool:
@@ -232,7 +274,8 @@ def set_email_verification_code(user_id: int, code: str, ttl_seconds: int = 600)
             cur.execute(
                 """
                 UPDATE users
-                SET email_code_hash = ?, email_code_expires_at = ?, email_code_last_sent_at = CURRENT_TIMESTAMP
+                SET email_code_hash = ?, email_code_expires_at = ?, email_code_last_sent_at = CURRENT_TIMESTAMP,
+                    email_code_attempts = 0
                 WHERE telegram_id = ?
                 """,
                 (code_hash, expires_at, int(user_id)),
@@ -252,7 +295,7 @@ def get_email_verification(user_id: int) -> dict | None:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT email_verified, email_code_hash, email_code_expires_at, email_code_last_sent_at, auth_email
+                SELECT email_verified, email_code_hash, email_code_expires_at, email_code_last_sent_at, auth_email, email_code_attempts
                 FROM users WHERE telegram_id = ?
                 """,
                 (int(user_id),),
@@ -275,8 +318,23 @@ def check_email_verification_code(user_id: int, code: str) -> bool:
         return False
     if datetime.utcnow() > expires_at:
         return False
+    attempts = int(info.get("email_code_attempts") or 0)
+    if attempts >= 5:
+        return False
     expected = _hash_verification_code(user_id, str(code).strip())
-    return hmac.compare_digest(expected, str(info["email_code_hash"]))
+    if hmac.compare_digest(expected, str(info["email_code_hash"])):
+        return True
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE users SET email_code_attempts = COALESCE(email_code_attempts, 0) + 1 WHERE telegram_id = ?",
+                (int(user_id),),
+            )
+            conn.commit()
+    except Exception:
+        pass
+    return False
 
 
 def mark_email_verified(user_id: int) -> bool:
@@ -287,7 +345,7 @@ def mark_email_verified(user_id: int) -> bool:
             cur.execute(
                 """
                 UPDATE users
-                SET email_verified = 1, email_code_hash = NULL, email_code_expires_at = NULL
+                SET email_verified = 1, email_code_hash = NULL, email_code_expires_at = NULL, email_code_attempts = 0
                 WHERE telegram_id = ?
                 """,
                 (int(user_id),),
@@ -328,3 +386,83 @@ def update_user_password_by_id(user_id: int, new_password: str) -> bool:
     except Exception as e:
         logger.error(f"Failed to update password for user {user_id}: {e}")
         return False
+
+
+def save_password_reset(email: str, code_hash: str, expires_at: float) -> None:
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO webapp_password_resets (email, code_hash, expires_at, attempts)
+            VALUES (?, ?, ?, 0)
+            """,
+            (email, code_hash, float(expires_at)),
+        )
+        conn.commit()
+
+
+def load_password_reset(email: str) -> dict | None:
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT email, code_hash, expires_at, attempts FROM webapp_password_resets WHERE email = ?",
+                (email,),
+            ).fetchone()
+            return dict(row) if row else None
+    except sqlite3.Error:
+        return None
+
+
+def bump_password_reset_attempt(email: str) -> int:
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute(
+            "UPDATE webapp_password_resets SET attempts = COALESCE(attempts, 0) + 1 WHERE email = ?",
+            (email,),
+        )
+        row = conn.execute(
+            "SELECT attempts FROM webapp_password_resets WHERE email = ?",
+            (email,),
+        ).fetchone()
+        conn.commit()
+        return int(row[0]) if row else 0
+
+
+def delete_password_reset(email: str) -> None:
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute("DELETE FROM webapp_password_resets WHERE email = ?", (email,))
+        conn.commit()
+
+
+def create_webapp_sync_code(user_id: int, code: str, expires_at: float) -> bool:
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute("DELETE FROM webapp_sync_codes WHERE expires_at < ?", (expires_at - 600,))
+            conn.execute(
+                "INSERT OR REPLACE INTO webapp_sync_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
+                (code, int(user_id), float(expires_at)),
+            )
+            conn.commit()
+            return True
+    except sqlite3.Error as e:
+        logger.error("Failed to create webapp sync code: %s", e)
+        return False
+
+
+def consume_webapp_sync_code(code: str) -> int | None:
+    import time
+
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            row = conn.execute(
+                "SELECT user_id, expires_at FROM webapp_sync_codes WHERE code = ?",
+                (str(code),),
+            ).fetchone()
+            conn.execute("DELETE FROM webapp_sync_codes WHERE code = ?", (str(code),))
+            conn.commit()
+            if not row:
+                return None
+            if float(row[1]) < time.time():
+                return None
+            return int(row[0])
+    except sqlite3.Error:
+        return None

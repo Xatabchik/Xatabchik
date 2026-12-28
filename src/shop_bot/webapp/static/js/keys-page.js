@@ -149,7 +149,7 @@ async function performKeysSearch(q) {
         const data = await res.json();
         if (!resultsEl) return;
 
-        if (!data.ok) { resultsEl.innerHTML = `<div class="text-center text-red-400 text-xs py-2">${data.error || 'Ошибка'}</div>`; return; }
+        if (!data.ok) { resultsEl.innerHTML = `<div class="text-center text-red-400 text-xs py-2">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`; return; }
 
         if (!data.total || !data.html) {
             resultsEl.innerHTML = '<div class="text-center text-gray-500 text-xs py-3">Ничего не найдено</div>';

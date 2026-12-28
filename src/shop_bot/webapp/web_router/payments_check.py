@@ -133,7 +133,7 @@ async def api_check_payment(req: CheckPaymentRequest, request: Request):
         return result
     except Exception as e:
         logger.error(f"Check payment error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 PAYMENT_RESULT_RATE_LIMIT = "60/minute"

@@ -224,8 +224,12 @@ def _inject_website_cabinet(content: str, *, miniapp: bool = False) -> str:
 
 
 def _render_banned_page(webapp_settings: dict):
-    title = webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN"
-    logo = webapp_settings.get("webapp_logo") or ""
+    import html as html_lib
+
+    title = html_lib.escape(str(webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN"), quote=True)
+    logo = _safe_brand_url(webapp_settings.get("webapp_logo") or "")
+    logo = html_lib.escape(logo, quote=True)
+    support = html_lib.escape(str(get_setting("support_bot_username") or ""), quote=True)
     icon = webapp_settings.get("webapp_icon") or ""
     
     html = f"""<!DOCTYPE html>
@@ -267,7 +271,7 @@ def _render_banned_page(webapp_settings: dict):
             
             <div class="mt-6 pt-6 border-t border-white/5">
                 <p class="text-[11px] text-gray-500 font-semibold mb-4 text-center">Если вы считаете, что это ошибка, обратитесь в нашу поддержку</p>
-                <a href="https://t.me/{get_setting('support_bot_username')}" target="_blank"
+                <a href="https://t.me/{support}" target="_blank"
                    class="flex items-center justify-center gap-2 w-full bg-white text-black py-4 rounded-2xl font-black text-sm uppercase tracking-wider hover:opacity-90 active:scale-[0.98] transition-all shadow-xl">
                     <span class="material-symbols-rounded text-lg">support_agent</span>
                     <span>Написать в поддержку</span>
@@ -436,8 +440,8 @@ async def index(request: Request, user_id: int | None = None, token: str | None 
         return await _render_main_page(user_id)
 
     except Exception as e:
-        error_details = traceback.format_exc()
-        return HTMLResponse(content=f"<h1>500 Internal Server Error</h1><pre>{error_details}</pre>", status_code=500)
+        logger.error("Mini App page failed: %s", e, exc_info=True)
+        return HTMLResponse(content="<h1>500 Internal Server Error</h1>", status_code=500)
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

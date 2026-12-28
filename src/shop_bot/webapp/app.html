@@ -14,28 +14,36 @@
     <link rel="icon" type="image/x-icon" href="{{ webapp_icon }}">
     <title>Информация о подписке VPN</title>
     <script>
-        window.setAuthToken = function (token) {
-            localStorage.setItem('auth_token', token);
-            document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
+        window._legacyAuthToken = localStorage.getItem('auth_token') || '';
+        if (!window._legacyAuthToken) {
+            const legacyCookie = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
+            if (legacyCookie) window._legacyAuthToken = decodeURIComponent(legacyCookie[2]);
+        }
+        if (window._legacyAuthToken) {
+            fetch('/api/auth/adopt', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + window._legacyAuthToken, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: window._legacyAuthToken })
+            }).finally(function () {
+                localStorage.removeItem('auth_token');
+                document.cookie = "auth_token=; max-age=0; path=/; SameSite=Lax";
+                window._legacyAuthToken = '';
+            });
+        }
+
+        window.setAuthToken = function () {
+            localStorage.removeItem('auth_token');
         };
 
         window.getAuthToken = function () {
-            let token = localStorage.getItem('auth_token');
-            if (!token) {
-                const match = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
-                if (match) {
-                    token = decodeURIComponent(match[2]);
-                    localStorage.setItem('auth_token', token);
-                }
-            } else {
-                document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
-            }
-            return token;
+            if (window._legacyAuthToken) return window._legacyAuthToken;
+            return /(?:^|; )auth_present=1(?:;|$)/.test(document.cookie || '') ? '1' : '';
         };
 
         window.removeAuthToken = function () {
+            window._legacyAuthToken = '';
             localStorage.removeItem('auth_token');
-            document.cookie = "auth_token=; max-age=0; path=/; SameSite=Lax";
+            document.cookie = "auth_present=; max-age=0; path=/; SameSite=Lax";
         };
 
         // Подписанные Telegram-данные текущей сессии Mini App. Пустая строка при
@@ -49,7 +57,7 @@
         window.authHeaders = function (extra) {
             const headers = extra ? Object.assign({}, extra) : {};
             const token = window.getAuthToken();
-            if (token) {
+            if (token && token !== '1') {
                 headers['Authorization'] = 'Bearer ' + token;
             }
             return headers;
@@ -71,12 +79,8 @@
             const url = new URL(window.location.href);
             let changed = false;
             if (url.searchParams.has('token')) {
-                const token = url.searchParams.get('token');
-                if (token) window.setAuthToken(token);
                 url.searchParams.delete('token');
                 changed = true;
-            } else {
-                window.getAuthToken(); // Refresh cookie age if token exists
             }
             if (url.searchParams.has('pending_token')) {
                 window._pendingActionToken = url.searchParams.get('pending_token');

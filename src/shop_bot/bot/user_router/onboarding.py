@@ -71,6 +71,24 @@ def register_onboarding(user_router: Router) -> None:
                 await message.answer("⚠️ Не удалось выполнить вход. Попробуйте ещё раз.")
             return
 
+        if command.args and command.args.startswith('sync_'):
+            sync_code = command.args[5:]
+            try:
+                from shop_bot.data_manager import database
+                email_user_id = database.consume_webapp_sync_code(sync_code)
+                if not email_user_id:
+                    await message.answer("⚠️ Ссылка для привязки устарела. Откройте кабинет и запросите её снова.")
+                    return
+                result = database.link_telegram_to_email_user(email_user_id, user_id, username)
+                if result is True:
+                    await message.answer("✅ Telegram привязан к аккаунту. Вернитесь в кабинет.")
+                else:
+                    await message.answer(f"⚠️ {result}")
+            except Exception:
+                logger.warning("Не удалось обработать sync_ deep-link", exc_info=True)
+                await message.answer("⚠️ Не удалось привязать Telegram. Попробуйте ещё раз.")
+            return
+
         # Обрабатываем активацию подарка
         if command.args and command.args.startswith('gift_'):
             gift_code = command.args[5:]  # Убираем "gift_"

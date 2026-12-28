@@ -144,6 +144,7 @@ async def login(request: Request):
     response = HTMLResponse(await asyncio.to_thread(_site_login_html))
     if request.cookies.get("auth_token"):
         response.delete_cookie("auth_token", path="/", secure=True, samesite="lax")
+        response.delete_cookie("auth_present", path="/", secure=True, samesite="lax")
     return response
 
 

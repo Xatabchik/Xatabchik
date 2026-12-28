@@ -117,57 +117,86 @@ def _issue_persistent_token_for_telegram_user(user_id: int) -> dict:
 @limiter.limit(AUTH_RATE_LIMIT)
 async def api_request_auth_token(request: Request):
     from shop_bot.data_manager import database
+    import hashlib
+    import secrets
+
     token = str(uuid.uuid4())[:36]
+    binder = secrets.token_urlsafe(32)
+    binder_hash = hashlib.sha256(binder.encode("utf-8")).hexdigest()
     TEMP_AUTH_TOKENS[token] = None
+    TEMP_AUTH_BINDERS[token] = binder_hash
     try:
-        database.create_webapp_auth_request(token)
+        database.create_webapp_auth_request(token, binder_hash)
         database.cleanup_old_webapp_auth_requests()
     except Exception as e:
         logger.error(f"Failed to persist webapp auth request: {e}")
     bot_username = get_setting("telegram_bot_username")
     auth_url = f"tg://resolve?domain={bot_username}&start=auth_{token}"
-    return {"ok": True, "token": token, "auth_url": auth_url}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"ok": True, "token": token, "auth_url": auth_url})
+    _set_login_binder_cookie(response, binder, request)
+    return response
 
 
 @app.get("/api/auth/check-token/{token}")
 @limiter.shared_limit(AUTH_CHECK_TOKEN_RATE_LIMIT, scope="auth_check_token")
 async def api_check_auth_token(token: str, request: Request):
     from shop_bot.data_manager import database
+    import hashlib
+    import hmac
+
+    def _binder_ok(expected_hash: str | None) -> bool:
+        binder = request.cookies.get("auth_login") or ""
+        if not expected_hash or not binder:
+            return False
+        actual = hashlib.sha256(binder.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(actual, str(expected_hash))
+
     # 1. Check in memory (waiting for bot confirmation, same-process fast path)
     if token in TEMP_AUTH_TOKENS and TEMP_AUTH_TOKENS[token] is not None:
+        if not _binder_ok(TEMP_AUTH_BINDERS.get(token)):
+            return {"ok": True, "authorized": False}
         user_id = TEMP_AUTH_TOKENS.pop(token)
+        TEMP_AUTH_BINDERS.pop(token, None)
         
         # Check existing token first
         existing_token = database.get_auth_token_by_user_id(user_id)
         if existing_token:
-            return {"ok": True, "authorized": True, "user_id": user_id, "token": existing_token}
+            return _auth_json(request, {"ok": True, "authorized": True, "user_id": user_id, "token": existing_token}, existing_token)
             
         # Generate persistent token
         persistent_token = str(uuid.uuid4())
         database.update_user_auth_token(user_id, persistent_token)
-        return {"ok": True, "authorized": True, "user_id": user_id, "token": persistent_token}
+        return _auth_json(request, {"ok": True, "authorized": True, "user_id": user_id, "token": persistent_token}, persistent_token)
     
     # 2. Check in DB (already authorized)
     user = database.get_user_by_auth_token(token)
     if user:
         if user.get('is_banned'):
             return {"ok": True, "authorized": False, "error": "Banned"}
-        return {"ok": True, "authorized": True, "user_id": user['telegram_id'], "token": token}
+        return _auth_json(request, {"ok": True, "authorized": True, "user_id": user['telegram_id'], "token": token}, token)
 
     # 3. Check webapp_auth_requests table (bot confirmed login from a different process/container)
     try:
-        confirmed_user_id = database.get_webapp_auth_request(token, consume=True)
+        expected_hash = database.get_webapp_auth_binder_hash(token)
+    except Exception:
+        expected_hash = None
+    if expected_hash and not _binder_ok(expected_hash):
+        return {"ok": True, "authorized": False}
+    try:
+        confirmed_user_id = database.get_webapp_auth_request(token, consume=bool(expected_hash))
     except Exception:
         confirmed_user_id = None
-    if confirmed_user_id:
-        if user and user.get('is_banned'):
+    if confirmed_user_id and expected_hash:
+        banned = database.get_user(confirmed_user_id)
+        if banned and banned.get('is_banned'):
             return {"ok": True, "authorized": False, "error": "Banned"}
         existing_token = database.get_auth_token_by_user_id(confirmed_user_id)
         if existing_token:
-            return {"ok": True, "authorized": True, "user_id": confirmed_user_id, "token": existing_token}
+            return _auth_json(request, {"ok": True, "authorized": True, "user_id": confirmed_user_id, "token": existing_token}, existing_token)
         persistent_token = str(uuid.uuid4())
         database.update_user_auth_token(confirmed_user_id, persistent_token)
-        return {"ok": True, "authorized": True, "user_id": confirmed_user_id, "token": persistent_token}
+        return _auth_json(request, {"ok": True, "authorized": True, "user_id": confirmed_user_id, "token": persistent_token}, persistent_token)
 
     return {"ok": True, "authorized": False}
 
@@ -189,7 +218,7 @@ async def api_create_token(request: Request, req: TokenRequest):
     status = result.pop("status_code", 200)
     if not result.get("ok"):
         return JSONResponse(result, status_code=status)
-    return {"ok": True, "token": result["token"]}
+    return _auth_json(request, {"ok": True, "token": result["token"]}, result["token"])
 
 
 @app.post("/api/auth/telegram-direct")
@@ -220,11 +249,11 @@ async def api_telegram_direct_auth(request: Request, req: TelegramDirectAuthRequ
 
         existing_token = database.get_auth_token_by_user_id(user_id)
         if existing_token:
-            return {"ok": True, "token": existing_token, "user_id": user_id}
+            return _auth_json(request, {"ok": True, "token": existing_token, "user_id": user_id}, existing_token)
 
         token = str(uuid.uuid4())
         database.update_user_auth_token(user_id, token)
-        return {"ok": True, "token": token, "user_id": user_id}
+        return _auth_json(request, {"ok": True, "token": token, "user_id": user_id}, token)
     except Exception as e:
         logger.error(f"Telegram direct auth error: {e}")
         return JSONResponse({"ok": False, "error": "Auth error"}, status_code=500)

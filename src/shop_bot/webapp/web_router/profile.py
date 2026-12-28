@@ -63,7 +63,10 @@ async def api_user_profile_change_password(request: Request):
 
     if not database.update_user_password_by_id(user["telegram_id"], new_password):
         return {"ok": False, "error": "Ошибка базы данных"}
-    return {"ok": True, "message": "Пароль изменён"}
+    import uuid
+    token = str(uuid.uuid4())
+    database.update_user_auth_token(user["telegram_id"], token)
+    return _auth_json(request, {"ok": True, "message": "Пароль изменён"}, token)
 
 
 @app.post("/api/user/profile/change-email/request")

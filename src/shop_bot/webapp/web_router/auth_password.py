@@ -10,7 +10,13 @@ import hmac
 
 
 def _hash_password_reset_code(email: str, code: str) -> str:
-    return hashlib.sha256(f"{email.strip().lower()}:{str(code).strip()}".encode("utf-8")).hexdigest()
+    from shop_bot.data_manager.database import otp_pepper
+
+    return hmac.new(
+        otp_pepper().encode("utf-8"),
+        f"{email.strip().lower()}:{str(code).strip()}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _password_reset_code_matches(email: str, code: str, stored_hash: str | None) -> bool:

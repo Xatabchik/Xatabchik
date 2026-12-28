@@ -28,10 +28,9 @@ KEYS_LIVE_STATE_RATE_LIMIT = "20/minute"
 
 
 @app.get("/api/user-status")
-async def api_user_status(request: Request, token: str | None = None):
+async def api_user_status(request: Request):
     try:
-        # Prefer query token; also accept Authorization header via helper.
-        user = _require_authenticated_user(request, token=token)
+        user = _require_authenticated_user(request)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -51,7 +50,7 @@ async def api_user_status(request: Request, token: str | None = None):
         }
     except Exception as e:
         logger.error(f"User status error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/key/personal")
@@ -94,7 +93,7 @@ async def api_key_rename(req: RenameKeyRequest, request: Request):
         return {"ok": False, "error": "Не удалось обновить название"}
     except Exception as e:
         logger.error(f"Error renaming key: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/key/devices/delete-all")
@@ -139,7 +138,7 @@ async def api_key_devices_delete_all(req: DeleteAllDevicesRequest, request: Requ
         return {"ok": True, "deleted": deleted, "total": len(devices)}
     except Exception as e:
         logger.error(f"Error deleting all devices: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.get("/api/user/transactions")
@@ -147,10 +146,9 @@ async def api_user_transactions(
     request: Request,
     page: int = 1,
     per_page: int = 10,
-    token: str | None = None,
 ):
     try:
-        user = _require_authenticated_user(request, token=token)
+        user = _require_authenticated_user(request)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -194,7 +192,7 @@ async def api_user_transactions(
         }
     except Exception as e:
         logger.error(f"Error fetching transactions: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/keys/search")
@@ -232,7 +230,7 @@ async def api_keys_search(req: SearchKeysRequest, request: Request):
         return {"ok": True, "html": html, "items": items, "total": len(found_keys)}
     except Exception as e:
         logger.error(f"Error searching keys: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/keys/live-state")

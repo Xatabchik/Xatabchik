@@ -331,7 +331,7 @@ async def api_create_topup_payment(req: CreateTopUpPaymentRequest, request: Requ
         return {"ok": False, "error": "Метод не поддерживается"}
     except Exception as e:
         logger.error(f"API Create TopUp Payment Error: {e}")
-        return {"ok": False, "error": str(e), "details": traceback.format_exc()}
+        return {"ok": False, "error": "Не удалось создать платёж"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

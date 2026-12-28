@@ -17,7 +17,7 @@ async function loadTransactions(page) {
         const data = await res.json();
 
         if (!data.ok) {
-            contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs">${data.error || 'Ошибка'}</div>`;
+            contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`;
             return;
         }
 

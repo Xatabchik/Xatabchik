@@ -4818,11 +4818,11 @@ def create_webhook_app(bot_controller_instance):
             if webapp_logo_file and webapp_logo_file.filename:
                 try:
                     from werkzeug.utils import secure_filename
-                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'}
+                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
                     orig_name = secure_filename(webapp_logo_file.filename)
                     ext = os.path.splitext(orig_name)[1].lower()
                     if ext not in allowed_ext:
-                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif, svg.', 'danger')
+                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.', 'danger')
                     else:
                         uploads_dir = os.path.join(
                             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

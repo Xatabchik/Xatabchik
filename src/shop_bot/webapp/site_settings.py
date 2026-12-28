@@ -22,6 +22,16 @@ def is_public_site():
     return _public_site.get()
 
 
+def _safe_public_url(raw: str) -> str:
+    if not raw or any(ch in raw for ch in ('"', "'", "<", ">", " ", "\n", "\r")):
+        return ""
+    if raw.startswith("/uploads/") or raw.startswith("/static/"):
+        return raw
+    if raw.startswith("https://") or raw.startswith("http://"):
+        return raw
+    return ""
+
+
 def brand_settings():
     settings = get_webapp_settings()
     title = (
@@ -29,8 +39,8 @@ def brand_settings():
         or (get_setting("panel_brand_title") or "").strip()
         or "Xatab VPN"
     )
-    logo = (settings.get("webapp_logo") or "").strip()
-    icon = (settings.get("webapp_icon") or logo).strip()
+    logo = _safe_public_url((settings.get("webapp_logo") or "").strip())
+    icon = _safe_public_url((settings.get("webapp_icon") or logo).strip())
     return {"title": title, "logo": logo, "icon": icon}
 
 

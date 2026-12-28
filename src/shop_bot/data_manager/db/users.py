@@ -46,6 +46,7 @@ __all__ = (
     "get_user_phone",
     "set_user_phone",
     "clear_user_phone",
+    "link_telegram_to_email_user",
 )
 
 
@@ -833,3 +834,60 @@ def create_user_by_email(email: str, password: str) -> dict | None:
     except Exception as e:
         logger.error(f"Failed to create user by email {email}: {e}")
         return None
+
+
+def link_telegram_to_email_user(email_user_id: int, tg_id: int, tg_username: str | None = None):
+    """Перенести email-аккаунт на реальный Telegram id.
+
+    Возвращает True либо текст ошибки.
+    """
+    try:
+        email_user_id = int(email_user_id)
+        tg_id = int(tg_id)
+    except (TypeError, ValueError):
+        return "Некорректный идентификатор"
+    if not is_email_only_user(email_user_id):
+        return "Telegram уже привязан"
+    if email_user_id == tg_id:
+        return True
+    if get_user(tg_id):
+        return "Этот Telegram уже зарегистрирован"
+    username = (tg_username or "").strip() or None
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = OFF")
+            tables = [
+                row[0]
+                for row in cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            ]
+            for table in tables:
+                if table == "users" or table.startswith("sqlite_"):
+                    continue
+                columns = {
+                    row[1]
+                    for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                for column in ("user_id", "telegram_id", "from_user_id", "activated_by_user_id", "consumed_by_user_id", "owner_telegram_id"):
+                    if column in columns:
+                        cursor.execute(
+                            f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
+                            (tg_id, email_user_id),
+                        )
+            if username:
+                cursor.execute(
+                    "UPDATE users SET telegram_id = ?, username = ? WHERE telegram_id = ?",
+                    (tg_id, username, email_user_id),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE users SET telegram_id = ? WHERE telegram_id = ?",
+                    (tg_id, email_user_id),
+                )
+            conn.commit()
+        return True if get_user(tg_id) else "Ошибка базы данных"
+    except sqlite3.Error as e:
+        logger.error("Failed to link telegram %s to email user %s: %s", tg_id, email_user_id, e)
+        return "Ошибка базы данных"

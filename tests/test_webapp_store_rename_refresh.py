@@ -422,7 +422,7 @@ def test_served_page_includes_key_cards_and_hashed_store_js(temp_db, app_client)
     )
     assert renamed.status_code == 200
     assert renamed.json().get("ok") is True
-    status = app_client.get("/api/user-status", params={"token": token})
+    status = app_client.get("/api/user-status", headers={"Authorization": f"Bearer {token}"})
     assert status.status_code == 200
     payload = status.json()
     assert payload.get("ok") is True

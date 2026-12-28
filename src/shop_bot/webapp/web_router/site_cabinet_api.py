@@ -255,5 +255,5 @@ def close_sessions(request: Request):
     if not database.update_user_auth_token(int(user["telegram_id"]), token):
         return JSONResponse({"ok": False}, status_code=500)
     response = JSONResponse({"ok": True})
-    _set_webapp_auth_cookie(response, token)
+    _set_webapp_auth_cookie(response, token, request)
     return response

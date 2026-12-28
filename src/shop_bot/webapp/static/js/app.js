@@ -204,8 +204,10 @@ setTimeout(updateThemeColor, 100);
 
 if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
-        window.removeAuthToken();
-        window.location.href = "/";
+        window.apiFetch('/api/auth/logout', { method: 'POST' }).finally(function () {
+            window.removeAuthToken();
+            window.location.href = "/";
+        });
     });
 }
 
@@ -1788,7 +1790,7 @@ async function openLteTopup(keyId) {
         const resp = await window.apiFetch('/api/lte-packages?key_id=' + encodeURIComponent(keyId));
         const data = await resp.json();
         if (!data.ok) {
-            if (list) list.innerHTML = `<div class="text-center text-red-400 py-4 text-xs font-bold">${data.error || 'Недоступно'}</div>`;
+            if (list) list.innerHTML = `<div class="text-center text-red-400 py-4 text-xs font-bold">${escapeHtmlAttr(data.error || 'Недоступно')}</div>`;
             return;
         }
         const lteLabel = (data.lte_label || 'LTE').toString();
@@ -2802,8 +2804,10 @@ document.addEventListener('click', (e) => {
 const logoutBtnMenu = document.getElementById('logout-btn-menu');
 if (logoutBtnMenu) {
     logoutBtnMenu.addEventListener('click', () => {
-        window.removeAuthToken();
-        window.location.href = '/';
+        window.apiFetch('/api/auth/logout', { method: 'POST' }).finally(function () {
+            window.removeAuthToken();
+            window.location.href = '/';
+        });
     });
 }
 
@@ -2881,7 +2885,7 @@ async function openActionModal(type, keyId, extraData = '') {
                 window._deviceModalState = { devices: data.devices, keyId, hostName: extraData, cooldown, canDelete: canDeleteDevice, page: 0 };
                 renderDeviceModalPage();
             } else {
-                contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs bg-red-400/10 border border-red-500/20 rounded-xl">${data.error || 'Ошибка'}</div>`;
+                contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs bg-red-400/10 border border-red-500/20 rounded-xl">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`;
             }
         } catch (e) {
             contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">Ошибка сети</div>';
@@ -3342,11 +3346,25 @@ async function takeSecretScreenshot() {
 
 function syncTelegram(botUsername) {
     let token = window.getAuthToken();
-    if(token) {
-        window.open(`https://t.me/${botUsername}?start=sync_${token}`, '_blank');
-    } else {
+    if (!token) {
         showNotification("Ошибка: токен не найден", "error");
+        return;
     }
+    if (token !== '1') {
+        window.open(`https://t.me/${botUsername}?start=sync_${token}`, '_blank');
+        return;
+    }
+    window.apiFetch('/api/auth/sync-link', { method: 'POST' }).then(function (resp) {
+        return resp.json();
+    }).then(function (data) {
+        if (data && data.ok && data.code) {
+            window.open(`https://t.me/${botUsername}?start=sync_${data.code}`, '_blank');
+        } else {
+            showNotification((data && data.error) || "Не удалось открыть привязку", "error");
+        }
+    }).catch(function () {
+        showNotification("Не удалось открыть привязку", "error");
+    });
 }
 
 function _maskRequisite(value) {

@@ -65,9 +65,9 @@ def _lte_topup_metadata(user_id: int, key_id: int, package: dict, payment_method
 
 
 @app.get("/api/lte-packages")
-async def api_lte_packages(request: Request, key_id: int, token: str | None = None):
+async def api_lte_packages(request: Request, key_id: int):
     """Пакеты докупки LTE для ключа владельца. Цена/размер только с сервера."""
-    user = _require_authenticated_user(request, token=token)
+    user = _require_authenticated_user(request)
     if not user:
         return _unauthorized()
     user_id = int(user["telegram_id"])
@@ -403,7 +403,7 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
         return {"ok": False, "error": "Метод не поддерживается"}
     except Exception as e:
         logger.error(f"API Create LTE topup Error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

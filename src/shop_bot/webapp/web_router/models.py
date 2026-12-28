@@ -81,7 +81,7 @@ class PasswordResetVerifyRequest(BaseModel):
 
 
 class SyncTgRequest(BaseModel):
-    token: str
+    token: str | None = None
     init_data: str
 
 

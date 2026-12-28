@@ -116,7 +116,23 @@ def initialize_db():
                 CREATE TABLE IF NOT EXISTS webapp_auth_requests (
                     token TEXT PRIMARY KEY,
                     user_id INTEGER,
+                    binder_hash TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_sync_codes (
+                    code TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_password_resets (
+                    email TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    attempts INTEGER DEFAULT 0
                 )
             ''')
             cursor.execute('''
@@ -686,6 +702,7 @@ def _ensure_email_verification_columns(cursor: sqlite3.Cursor) -> None:
         "email_code_hash": "TEXT",
         "email_code_expires_at": "TIMESTAMP",
         "email_code_last_sent_at": "TIMESTAMP",
+        "email_code_attempts": "INTEGER DEFAULT 0",
         # Новый email, ожидающий подтверждения кода при смене почты из профиля
         # (текущий auth_email остаётся действующим, пока код не подтверждён).
         "pending_email": "TEXT",
@@ -1241,6 +1258,22 @@ def run_migration():
             cursor.execute("PRAGMA foreign_keys = OFF")
             _ensure_users_columns(cursor)
             _ensure_email_verification_columns(cursor)
+            _ensure_table_column(cursor, "webapp_auth_requests", "binder_hash", "TEXT")
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_sync_codes (
+                    code TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_password_resets (
+                    email TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    attempts INTEGER DEFAULT 0
+                )
+            ''')
             _ensure_hosts_columns(cursor)
             _ensure_plans_columns(cursor)
             _ensure_support_tickets_columns(cursor)

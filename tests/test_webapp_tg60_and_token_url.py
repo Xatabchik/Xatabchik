@@ -8,10 +8,10 @@ GET /?token= (index) | query → кабинет | 303 + cookie auth_token → / 
 GET /token=<uuid> (dynamic_route) | path → кабинет | тот же 303 | да | редко, тот же cookie
 login.html после входа / savedToken | location /?token= | location / (cookie уже setAuthToken) | — | без чтения cookie GET / снова login
 app.html refreshAppData | fetch /?token= | apiFetch('/') + Bearer | — | HTML кабинета без query
-GET /api/user-status?token= | query | Bearer / cookie; query ещё принимаем | query для старых клиентов | не логировать token
-GET /api/user/transactions?token= | query | Bearer / cookie | query leftover | то же
-GET /api/lte-packages?key_id=&token= | query | Bearer / cookie | query leftover | то же
-GET /api/support/ticket-file (img src) | cookie, query в тестах | без изменений схемы | query leftover | img не шлёт Bearer
+GET /api/user-status?token= | query | Bearer / cookie | query больше не принимаем | не логировать token
+GET /api/user/transactions?token= | query | Bearer / cookie | query больше не принимаем | то же
+GET /api/lte-packages?key_id=&token= | query | Bearer / cookie | query больше не принимаем | то же
+GET /api/support/ticket-file (img src) | cookie | cookie / Bearer | query больше не принимаем | img шлёт cookie
 POST JSON token | body | body (без смены) | — | не в access log query
 pending_token query | отдельный one-shot | без изменений | да | не auth_token
 /api/auth/check-token/{id} | path one-shot Telegram poll | без изменений | — | не persistent auth
