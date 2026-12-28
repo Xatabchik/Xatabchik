@@ -167,9 +167,19 @@ def test_registered_handler_counts(temp_db):
     """Число зарегистрированных хендлеров на каждый тип события."""
     assert len(_router_handlers("message")) == 27
     callbacks = _router_handlers("callback_query")
-    assert len(callbacks) == 142
+    assert len(callbacks) == 141
     assert callbacks.count("referral_levels") == callbacks.count("referral_page") == 1
     assert len(_router_handlers("pre_checkout_query")) == 1
+
+
+def test_main_menu_fallback_help_actions(temp_db):
+    from shop_bot.bot import keyboards
+
+    menu = keyboards.create_main_menu_keyboard(
+        user_keys=[], trial_available=False, is_admin=False, show_create_bot=False,
+    )
+    callbacks = [button.callback_data for row in menu.inline_keyboard for button in row]
+    assert callbacks[-3:] == ["show_help", "show_about", "howto_vless"]
 
 
 def test_gift_username_catcher_registered_after_overlapping_handlers(temp_db):

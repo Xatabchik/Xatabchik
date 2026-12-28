@@ -24,9 +24,7 @@ from shop_bot.bot.admin_router.lte_settings import register_lte_settings
 from shop_bot.bot.admin_router.notifications import register_notifications
 from shop_bot.bot.admin_router.plans import register_plans
 from shop_bot.bot.admin_router.promo import register_promo
-from shop_bot.bot.admin_router.speedtest import register_speedtest_1
 from shop_bot.bot.admin_router.backup import register_backup
-from shop_bot.bot.admin_router.speedtest import register_speedtest_2
 from shop_bot.bot.admin_router.users import register_users_1
 from shop_bot.bot.admin_router.admins import register_admins_1
 from shop_bot.bot.admin_router.users import register_users_2
@@ -67,9 +65,7 @@ def get_admin_router() -> Router:
     register_notifications(admin_router)
     register_plans(admin_router)
     register_promo(admin_router)
-    register_speedtest_1(admin_router)
     register_backup(admin_router)
-    register_speedtest_2(admin_router)
     register_users_1(admin_router)
     register_admins_1(admin_router)
     register_users_2(admin_router)

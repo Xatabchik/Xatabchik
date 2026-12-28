@@ -6,6 +6,9 @@ API по-прежнему предоставляет фасад `shop_bot.data_m
 """
 import sqlite3
 import logging
+import tempfile
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 __all__ = (
@@ -308,28 +311,10 @@ def initialize_db():
             except Exception:
                 pass
             cursor.execute('''
-                CREATE TABLE IF NOT EXISTS host_speedtests (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_name TEXT NOT NULL,
-                    method TEXT NOT NULL,
-                    ping_ms REAL,
-                    jitter_ms REAL,
-                    download_mbps REAL,
-                    upload_mbps REAL,
-                    server_name TEXT,
-                    server_id TEXT,
-                    ok INTEGER NOT NULL DEFAULT 1,
-                    error TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_host_speedtests_host_time ON host_speedtests(host_name, created_at DESC)")
-
-            cursor.execute('''
                 CREATE TABLE IF NOT EXISTS resource_metrics (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    scope TEXT NOT NULL,                -- 'local' | 'host' | 'target'
-                    object_name TEXT NOT NULL,          -- 'panel' | host_name | target_name
+                    scope TEXT NOT NULL,                -- 'local' | 'host'
+                    object_name TEXT NOT NULL,          -- 'panel' | host_name
                     cpu_percent REAL,
                     mem_percent REAL,
                     disk_percent REAL,
@@ -341,21 +326,6 @@ def initialize_db():
                 )
             ''')
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_resource_metrics_scope_time ON resource_metrics(scope, object_name, created_at DESC)")
-
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS speedtest_ssh_targets (
-                    target_name TEXT PRIMARY KEY,
-                    ssh_host TEXT NOT NULL,
-                    ssh_port INTEGER DEFAULT 22,
-                    ssh_user TEXT,
-                    ssh_password TEXT,
-                    ssh_key_path TEXT,
-                    description TEXT,
-                    is_active INTEGER DEFAULT 1,
-                    sort_order INTEGER DEFAULT 0,
-                    metadata TEXT
-                )
-            ''')
 
             # === Franchise (managed clone bots) ===
             cursor.execute('''
@@ -587,7 +557,6 @@ def initialize_db():
                 "gift_share_text": "🎁 Получи подарочный VPN ключ! Активируй ссылку и начни использовать",
                 "btn_support_text": None,
                 "btn_about_text": None,
-                "btn_speed_text": None,
                 "btn_howto_text": None,
                 "btn_admin_text": None,
                 "btn_back_to_menu_text": None,
@@ -1276,6 +1245,47 @@ def _migrate_gift_tags(cursor: sqlite3.Cursor) -> None:
 
 
 
+def _backup_before_speedtest_removal() -> None:
+    """Отдельный снимок SQLite с правами 0600, не попадающий в рассылку бэкапов."""
+    with tempfile.NamedTemporaryFile(
+        dir=DB_FILE.parent, prefix=".before-speedtest-removal-", suffix=".db", delete=False
+    ) as file:
+        backup = Path(file.name)
+    try:
+        # Соединение миграции удерживает блокировку записи. Читаем с другого
+        # соединения, чтобы backup не ждал окончания собственной транзакции.
+        with closing(sqlite3.connect(DB_FILE)) as source, closing(sqlite3.connect(backup)) as dest:
+            source.backup(dest)
+            if dest.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise sqlite3.DatabaseError("Не удалось проверить резервную копию БД")
+    except Exception:
+        backup.unlink(missing_ok=True)
+        raise
+    logging.info("Резервная копия перед удалением Speedtest: %s", backup)
+
+
+def _remove_speedtest(conn: sqlite3.Connection) -> None:
+    """Удалить только устаревшие таблицы и действия, в том числе после восстановления БД."""
+    conn.execute("BEGIN IMMEDIATE")
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if tables & {"host_speedtests", "speedtest_ssh_targets"}:
+        _backup_before_speedtest_removal()
+        conn.execute("DROP TABLE IF EXISTS host_speedtests")
+        conn.execute("DROP TABLE IF EXISTS speedtest_ssh_targets")
+    if "bot_settings" in tables:
+        conn.execute("DELETE FROM bot_settings WHERE key = 'btn_speed_text'")
+    if "button_configs" in tables:
+        conn.execute("""
+            DELETE FROM button_configs
+            WHERE COALESCE(url, '') = '' AND (
+                callback_data IN ('user_speedtest_last', 'admin_speedtest')
+                OR callback_data GLOB 'admin_speedtest_*'
+                OR callback_data GLOB 'stt:*' OR callback_data GLOB 'stti:*'
+                OR callback_data GLOB 'rmt:*'
+            )
+        """)
+
+
 def run_migration():
     if not DB_FILE.exists():
         logging.error("Файл базы данных отсутствует, миграция пропущена.")
@@ -1312,7 +1322,6 @@ def run_migration():
             _ensure_vpn_keys_schema(cursor)
             _migrate_gift_tags(cursor)  # Обновить старые теги подарков на новый стандарт
             _ensure_key_usage_monitor_columns(cursor)
-            _ensure_ssh_targets_table(cursor)
             _ensure_ssh_known_hosts_table(cursor)
             _ensure_gift_tokens_table(cursor)
             _ensure_user_gifts_table(cursor)
@@ -1369,6 +1378,11 @@ def run_migration():
             )
             cursor.execute("PRAGMA foreign_keys = ON")
             conn.commit()
+            try:
+                _remove_speedtest(conn)
+            except (OSError, sqlite3.Error):
+                conn.rollback()
+                logging.exception("Удаление Speedtest отменено, старые данные сохранены")
     except sqlite3.Error as e:
         logging.error("Сбой миграции базы данных: %s", e)
         return
@@ -1743,7 +1757,7 @@ def _ensure_processed_payments_table(cursor: sqlite3.Cursor) -> None:
 
 
 def _backfill_encrypt_secrets_at_rest() -> None:
-    """Зашифровать уже сохранённые plaintext-секреты (settings / hosts / SSH-цели)."""
+    """Зашифровать уже сохранённые plaintext-секреты (settings / hosts)."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
@@ -1779,16 +1793,6 @@ def _backfill_encrypt_secrets_at_rest() -> None:
                         cursor.execute(
                             f"UPDATE xui_hosts SET {', '.join(sets)} WHERE host_name = ?",
                             params,
-                        )
-            except sqlite3.Error:
-                pass
-            try:
-                cursor.execute("SELECT target_name, ssh_password FROM speedtest_ssh_targets")
-                for target_name, ssh_password in cursor.fetchall():
-                    if ssh_password and not str(ssh_password).startswith(MANAGED_BOT_TOKEN_PREFIX):
-                        cursor.execute(
-                            "UPDATE speedtest_ssh_targets SET ssh_password = ? WHERE target_name = ?",
-                            (encrypt_managed_bot_token(str(ssh_password)), target_name),
                         )
             except sqlite3.Error:
                 pass

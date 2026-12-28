@@ -140,9 +140,6 @@ def create_main_menu_keyboard(
 
     builder.button(text=(get_setting("btn_support_text") or "🆘 Поддержка"), callback_data="show_help")
     builder.button(text=(get_setting("btn_about_text") or "ℹ️ О проекте"), callback_data="show_about")
-    
-
-    builder.button(text=(get_setting("btn_speed_text") or "⚡ Скорость"), callback_data="user_speedtest_last")
     builder.button(text=(get_setting("btn_howto_text") or "❓ Как использовать"), callback_data="howto_vless")
     
 
@@ -197,12 +194,11 @@ def create_admin_menu_keyboard() -> InlineKeyboardMarkup:
 
 def create_admin_system_menu_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="⚡ Тест скорости", callback_data="admin_speedtest")
     builder.button(text="📊 Мониторинг", callback_data="admin_monitor")
     builder.button(text="🗄 Бэкап БД", callback_data="admin_backup_db")
     builder.button(text="♻️ Восстановить БД", callback_data="admin_restore_db")
     builder.button(text="⬅️ Назад", callback_data="admin_menu")
-    builder.adjust(2, 2, 1)
+    builder.adjust(1, 2, 1)
     return builder.as_markup()
 
 
@@ -449,7 +445,7 @@ def create_admin_host_manage_keyboard(host_digest: str, node_class: str = 'unlim
     builder.button(text=f"💰 LTE-лимит хоста: {lte_limit_txt}", callback_data=f"admin_hosts_lte_limit:{host_digest}")
     builder.button(text="💰 LTE-пакеты хоста", callback_data=f"admin_hosts_lte_packages:{host_digest}")
 
-    builder.button(text="🔌 SSH (speedtest)", callback_data=f"admin_hosts_set_ssh:{host_digest}")
+    builder.button(text="🔌 SSH для мониторинга", callback_data=f"admin_hosts_set_ssh:{host_digest}")
     builder.button(text="🧾 Тарифы", callback_data=f"admin_hosts_to_plans:{host_digest}")
 
     class_label = "💰 Класс: Premium (LTE)" if (node_class or 'unlim') == 'premium' else "♾ Класс: Unlimited"
@@ -2044,54 +2040,14 @@ def create_admin_hosts_pick_keyboard(hosts: list[dict], action: str = "gift") ->
     if hosts:
         for h in hosts:
             name = h.get('host_name')
-            if action == "speedtest":
-
-                builder.button(text=name, callback_data=f"admin_{action}_pick_host_{name}")
-                builder.button(text="🛠 Автоустановка", callback_data=f"admin_speedtest_autoinstall_{name}")
-            else:
-                builder.button(text=name, callback_data=f"admin_{action}_pick_host_{name}")
+            builder.button(text=name, callback_data=f"admin_{action}_pick_host_{name}")
     else:
         builder.button(text="Хостов нет", callback_data="noop")
 
-    if action == "speedtest":
-        builder.button(text="🚀 Запустить для всех", callback_data="admin_speedtest_run_all")
-        builder.button(text="🔌 SSH цели", callback_data="admin_speedtest_ssh_targets")
     builder.button(text="⬅️ Назад", callback_data=f"admin_{action}_back_to_users")
-
-    if action == "speedtest":
-        rows = [2] * (len(hosts) if hosts else 1)
-
-        tail = [2, 1]
-    else:
-        rows = [1] * (len(hosts) if hosts else 1)
-        tail = [1]
-    builder.adjust(*(rows + tail))
+    builder.adjust(1)
     return builder.as_markup()
 
-
-def create_admin_ssh_targets_keyboard(ssh_targets: list[dict]) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if ssh_targets:
-        for t in ssh_targets:
-            name = t.get('target_name')
-
-            try:
-                digest = hashlib.sha1((name or '').encode('utf-8', 'ignore')).hexdigest()
-            except Exception:
-                digest = hashlib.sha1(str(name).encode('utf-8', 'ignore')).hexdigest()
-
-            builder.button(text=name, callback_data=f"stt:{digest}")
-            builder.button(text="🛠 Автоустановка", callback_data=f"stti:{digest}")
-    else:
-        builder.button(text="SSH-целей нет", callback_data="noop")
-
-    builder.button(text="🚀 Запустить для всех", callback_data="admin_speedtest_run_all_targets")
-    builder.button(text="⬅️ В админ-меню", callback_data="admin_menu")
-
-    rows = [2] * (len(ssh_targets) if ssh_targets else 1)
-    rows.extend([1, 1])
-    builder.adjust(*rows)
-    return builder.as_markup()
 
 def create_admin_keys_for_host_keyboard(
     host_name: str,
@@ -2232,10 +2188,10 @@ def create_dynamic_keyboard(
                     ]
 
         # Группировка админ-меню:
-        # - «Система» -> тест скорости / мониторинг / бэкап / восстановление
+        # - «Система» -> мониторинг / бэкап / восстановление
         # - «Настройки» -> администраторы / тарифы / триал
         if menu_type == "admin_menu" and button_configs:
-            system_actions = {"admin_speedtest", "admin_monitor", "admin_backup_db", "admin_restore_db"}
+            system_actions = {"admin_monitor", "admin_backup_db", "admin_restore_db"}
             settings_actions = {"admin_admins_menu", "admin_plans", "admin_trial"}
             # Удаляем старые кнопки из главного админ-меню
             removed_rows = [cfg.get("row_position", 2) for cfg in button_configs if cfg.get("callback_data") in (system_actions | settings_actions)]

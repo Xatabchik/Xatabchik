@@ -137,7 +137,7 @@ def register_hosts(admin_router: Router) -> None:
             f"💰 LTE-сквад: {lte_squad_txt}",
             f"💰 LTE-лимит по умолчанию: {lte_default_txt}",
             "",
-            "🔌 <b>SSH (speedtest)</b>",
+            "🔌 <b>SSH для мониторинга</b>",
             f"Host: {_safe(ssh_host)}",
             f"Port: {_safe(ssh_port)}",
             f"User: {_safe(ssh_user)}",
@@ -979,7 +979,7 @@ def register_hosts(admin_router: Router) -> None:
         await state.set_state(AdminHosts.waiting_set_ssh)
         await state.update_data(host_digest=digest, host_name=host_name)
         await callback.message.edit_text(
-            "🔌 <b>SSH для speedtest</b>\n\n"
+            "🔌 <b>SSH для мониторинга</b>\n\n"
             "Отправьте параметры в формате (каждое с новой строки):\n"
             "<code>ssh_host</code>\n<code>ssh_port</code>\n<code>ssh_user</code>\n<code>ssh_password</code>\n<code>ssh_key_path</code>\n\n"
             "Пароль или key_path можно оставить <code>-</code>.\n"

@@ -37,7 +37,6 @@ from . import plans
 from . import promo
 from . import referral
 from . import schema
-from . import ssh_targets
 from . import tickets
 from . import users
 
@@ -57,7 +56,6 @@ MODULES = (
     promo,
     referral,
     schema,
-    ssh_targets,
     tickets,
     users,
 )

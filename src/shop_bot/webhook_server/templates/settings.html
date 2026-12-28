@@ -1186,139 +1186,6 @@
 						<p>Группы тарифов ещё не добавлены.</p>
 					{% endif %}
 			</div>
-
-			{# --- SSH Цели для Speedtest (отдельно от хостов) --- #}
-			<div class="hr-text">SSH цели для Speedtest (не зависят от хостов)</div>
-			<div class="card mb-4">
-				<div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-					<h2 class="card-title mb-0">
-						<i class="ti ti-terminal me-2"></i>
-						SSH-цели для Speedtest
-					</h2>
-					<button type="button" class="btn btn-primary btn-sm pill" id="toggle-add-ssh-target-btn" aria-expanded="false" aria-controls="add-ssh-target-form-wrap">
-						<i class="ti ti-plus me-1"></i>
-						Добавить SSH-цель
-					</button>
-				</div>
-				<div class="card-body d-none" id="add-ssh-target-form-wrap">
-					<h4>
-						<i class="ti ti-plus me-2"></i>
-						Новая SSH-цель
-					</h4>
-					<form action="{{ url_for('create_ssh_target_route') }}" method="post">
-						<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-						<div class="row g-2">
-							<div class="col-12 col-md-6">
-								<label class="form-label small" for="ssh_target_name">Название цели:</label>
-								<input class="form-control pill" type="text" id="ssh_target_name" name="target_name" required />
-							</div>
-							<div class="col-12 col-md-6">
-								<label class="form-label small" for="ssh_target_host">SSH Host:</label>
-								<input class="form-control pill" type="text" id="ssh_target_host" name="ssh_host" placeholder="example.com или 1.2.3.4" required />
-							</div>
-							<div class="col-6 col-md-3">
-								<label class="form-label small" for="ssh_target_port">Port</label>
-								<input class="form-control pill" type="number" id="ssh_target_port" name="ssh_port" value="22" />
-							</div>
-							<div class="col-6 col-md-3">
-								<label class="form-label small" for="ssh_target_user">User</label>
-								<input class="form-control pill" type="text" id="ssh_target_user" name="ssh_user" placeholder="root" />
-							</div>
-							<div class="col-12 col-md-6 password-wrapper">
-								<label class="form-label small" for="ssh_target_password">Пароль (или оставьте пустым при ключе)</label>
-								<input class="form-control pill" type="password" id="ssh_target_password" name="ssh_password" />
-								<button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
-							</div>
-							<div class="col-12 col-md-6">
-								<label class="form-label small" for="ssh_target_key">Путь к приватному ключу (на сервере панели)</label>
-								<input class="form-control pill" type="text" id="ssh_target_key" name="ssh_key_path" placeholder="/app/keys/id_rsa" />
-							</div>
-							<div class="col-12">
-								<label class="form-label small" for="ssh_target_desc">Описание</label>
-								<input class="form-control pill" type="text" id="ssh_target_desc" name="description" />
-							</div>
-						</div>
-						<button type="submit" class="btn btn-sm btn-primary mt-2">
-							<i class="ti ti-plus me-1"></i>
-							Добавить SSH-цель
-						</button>
-					</form>
-				</div>
-			</div>
-
-			<div class="host-tiles-grid">
-				{% if ssh_targets %}
-					{% for t in ssh_targets %}
-					<details class="host-card rw-drawer rw-drawer-host host-tile">
-						<summary class="host-header rw-drawer-summary">
-							<h3>{{ t.target_name }}</h3>
-							<span class="rw-drawer-caret" aria-hidden="true"></span>
-							<form action="{{ url_for('delete_ssh_target_route', target_name=t.target_name) }}" method="post" data-confirm="Удалить SSH-цель '{{ t.target_name }}'?">
-								<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-								<button type="submit" class="btn btn-danger btn-sm">Удалить</button>
-							</form>
-						</summary>
-						<div class="rw-drawer-body">
-
-							<form action="{{ url_for('update_ssh_target_route', target_name=t.target_name) }}" method="post" style="margin: 8px 0;">
-								<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-								<div class="row g-2 align-items-end">
-									<div class="col-12 col-md-6">
-										<label class="form-label">SSH Host</label>
-										<input type="text" class="form-control pill" name="ssh_host" value="{{ t.ssh_host or '' }}" placeholder="example.com" />
-									</div>
-									<div class="col-6 col-md-3">
-										<label class="form-label">Port</label>
-										<input type="number" class="form-control pill" name="ssh_port" value="{{ t.ssh_port or '' }}" placeholder="22" />
-									</div>
-									<div class="col-6 col-md-3">
-										<label class="form-label">User</label>
-										<input type="text" class="form-control pill" name="ssh_user" value="{{ t.ssh_user or '' }}" placeholder="root" />
-									</div>
-									<div class="col-12 col-md-6">
-										<label class="form-label">Пароль</label>
-										<input type="password" class="form-control pill" name="ssh_password" value=""
-											placeholder="{{ 'пароль задан — оставьте пустым, чтобы не менять' if t.ssh_password else 'не задан' }}" />
-									</div>
-									<div class="col-12 col-md-6">
-										<label class="form-label">Путь к приватному ключу</label>
-										<input type="text" class="form-control pill" name="ssh_key_path" value="{{ t.ssh_key_path or '' }}" placeholder="/app/keys/id_rsa" />
-									</div>
-									<div class="col-12 col-md-6">
-										<label class="form-label">Описание</label>
-										<input type="text" class="form-control pill" name="description" value="{{ t.description or '' }}" />
-									</div>
-									<div class="col-12 col-md-6 d-flex align-items-end">
-										<button type="submit" class="btn btn-primary btn-sm pill">Сохранить</button>
-									</div>
-								</div>
-							</form>
-
-							<div class="d-flex gap-2 flex-wrap">
-								<form action="{{ url_for('run_ssh_target_speedtest_route', target_name=t.target_name) }}" method="post">
-									<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-									<label class="form-check form-check-inline small">
-										<input class="form-check-input" type="checkbox" name="accept_new_host_key" value="1" />
-										принять новый host key
-									</label>
-									<button type="submit" class="btn btn-outline-primary btn-sm pill">Тест скорости (SSH)</button>
-								</form>
-								<form action="{{ url_for('auto_install_speedtest_on_target_route', target_name=t.target_name) }}" method="post">
-									<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-									<label class="form-check form-check-inline small">
-										<input class="form-check-input" type="checkbox" name="accept_new_host_key" value="1" />
-										принять новый host key
-									</label>
-									<button type="submit" class="btn btn-outline-secondary btn-sm pill">Автоустановка Speedtest</button>
-								</form>
-							</div>
-						</div>
-					</details>
-					{% endfor %}
-				{% else %}
-					<p>SSH-цели не добавлены.</p>
-				{% endif %}
-			</div>
 		</section>
 	</div>
 
@@ -2529,10 +2396,6 @@
 										<input class="form-control form-control-sm" type="text" id="btn_about_text" name="btn_about_text" value="{{ settings.btn_about_text or '' }}" placeholder="ℹ️ О проекте" />
 									</div>
 									<div class="content-field">
-										<label class="form-label" for="btn_speed_text">Скорость</label>
-										<input class="form-control form-control-sm" type="text" id="btn_speed_text" name="btn_speed_text" value="{{ settings.btn_speed_text or '' }}" placeholder="⚡ Скорость" />
-									</div>
-									<div class="content-field">
 										<label class="form-label" for="btn_howto_text">Как использовать</label>
 										<input class="form-control form-control-sm" type="text" id="btn_howto_text" name="btn_howto_text" value="{{ settings.btn_howto_text or '' }}" placeholder="❓ Как использовать" />
 									</div>
@@ -2712,22 +2575,6 @@
       btn.setAttribute('aria-expanded', hidden ? 'true' : 'false');
       if (hidden) {
         const firstInput = wrap.querySelector('input[name="host_name"]');
-        if (firstInput) firstInput.focus();
-      }
-    });
-  })();
-
-  // Кнопка "Добавить SSH-цель" рядом с заголовком — показывает/скрывает форму
-  (function(){
-    const btn = document.getElementById('toggle-add-ssh-target-btn');
-    const wrap = document.getElementById('add-ssh-target-form-wrap');
-    if (!btn || !wrap) return;
-    btn.addEventListener('click', function(){
-      const hidden = wrap.classList.contains('d-none');
-      wrap.classList.toggle('d-none');
-      btn.setAttribute('aria-expanded', hidden ? 'true' : 'false');
-      if (hidden) {
-        const firstInput = wrap.querySelector('input[name="target_name"]');
         if (firstInput) firstInput.focus();
       }
     });

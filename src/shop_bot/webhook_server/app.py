@@ -47,7 +47,6 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from shop_bot.support_bot_controller import SupportBotController
-from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import backup_manager
 from shop_bot.data_manager import referral_tiers
@@ -67,7 +66,7 @@ from shop_bot.data_manager.remnawave_repository import (
     add_support_message, set_ticket_status, delete_ticket,
     bulk_close_open_tickets, bulk_delete_all_tickets, cleanup_ticket_media_ids,
     get_closed_tickets_count, get_all_tickets_count, update_host_subscription_url,
-    update_host_url, update_host_name, update_host_ssh_settings, get_latest_speedtest, get_speedtests,
+    update_host_url, update_host_name, update_host_ssh_settings,
     get_all_keys, get_keys_for_user, delete_key_by_id, normalize_key_comment, update_key_comment, get_keys_paginated,
     get_balance, adjust_user_balance, get_referrals_for_user,
     get_referral_balance, adjust_user_referral_balance,
@@ -75,7 +74,6 @@ from shop_bot.data_manager.remnawave_repository import (
 
     get_users_paginated, get_keys_counts_for_users,
 
-    get_all_ssh_targets, get_ssh_target, create_ssh_target, update_ssh_target_fields, delete_ssh_target,
     get_user,
     telegram_phone_link,
     get_admin_stats,
@@ -424,7 +422,6 @@ ALL_SETTINGS_KEYS = [
     "gift_share_text",
     "btn_support_text",
     "btn_about_text",
-    "btn_speed_text",
     "btn_howto_text",
     "btn_admin_text",
     "btn_back_to_menu_text",
@@ -1006,24 +1003,12 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/dashboard')
     @login_required
     def dashboard_page():
-        hosts = []
-        ssh_targets = []
-        try:
-            hosts = get_all_hosts()
-            ssh_targets = get_all_ssh_targets()
-        except Exception:
-            hosts = []
-            ssh_targets = []
-        for h in hosts:
-            try:
-                h['latest_speedtest'] = get_latest_speedtest(h['host_name'])
-            except Exception:
-                h['latest_speedtest'] = None
+        common_data = get_common_template_data()
         stats = {
             "user_count": get_user_count(),
             "total_keys": get_total_keys_count(),
             "total_spent": get_total_spent_sum(),
-            "host_count": len(hosts)
+            "host_count": len(common_data['hosts'])
         }
         
         page = request.args.get('page', 1, type=int)
@@ -1033,12 +1018,9 @@ def create_webhook_app(bot_controller_instance):
         total_pages = ceil(total_transactions / per_page)
         
         chart_data = get_daily_stats_for_charts(days=30)
-        common_data = get_common_template_data()
-        common_data['hosts'] = hosts
         
         return render_template(
             'dashboard.html',
-            ssh_targets=ssh_targets,
             stats=stats,
             chart_data=chart_data,
             transactions=transactions,
@@ -1046,16 +1028,6 @@ def create_webhook_app(bot_controller_instance):
             total_pages=total_pages,
             **common_data
         )
-
-    @flask_app.route('/dashboard/run-speedtests', methods=['POST'])
-    @login_required
-    def run_speedtests_route():
-        try:
-            speedtest_runner.run_speedtests_for_all_hosts()
-            return jsonify({"ok": True})
-        except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
-
 
     @flask_app.route('/dashboard/stats.partial')
     @login_required
@@ -2423,17 +2395,7 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/monitor')
     @login_required
     def monitor_page():
-        hosts = []
-        ssh_targets = []
-        try:
-            hosts = get_all_hosts()
-            ssh_targets = get_all_ssh_targets()
-        except Exception:
-            hosts = []
-            ssh_targets = []
-        common_data = get_common_template_data()
-        common_data['hosts'] = hosts
-        return render_template('monitor.html', ssh_targets=ssh_targets, **common_data)
+        return render_template('monitor.html', **get_common_template_data())
 
     @flask_app.route('/monitor/local.json')
     @login_required
@@ -2453,17 +2415,7 @@ def create_webhook_app(bot_controller_instance):
             data = {"ok": False, "error": str(e)}
         return jsonify(data)
 
-    @flask_app.route('/monitor/target/<target_name>.json')
-    @login_required
-    def monitor_target_json(target_name: str):
-        try:
-            data = resource_monitor.get_remote_metrics_for_target(target_name)
-        except Exception as e:
-            data = {"ok": False, "error": str(e)}
-        return jsonify(data)
-
-
-    @flask_app.route('/monitor/series/<scope>/<name>.json')
+    @flask_app.route('/monitor/series/<any(local,host):scope>/<name>.json')
     @login_required
     def monitor_series_json(scope: str, name: str):
         try:
@@ -4293,179 +4245,6 @@ def create_webhook_app(bot_controller_instance):
         flash('SSH-параметры обновлены.' if ok else 'Не удалось обновить SSH-параметры.', 'success' if ok else 'danger')
         return redirect(request.referrer or url_for('settings_page'))
 
-
-    @flask_app.route('/admin/ssh-targets/<target_name>/speedtest/run', methods=['POST'])
-    @login_required
-    def run_ssh_target_speedtest_route(target_name: str):
-        logger.info(f"Панель: запущен спидтест для SSH-цели '{target_name}'")
-        try:
-            accept_new = str(request.form.get("accept_new_host_key") or "").strip().lower() in (
-                "1", "true", "on", "yes",
-            )
-            res = asyncio.run(
-                speedtest_runner.run_and_store_ssh_speedtest_for_target(
-                    target_name, accept_new_host_key=accept_new
-                )
-            )
-        except Exception as e:
-            res = {"ok": False, "error": str(e)}
-        if res and res.get('ok'):
-            logger.info(f"Панель: спидтест для SSH-цели '{target_name}' завершён успешно")
-        else:
-            logger.warning(f"Панель: спидтест для SSH-цели '{target_name}' завершился с ошибкой: {res.get('error') if res else 'unknown'}")
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify(res)
-        flash(('Тест выполнен.' if res and res.get('ok') else f"Ошибка теста: {res.get('error') if res else 'unknown'}"), 'success' if res and res.get('ok') else 'danger')
-        return redirect(request.referrer or url_for('settings_page', tab='hosts'))
-
-
-    @flask_app.route('/admin/ssh-targets/speedtests/run-all', methods=['POST'])
-    @login_required
-    def run_all_ssh_target_speedtests_route():
-        logger.info("Панель: запуск спидтеста ДЛЯ ВСЕХ SSH-целей")
-        try:
-            targets = get_all_ssh_targets()
-        except Exception:
-            targets = []
-        errors = []
-        ok_count = 0
-        total = 0
-        for t in targets or []:
-            name = (t.get('target_name') or '').strip()
-            if not name:
-                continue
-            total += 1
-            try:
-                res = asyncio.run(speedtest_runner.run_and_store_ssh_speedtest_for_target(name))
-                if res and res.get('ok'):
-                    ok_count += 1
-                else:
-                    errors.append(f"{name}: {res.get('error') if res else 'unknown'}")
-            except Exception as e:
-                errors.append(f"{name}: {e}")
-        logger.info(f"Панель: завершён спидтест ДЛЯ ВСЕХ SSH-целей: ок={ok_count}, всего={total}")
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify({"ok": len(errors) == 0, "done": ok_count, "total": total, "errors": errors})
-        if errors:
-            flash(f"SSH цели: выполнено {ok_count}/{total}. Ошибки: {'; '.join(errors[:3])}{'…' if len(errors) > 3 else ''}", 'warning')
-        else:
-            flash(f"SSH цели: тесты скорости выполнены для всех ({ok_count}/{total})", 'success')
-        return redirect(request.referrer or url_for('dashboard_page'))
-
-
-    @flask_app.route('/admin/hosts/<host_name>/speedtest/run', methods=['POST'])
-    @login_required
-    def run_host_speedtest_route(host_name: str):
-        method = (request.form.get('method') or '').strip().lower()
-        logger.info(f"Панель: запущен спидтест для хоста '{host_name}', метод='{method or 'both'}'")
-        try:
-            accept_new = str(request.form.get("accept_new_host_key") or "").strip().lower() in (
-                "1", "true", "on", "yes",
-            )
-            if method == 'ssh':
-                res = asyncio.run(
-                    speedtest_runner.run_and_store_ssh_speedtest(
-                        host_name, accept_new_host_key=accept_new
-                    )
-                )
-            elif method == 'net':
-                res = asyncio.run(speedtest_runner.run_and_store_net_probe(host_name))
-            else:
-
-                res = asyncio.run(speedtest_runner.run_both_for_host(host_name))
-        except Exception as e:
-            res = {'ok': False, 'error': str(e)}
-        if res and res.get('ok'):
-            logger.info(f"Панель: спидтест для хоста '{host_name}' завершён успешно")
-        else:
-            logger.warning(f"Панель: спидтест для хоста '{host_name}' завершился с ошибкой: {res.get('error') if res else 'unknown'}")
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify(res)
-        flash(('Тест выполнен.' if res and res.get('ok') else f"Ошибка теста: {res.get('error') if res else 'unknown'}"), 'success' if res and res.get('ok') else 'danger')
-        return redirect(request.referrer or url_for('settings_page'))
-
-    @flask_app.route('/admin/hosts/<host_name>/speedtests.json')
-    @login_required
-    def host_speedtests_json(host_name: str):
-        try:
-            limit = int(request.args.get('limit') or 20)
-        except Exception:
-            limit = 20
-        try:
-            items = get_speedtests(host_name, limit=limit) or []
-            return jsonify({
-                'ok': True,
-                'items': items
-            })
-        except Exception as e:
-            return jsonify({'ok': False, 'error': str(e)}), 500
-
-    @flask_app.route('/admin/speedtests/run-all', methods=['POST'])
-    @login_required
-    def run_all_speedtests_route():
-
-        logger.info("Панель: запуск спидтеста ДЛЯ ВСЕХ хостов")
-        try:
-            hosts = get_all_hosts()
-        except Exception:
-            hosts = []
-        errors = []
-        ok_count = 0
-        for h in hosts:
-            name = h.get('host_name')
-            if not name:
-                continue
-            try:
-                res = asyncio.run(speedtest_runner.run_both_for_host(name))
-                if res and res.get('ok'):
-                    ok_count += 1
-                else:
-                    errors.append(f"{name}: {res.get('error') if res else 'unknown'}")
-            except Exception as e:
-                errors.append(f"{name}: {e}")
-        logger.info(f"Панель: завершён спидтест ДЛЯ ВСЕХ хостов: ок={ok_count}, всего={len(hosts)}")
-
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify({"ok": len(errors) == 0, "done": ok_count, "total": len(hosts), "errors": errors})
-        if errors:
-            flash(f"Выполнено для {ok_count}/{len(hosts)}. Ошибки: {'; '.join(errors[:3])}{'…' if len(errors) > 3 else ''}", 'warning')
-        else:
-            flash(f"Тесты скорости выполнены для всех хостов: {ok_count}/{len(hosts)}", 'success')
-        return redirect(request.referrer or url_for('dashboard_page'))
-
-
-    @flask_app.route('/admin/hosts/<host_name>/speedtest/install', methods=['POST'])
-    @login_required
-    def auto_install_speedtest_route(host_name: str):
-        accept_new = str(request.form.get("accept_new_host_key") or "").strip().lower() in (
-            "1", "true", "on", "yes",
-        )
-        try:
-            res = asyncio.run(
-                speedtest_runner.auto_install_speedtest_on_host(
-                    host_name, accept_new_host_key=accept_new
-                )
-            )
-        except Exception as e:
-            res = {'ok': False, 'log': str(e)}
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify({"ok": bool(res.get('ok')), "log": res.get('log')})
-        flash(('Установка завершена успешно.' if res.get('ok') else 'Не удалось установить speedtest на хост.') , 'success' if res.get('ok') else 'danger')
-
-        try:
-            log = res.get('log') or ''
-            short = '\n'.join((log.splitlines() or [])[-20:])
-            if short:
-                flash(short, 'secondary')
-        except Exception:
-            pass
-        return redirect(request.referrer or url_for('settings_page'))
-
     @flask_app.route('/admin/balance')
     @login_required
     def admin_balance_page():
@@ -4976,11 +4755,6 @@ def create_webhook_app(bot_controller_instance):
                     plan['effective_lte_packages'] = list(plan['lte_traffic_packages'])
 
             try:
-                host['latest_speedtest'] = get_latest_speedtest(host['host_name'])
-            except Exception:
-                host['latest_speedtest'] = None
-
-            try:
                 host['squads'] = get_host_squads(host['host_name'])
             except Exception:
                 host['squads'] = []
@@ -5007,12 +4781,6 @@ def create_webhook_app(bot_controller_instance):
                 host['squad_node_overlap'] = get_host_squad_overlap(host['host_name'])
             except Exception:
                 host['squad_node_overlap'] = []
-
-        try:
-            ssh_targets = get_all_ssh_targets()
-        except Exception:
-            ssh_targets = []
-        
 
         backups = []
         try:
@@ -5056,7 +4824,6 @@ def create_webhook_app(bot_controller_instance):
             'settings.html',
             settings=current_settings,
             npd=npd_admin_context(),
-            ssh_targets=ssh_targets,
             backups=backups,
             remnawave_squads=remnawave_squads,
             totp_qr_data_uri=totp_qr_data_uri,
@@ -5297,98 +5064,6 @@ def create_webhook_app(bot_controller_instance):
             flash(f'❌ Ошибка загрузки: {e}', 'danger')
         
         return redirect(url_for('modules_page'))
-
-    @flask_app.route('/admin/ssh-targets/create', methods=['POST'])
-    @login_required
-    def create_ssh_target_route():
-        name = (request.form.get('target_name') or '').strip()
-        ssh_host = (request.form.get('ssh_host') or '').strip()
-        ssh_port = request.form.get('ssh_port')
-        ssh_user = (request.form.get('ssh_user') or '').strip() or None
-        ssh_password = request.form.get('ssh_password')
-        ssh_key_path = (request.form.get('ssh_key_path') or '').strip() or None
-        description = (request.form.get('description') or '').strip() or None
-        try:
-            ssh_port_val = int(ssh_port) if ssh_port else 22
-        except Exception:
-            ssh_port_val = 22
-        if not name or not ssh_host:
-            flash('Укажите имя цели и SSH хост.', 'warning')
-            return redirect(url_for('settings_page', tab='hosts'))
-        ok = create_ssh_target(
-            target_name=name,
-            ssh_host=ssh_host,
-            ssh_port=ssh_port_val,
-            ssh_user=ssh_user,
-            ssh_password=ssh_password,
-            ssh_key_path=ssh_key_path,
-            description=description,
-        )
-        flash('SSH-цель добавлена.' if ok else 'Не удалось добавить SSH-цель.', 'success' if ok else 'danger')
-        return redirect(url_for('settings_page', tab='hosts'))
-
-    @flask_app.route('/admin/ssh-targets/<target_name>/update', methods=['POST'])
-    @login_required
-    def update_ssh_target_route(target_name: str):
-        ssh_host = (request.form.get('ssh_host') or '').strip() if 'ssh_host' in request.form else None
-        ssh_port_raw = (request.form.get('ssh_port') or '').strip() if 'ssh_port' in request.form else None
-        ssh_user = (request.form.get('ssh_user') or '').strip() if 'ssh_user' in request.form else None
-        raw_ssh_password = request.form.get('ssh_password') if 'ssh_password' in request.form else None
-        ssh_password = (raw_ssh_password or '').strip() or None
-        ssh_key_path = (request.form.get('ssh_key_path') or '').strip() if 'ssh_key_path' in request.form else None
-        description = (request.form.get('description') or '').strip() if 'description' in request.form else None
-        try:
-            ssh_port = int(ssh_port_raw) if ssh_port_raw else None
-        except Exception:
-            ssh_port = None
-        ok = update_ssh_target_fields(
-            target_name,
-            ssh_host=ssh_host,
-            ssh_port=ssh_port,
-            ssh_user=ssh_user,
-            ssh_password=ssh_password,
-            ssh_key_path=ssh_key_path,
-            description=description,
-        )
-        flash('SSH-цель обновлена.' if ok else 'Не удалось обновить SSH-цель.', 'success' if ok else 'danger')
-        return redirect(request.referrer or url_for('settings_page', tab='hosts'))
-
-    @flask_app.route('/admin/ssh-targets/<target_name>/delete', methods=['POST'])
-    @login_required
-    def delete_ssh_target_route(target_name: str):
-        ok = delete_ssh_target(target_name)
-        flash('SSH-цель удалена.' if ok else 'Не удалось удалить SSH-цель.', 'success' if ok else 'danger')
-        return redirect(url_for('settings_page', tab='hosts'))
-
-    
-
-    @flask_app.route('/admin/ssh-targets/<target_name>/speedtest/install', methods=['POST'])
-    @login_required
-    def auto_install_speedtest_on_target_route(target_name: str):
-        accept_new = str(request.form.get("accept_new_host_key") or "").strip().lower() in (
-            "1", "true", "on", "yes",
-        )
-        try:
-            res = asyncio.run(
-                speedtest_runner.auto_install_speedtest_on_target(
-                    target_name, accept_new_host_key=accept_new
-                )
-            )
-        except Exception as e:
-            res = {'ok': False, 'log': str(e)}
-        wants_json = 'application/json' in (request.headers.get('Accept') or '') or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        if wants_json:
-            return jsonify({"ok": bool(res.get('ok')), "log": res.get('log')})
-        flash(('Установка завершена успешно.' if res.get('ok') else 'Не удалось установить speedtest на цель.') , 'success' if res.get('ok') else 'danger')
-        try:
-            log = res.get('log') or ''
-            short = '\n'.join((log.splitlines() or [])[-20:])
-            if short:
-                flash(short, 'secondary')
-        except Exception:
-            pass
-        return redirect(request.referrer or url_for('settings_page', tab='hosts'))
-
 
     @flask_app.route('/settings/smtp/test', methods=['POST'])
     @login_required

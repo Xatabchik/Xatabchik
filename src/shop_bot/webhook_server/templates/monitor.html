@@ -116,7 +116,7 @@
 
 
 <div class="row g-3 mt-3">
-  <div class="col-12 col-lg-6">
+  <div class="col-12">
     <div class="card">
       <div class="card-header d-flex justify-content-between align-items-center">
         <h3 class="card-title mb-0">
@@ -157,53 +157,6 @@
           <div class="empty-state">
             <i class="fas fa-server text-muted mb-3"></i>
             <p class="text-muted">Хосты не добавлены</p>
-          </div>
-        {% endif %}
-    </div>
-  </div>
-</div>
-
-  <div class="col-12 col-lg-6">
-    <div class="card">
-      <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title mb-0">
-          <i class="fas fa-terminal text-warning me-2"></i>
-          SSH-цели
-        </h3>
-        <span class="badge bg-warning" id="targets-count">{{ ssh_targets|length }}</span>
-      </div>
-      <div class="card-body">
-        {% if ssh_targets %}
-          <div class="servers-list">
-          {% for t in ssh_targets %}
-            <div class="server-item" data-target="{{ t.target_name }}">
-              <div class="server-header">
-                <div class="server-info">
-                  <div class="server-name">
-                    <i class="fas fa-terminal me-2"></i>
-                    {{ t.target_name }}
-                  </div>
-                  <div class="server-url text-muted small">{{ t.ssh_host }}:{{ t.ssh_port or 22 }}</div>
-                </div>
-                <div class="server-status">
-                  <div class="status-indicator" id="target-status-{{ loop.index }}"></div>
-                  <button class="btn btn-outline-warning btn-sm ssh-target" data-target-name="{{ t.target_name }}" data-target="#target-{{ loop.index }}">
-                    <i class="fas fa-sync-alt"></i>
-                  </button>
-                </div>
-              </div>
-              <div class="server-metrics" id="target-{{ loop.index }}">
-                <div class="loading-spinner">
-                  <i class="fas fa-spinner fa-spin"></i> Загрузка...
-                </div>
-              </div>
-            </div>
-          {% endfor %}
-          </div>
-        {% else %}
-          <div class="empty-state">
-            <i class="fas fa-terminal text-muted mb-3"></i>
-            <p class="text-muted">SSH-цели не добавлены</p>
           </div>
         {% endif %}
       </div>
@@ -956,37 +909,13 @@
       });
     });
 
-    // Кнопки обновления SSH целей
-    document.querySelectorAll('button[data-target-name]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const name = btn.getAttribute('data-target-name');
-        const targetSel = btn.getAttribute('data-target');
-        const el = document.querySelector(targetSel);
-        const statusEl = document.querySelector(`#target-status-${Array.from(document.querySelectorAll('button[data-target-name]')).indexOf(btn) + 1}`);
-        
-        if (el) {
-          el.innerHTML = '<div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i> Загрузка...</div>';
-        }
-        if (statusEl) {
-          statusEl.className = 'status-indicator bg-warning';
-        }
-
-        const data = await fetchJSON(`{{ url_for('monitor_target_json', target_name='__T__') }}`.replace('__T__', encodeURIComponent(name)));
-        
-        if (el) renderRemote(el, data);
-        if (statusEl) {
-          statusEl.className = `status-indicator ${data.ok ? getStatusIndicator(data.cpu?.percent || 0) : 'bg-danger'}`;
-        }
-      });
-    });
-
     // Кнопка обновления всех
     document.getElementById('refresh-all')?.addEventListener('click', async () => {
       await refreshLocalPanel();
       await refreshCharts();
       
-      // Обновляем все хосты и цели
-      document.querySelectorAll('button[data-host], button[data-target-name]').forEach(btn => {
+      // Обновляем все хосты
+      document.querySelectorAll('button[data-host]').forEach(btn => {
         btn.click();
       });
     });

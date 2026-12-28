@@ -180,12 +180,31 @@ def test_every_global_name_in_the_package_resolves():
 
 @pytest.mark.parametrize(
     "event,expected",
-    [("message", 85), ("callback_query", 208)],
+    [("message", 85), ("callback_query", 196)],
 )
 def test_handler_counts_per_observer(temp_db, event, expected):
     """Сегмент, потерянный при сборке роутера, не проявился бы иначе никак."""
     router = _facade().get_admin_router()
     assert len(router.observers[event].handlers) == expected
+
+
+def test_system_menu_fallback_keyboard(temp_db):
+    from shop_bot.bot import keyboards
+
+    rows = keyboards.create_admin_system_menu_keyboard().inline_keyboard
+    assert [[button.callback_data for button in row] for row in rows] == [
+        ["admin_monitor"],
+        ["admin_backup_db", "admin_restore_db"],
+        ["admin_menu"],
+    ]
+
+
+def test_host_keyboard_keeps_ssh_for_monitoring(temp_db):
+    from shop_bot.bot import keyboards
+
+    rows = keyboards.create_admin_host_manage_keyboard("abc123").inline_keyboard
+    labels = {button.callback_data: button.text for row in rows for button in row}
+    assert labels["admin_hosts_set_ssh:abc123"] == "🔌 SSH для мониторинга"
 
 
 def test_router_registers_every_segment_exactly_once():
@@ -210,7 +229,7 @@ def test_router_registers_every_segment_exactly_once():
         for node in tree.body if isinstance(node, ast.ImportFrom)
         for alias in node.names if alias.name.startswith("register_")
     ]
-    assert len(called) == 33
+    assert len(called) == 31
     assert len(set(called)) == len(called), "сегмент зарегистрирован дважды"
     assert called == imported, "порядок вызовов должен совпадать с порядком импортов"
 

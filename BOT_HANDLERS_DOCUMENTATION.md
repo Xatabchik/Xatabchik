@@ -99,8 +99,7 @@ How-to: `howto_vless_*` по платформам.
 | Ключи хоста | `admin_host_keys`, `admin_key_*` | extend / delete / email |
 | Выдача ключа | FSM `AdminGiftKey` | `create_or_update_key_on_host` |
 | Рассылка | FSM `Broadcast` | `_send_broadcast_to` + reachability |
-| Speedtest | `admin_speedtest*` | `speedtest_runner` |
-| Мониторинг | `admin_monitor` | `resource_monitor` |
+| Мониторинг | `admin_monitor` | Метрики панели и хостов через `resource_monitor` |
 | Бэкап | `admin_backup_db`, `admin_restore_db` | `backup_manager` |
 | Админы | `admin_admins_menu` | список `admin_telegram_ids` |
 

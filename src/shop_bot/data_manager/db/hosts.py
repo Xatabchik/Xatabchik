@@ -27,9 +27,7 @@ __all__ = (
     "get_host",
     "update_host_ssh_settings",
     "get_all_hosts",
-    "insert_host_speedtest",
     "get_ssh_known_host_key",
-    "save_ssh_known_host_key",
     "update_key_host",
     "get_plans_for_host",
     "get_active_plans_for_host",
@@ -203,7 +201,7 @@ def apply_global_remnawave_to_hosts() -> int:
             ok_sub = True
             if sub is not None:
                 ok_sub = update_host_subscription_url(name, sub)
-            # host_url тоже держим в синхроне с панелью для speedtest/UI
+            # host_url тоже держим в синхроне с панелью для UI
             ok_url = True
             if base:
                 ok_url = update_host_url(name, base)
@@ -485,7 +483,7 @@ def update_host_ssh_settings(
     ssh_password: str | None = None,
     ssh_key_path: str | None = None,
 ) -> bool:
-    """Обновить SSH-параметры для speedtest/maintenance по хосту.
+    """Обновить SSH-параметры для мониторинга по хосту.
     Переданные None значения очищают соответствующие поля (ставят NULL).
     """
     try:
@@ -537,52 +535,6 @@ def get_all_hosts() -> list[dict]:
         logging.error(f"Ошибка получения списка всех хостов: {e}")
         return []
 
-def insert_host_speedtest(
-    host_name: str,
-    method: str,
-    ping_ms: float | None = None,
-    jitter_ms: float | None = None,
-    download_mbps: float | None = None,
-    upload_mbps: float | None = None,
-    server_name: str | None = None,
-    server_id: str | None = None,
-    ok: bool = True,
-    error: str | None = None,
-) -> bool:
-    """Сохранить результат спидтеста в таблицу host_speedtests."""
-    try:
-        host_name_n = normalize_host_name(host_name)
-        method_s = (method or '').strip().lower()
-        if method_s not in ('ssh', 'net'):
-            method_s = 'ssh'
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                '''
-                INSERT INTO host_speedtests
-                (host_name, method, ping_ms, jitter_ms, download_mbps, upload_mbps, server_name, server_id, ok, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                '''
-                , (
-                    host_name_n,
-                    method_s,
-                    ping_ms,
-                    jitter_ms,
-                    download_mbps,
-                    upload_mbps,
-                    server_name,
-                    server_id,
-                    1 if ok else 0,
-                    (error or None)
-                )
-            )
-            conn.commit()
-            return True
-    except sqlite3.Error as e:
-        logging.error(f"Не удалось сохранить запись speedtest для '{host_name}': {e}")
-        return False
-
-
 def get_ssh_known_host_key(host: str, port: int) -> dict | None:
     try:
         host_s = (host or "").strip()
@@ -600,29 +552,6 @@ def get_ssh_known_host_key(host: str, port: int) -> dict | None:
         logging.error("get_ssh_known_host_key failed: %s", e)
         return None
 
-
-def save_ssh_known_host_key(host: str, port: int, key_type: str, key_base64: str) -> bool:
-    try:
-        host_s = (host or "").strip()
-        port_i = int(port or 22)
-        type_s = (key_type or "").strip()
-        b64 = (key_base64 or "").strip()
-        if not host_s or not b64:
-            return False
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.execute(
-                """
-                INSERT INTO ssh_known_hosts (host, port, key_type, key_base64)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(host, port) DO UPDATE SET key_type = excluded.key_type, key_base64 = excluded.key_base64
-                """,
-                (host_s, port_i, type_s, b64),
-            )
-            conn.commit()
-        return True
-    except (sqlite3.Error, TypeError, ValueError) as e:
-        logging.error("save_ssh_known_host_key failed: %s", e)
-        return False
 
 def update_key_host(key_id: int, new_host_name: str) -> bool:
     return update_key_fields(key_id, host_name=new_host_name)

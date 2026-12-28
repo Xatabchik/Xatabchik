@@ -726,18 +726,11 @@ body {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary-color) 40%, transparent);
 }
 
-
-.card.card-compact .card-body { padding: 10px 12px; }
-.card.card-compact .card-header { padding: 8px 12px; }
 .table.table-compact > :not(caption) > * > * { padding: 6px 10px; }
 .table.table-compact td, .table.table-compact th { font-size: .92rem; }
 .table.table-compact .badge { font-size: .72rem; padding: .28em .5em; border-radius: 10px; }
 .pagination { gap: 2px; }
 .pagination .page-link { padding: .3rem .55rem; border-radius: 10px; }
-.card.glass { background: color-mix(in oklab, var(--bg-card) 70%, transparent); border: 1px solid var(--border-color); border-radius: calc(var(--ui-radius) + 2px); box-shadow: 0 8px 22px rgba(0,0,0,.22); }
-
-
-.btn.btn-xs { padding: 4px 10px; font-size: .78rem; line-height: 1.2; border-radius: 10px; }
 
 /* === Sidebar: Reference Design === */
 
@@ -826,9 +819,6 @@ body {
   /* не перебивать margin-top: auto у flex-колонки сайдбара */
   margin-top: auto !important;
 }
-
-
-.tiny { font-size: .86rem; opacity: .92; }
 
 
 .form-select.pill, .form-select.pill-md { -moz-appearance: none; -webkit-appearance: none; appearance: none; padding-right: 2.25rem; }
@@ -2394,7 +2384,6 @@ body.login-page {
   color: #fff;
 }
 .card { border-color: var(--border-color) !important; border-radius: 14px; background: var(--bg-card); }
-.card.glass,
 .host-card,
 .chart-container,
 .chat-box,
@@ -3104,16 +3093,6 @@ body.login-page {
   color: #51cf66 !important;
   box-shadow: 0 0 0 1px #51cf66, 0 0 6px rgba(81, 207, 102, 0.2) !important;
   font-weight: 600 !important;
-}
-
-
-
-.ssh-target .btn-outline-warning {
-  border-color: #ff922b !important;
-  color: #ff922b !important;
-  box-shadow: 0 0 0 1px #ff922b, 0 0 8px rgba(255, 146, 43, 0.3) !important;
-  font-weight: 600 !important;
-  text-shadow: 0 0 6px rgba(255, 146, 43, 0.4) !important;
 }
 
 .stat-card {

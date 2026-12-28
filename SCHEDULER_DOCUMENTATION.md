@@ -21,7 +21,6 @@
 | `check_traffic_boost_resets` | каждый тик | Месячный сброс основного пула / boost | `apply_key_monthly_reset_fields`, Remnawave reset |
 | `_maybe_enforce_dual_traffic_limits` | `dual_limit_interval_sec` (по умолчанию 120 с) | LTE: снять/вернуть сквад, disable | `enforce_dual_traffic_limits` → `remnawave_api` |
 | `_maybe_sync_keys_with_panels` | 30 мин | Сверить ключи с `list_users`, orphan/missing | `remnawave_api.list_users` |
-| `_maybe_run_periodic_speedtests` | 8 ч | SSH-speedtest по всем `speedtest_ssh_targets` | `run_and_store_ssh_speedtest_for_target` |
 | `_maybe_run_daily_backup` | `backup_interval_days` | ZIP `users.db` админам | `backup_manager.create_backup_file`, `send_backup_to_admins` |
 | `_maybe_collect_resource_metrics` | `monitoring_interval_sec` | CPU/RAM/диск панели и SSH-хостов, алерты | `resource_monitor`, `insert_resource_metric` |
 | `_maybe_auto_close_idle_tickets` | каждый тик | Автозакрытие тикетов | `idle_close.maybe_auto_close_idle_tickets` |
@@ -43,11 +42,11 @@ HWID-устройства планировщик **не** опрашивает: 
 
 ### `resource_monitor.py`
 
-`get_local_metrics` (psutil), `get_remote_metrics_for_host`, `get_remote_metrics_for_target` (SSH через хелперы `speedtest_runner`). Панель читает те же функции на `/monitor/*.json`.
+`get_local_metrics` собирает метрики панели через psutil, `get_remote_metrics_for_host` — метрики хоста из `xui_hosts` по SSH. Веб-панель использует те же функции на `/monitor/local.json` и `/monitor/host/<host_name>.json`.
 
-### `speedtest_runner.py`
+### `ssh_monitor.py`
 
-`net_probe_for_host` (SSRF-ограничения), `ssh_speedtest_for_host`, `run_and_store_*`, `auto_install_speedtest_on_*`, `StoredHostKeyPolicy`. Админ-бот и панель запускают тесты вручную; планировщик — только SSH-цели по расписанию.
+`connect` применяет `StoredHostKeyPolicy`: подключение разрешено только при совпадении ключа сервера с ранее сохранённым для этого адреса и порта. `exec_command` выполняет команды сбора метрик.
 
 ### `telegram_reachability.py`
 
