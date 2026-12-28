@@ -1,0 +1,5 @@
+const deviceLimit = plan ? (k.hwid_device_limit || 'без лимита') : 'не определён';
+const paidPlaces = k.extra_devices ? ` (докуплено: +${k.extra_devices})` : '';
+const deviceSummary = plan || k.extra_devices ? ` · Лимит устройств: ${deviceLimit}${paidPlaces}` : '';
+document.getElementById('kd-plan').textContent += deviceSummary;
+document.getElementById('kd-devices-summary').dataset.limit = deviceSummary;

@@ -327,7 +327,7 @@ document.addEventListener('click', (e) => {
     list.innerHTML = '';
     const total = (devices||[]).length;
     countEl.textContent = String(total);
-    if (summaryEl) summaryEl.textContent = total > 0 ? `Всего устройств: ${total}` : '';
+    if (summaryEl) summaryEl.textContent = `Подключено: ${total}${summaryEl.dataset.limit || ''}`;
     if (deleteAllBtn) deleteAllBtn.classList.toggle('d-none', total===0);
     if (!devices||devices.length===0){ empty.classList.remove('d-none'); if (pagEl) pagEl.classList.add('d-none'); return; }
     empty.classList.add('d-none');
@@ -363,6 +363,7 @@ document.addEventListener('click', (e) => {
       document.getElementById('kd-expiry').textContent = k.expire_at||'—';
       document.getElementById('kd-created').textContent = k.created_at||'';
       document.getElementById('kd-plan').textContent = plan ? `${plan.plan_name} (${plan.months} мес., ${Number(plan.price||0).toFixed(0)} RUB)` : 'Не определён';
+      {% include 'partials/admin_device_limit_js.html' %}
       const tp=[`База: ${fmtBytes(k.traffic_limit_bytes)}`];
       if (Number(k.traffic_boost_bytes||0)>0) tp.push(`+ буст: ${fmtBytes(k.traffic_boost_bytes)}`);
       if (k.next_traffic_reset_display) tp.push(`(сброс ${k.next_traffic_reset_display})`);

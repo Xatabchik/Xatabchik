@@ -1,5 +1,6 @@
 {% extends "base.html" %} {% block title %}Настройки Бота и Хостов{% endblock %}
 {% block content %}
+{% import "partials/device_settings.html" as devices with context %}
 
 <div id="settings">
 
@@ -852,6 +853,8 @@
 								{% endif %}
 							</form>
 
+							{{ devices.host_settings(host) }}
+
 							{# --- LTE хоста: дефолтный лимит и общий список пакетов докупки; тарифы хоста наследуют их --- #}
 							<details class="rw-drawer nested-drawer" style="margin: 8px 0;">
 							  <summary class="rw-drawer-summary">
@@ -977,9 +980,7 @@
 											{% else %}
 											<span class="plan-badge badge-unlimited"><i class="ti ti-infinity"></i> Безлимит</span>
 											{% endif %}
-											{% if plan.hwid_device_limit %}
-											<span class="plan-badge badge-devices"><i class="ti ti-devices"></i> {{ plan.hwid_device_limit }} устр.</span>
-											{% endif %}
+											<span class="plan-badge badge-devices"><i class="ti ti-devices"></i> {{ plan.hwid_device_limit or '∞' }} устр.{{ ' (хост)' if plan.inherit_hwid_limit else '' }}</span>
 											{% if eff_lte_gb > 0 %}
 											<span class="plan-badge badge-lte">💰 {{ host.lte_label or 'LTE' }} {{ eff_lte_gb|round(1) }} ГБ{{ '' if lte_gb > 0 else ' (хост)' }}</span>
 											{% endif %}
@@ -1016,10 +1017,7 @@
 															<label>Лимит трафика, ГБ (0 = безлимит)</label>
 															<input type="number" step="0.01" class="form-control pill" name="traffic_limit_gb" value="{{ traffic_gb|round(2) if traffic_gb > 0 else '' }}" placeholder="0 = безлимит" />
 														</div>
-														<div>
-															<label>Лимит устройств</label>
-															<input type="number" class="form-control pill" name="hwid_device_limit" value="{{ plan.hwid_device_limit or '' }}" placeholder="Без лимита" />
-														</div>
+														{{ devices.plan_fields(host, plan) }}
 														<div>
 															<label>{{ host.lte_label or 'LTE' }} пул, ГБ 💰</label>
 															<input type="number" step="0.01" class="form-control pill" name="lte_limit_gb" value="{{ lte_gb|round(2) if lte_gb > 0 else '' }}" placeholder="{{ ('наследуется от хоста: ' ~ (host.lte_default_limit_bytes / 1073741824)|round(2) ~ ' ГБ') if host.lte_default_limit_bytes else ('0 = нет ' ~ (host.lte_label or 'LTE')) }}" />
@@ -1031,6 +1029,8 @@
 													</div>
 													<button type="submit" class="btn btn-primary btn-sm pill"><i class="ti ti-device-floppy"></i> Сохранить</button>
 												</form>
+
+												{{ devices.packages(host, plan) }}
 
 												{#
 												  Пулы докупки раздельные и не взаимозаменяемые:
@@ -1160,10 +1160,7 @@
 												<label>Лимит трафика, ГБ</label>
 												<input type="number" step="0.01" class="form-control pill" name="traffic_limit_gb" placeholder="0 = безлимит" />
 											</div>
-											<div>
-												<label>Лимит устройств</label>
-												<input type="number" class="form-control pill" name="hwid_device_limit" placeholder="Без лимита" />
-											</div>
+											{{ devices.plan_fields(host) }}
 											<div>
 												<label>{{ host.lte_label or 'LTE' }} пул, ГБ 💰</label>
 												<input type="number" step="0.01" class="form-control pill" name="lte_limit_gb" placeholder="0 = нет {{ host.lte_label or 'LTE' }}" />

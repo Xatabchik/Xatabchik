@@ -50,6 +50,8 @@ from shop_bot.support_bot_controller import SupportBotController
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import backup_manager
 from shop_bot.data_manager import referral_tiers
+from shop_bot.data_manager import device_catalog, device_quota
+from shop_bot.webhook_server import device_admin
 from shop_bot.data_manager.payment_flow_log import log_dispatch_done, log_payment_stage
 from shop_bot.data_manager.yookassa_link import decide_yookassa_link
 from shop_bot.data_manager import remnawave_repository as rw_repo
@@ -855,6 +857,8 @@ def create_webhook_app(bot_controller_instance):
                 return redirect(url_for('login_page'))
             return f(*args, **kwargs)
         return decorated_function
+
+    device_admin.register_routes(flask_app, login_required)
 
     # In-memory brute-force protection for panel login (CWE-307).
     # 5 attempts / 5 minutes per client IP.
@@ -3021,21 +3025,9 @@ def create_webhook_app(bot_controller_instance):
         except Exception:
             owner = None
 
-        plan = None
-        plan_id = None
-        try:
-            desc = key.get('description')
-            if isinstance(desc, str) and desc.strip().startswith('{'):
-                meta = json.loads(desc)
-                if isinstance(meta, dict) and meta.get('plan_id') is not None:
-                    plan_id = int(meta.get('plan_id'))
-        except Exception:
-            plan_id = None
-        if plan_id:
-            try:
-                plan = get_plan_by_id(plan_id)
-            except Exception:
-                plan = None
+        plan = _resolve_key_plan(key)
+        base_devices = int((plan or {}).get("hwid_device_limit") or 0)
+        extra_devices = device_quota.extra_devices(key_id)
 
         host_name = key.get('host_name')
         plans_for_host = []
@@ -3112,7 +3104,8 @@ def create_webhook_app(bot_controller_instance):
                 "traffic_limit_strategy": key.get('traffic_limit_strategy') or "NO_RESET",
                 "next_traffic_reset_at": key.get('next_traffic_reset_at'),
                 "next_traffic_reset_display": format_next_traffic_reset_display(key.get('next_traffic_reset_at')),
-                "hwid_device_limit": (plan or {}).get('hwid_device_limit'),
+                "hwid_device_limit": base_devices + extra_devices if base_devices > 0 else 0,
+                "extra_devices": extra_devices,
                 "subscription_url": subscription_url,
             },
             "owner": {
@@ -3171,6 +3164,8 @@ def create_webhook_app(bot_controller_instance):
         email = key.get('key_email') or key.get('email')
         if not host_name or not email:
             return jsonify({"ok": False, "error": "invalid_key"}), 400
+        if normalize_host_name(plan.get("host_name")) != normalize_host_name(host_name):
+            return jsonify({"ok": False, "error": "plan_host_mismatch"}), 400
 
         # Сохраняем текущий срок действия ключа неизменным
         expiry_ms = None
@@ -3214,6 +3209,8 @@ def create_webhook_app(bot_controller_instance):
                 traffic_limit_bytes=plan_traffic_limit,
                 traffic_limit_strategy=plan_traffic_strategy,
                 hwid_device_limit=plan_device_limit,
+                # Активные места добавляются к новой базе под замком продления.
+                renewal_key_id=key_id,
                 plan_id=plan_id,
             ))
         except Exception as e:
@@ -4730,7 +4727,9 @@ def create_webhook_app(bot_controller_instance):
                 sq["class_badge_compact"] = "OTHER"
         for host in hosts:
             host['plans'] = get_plans_for_host(host['host_name'])
+            host['device_packages'] = device_catalog.list_packages(host_name=host['host_name'])
             for plan in host['plans']:
+                plan['device_packages'] = device_catalog.list_packages(plan_id=plan['plan_id'])
                 # Пулы докупки раздельные: 'main' (основной трафик) и 'lte' (💰 premium-ноды).
                 # Раньше здесь читался только main, поэтому LTE-пакеты, созданные в
                 # Telegram-админке, были не видны, а форма добавления писала в main — и
@@ -5676,7 +5675,6 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def add_plan_route():
         traffic_gb_raw = (request.form.get('traffic_limit_gb') or '').strip()
-        devices_raw = (request.form.get('hwid_device_limit') or '').strip()
         lte_gb_raw = (request.form.get('lte_limit_gb') or '').strip()
         reset_price_raw = (request.form.get('main_reset_price_rub') or '').strip()
 
@@ -5688,12 +5686,11 @@ def create_webhook_app(bot_controller_instance):
             except (TypeError, ValueError):
                 traffic_limit_bytes = 0
 
-        hwid_device_limit = None
-        if devices_raw:
-            try:
-                hwid_device_limit = int(devices_raw)
-            except (TypeError, ValueError):
-                hwid_device_limit = None
+        try:
+            device_fields = device_admin.plan_fields(request.form)
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('settings_page', tab='hosts'))
 
         lte_limit_bytes = 0
         if lte_gb_raw:
@@ -5716,9 +5713,9 @@ def create_webhook_app(bot_controller_instance):
             months=int(request.form['months']),
             price=float(request.form['price']),
             traffic_limit_bytes=traffic_limit_bytes,
-            hwid_device_limit=hwid_device_limit,
             lte_limit_bytes=lte_limit_bytes,
             main_reset_price_rub=main_reset_price_rub,
+            **device_fields,
         )
         flash(f"Новый тариф для хоста '{request.form['host_name']}' добавлен.", 'success')
         return redirect(url_for('settings_page', tab='hosts'))
@@ -5775,13 +5772,11 @@ def create_webhook_app(bot_controller_instance):
             except (TypeError, ValueError):
                 pass
 
-        devices_raw = request.form.get('hwid_device_limit')
-        if devices_raw is not None:
-            devices_raw = devices_raw.strip()
-            try:
-                kwargs['hwid_device_limit'] = int(devices_raw) if devices_raw else None
-            except (TypeError, ValueError):
-                pass
+        try:
+            kwargs.update(device_admin.plan_fields(request.form))
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('settings_page', tab='hosts'))
 
         lte_gb_raw = request.form.get('lte_limit_gb')
         if lte_gb_raw is not None:
