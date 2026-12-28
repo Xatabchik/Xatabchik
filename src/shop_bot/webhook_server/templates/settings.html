@@ -1768,17 +1768,18 @@
 					</div>
 					<div class="card-body">
 						<div class="mb-3">
-							<input type="hidden" name="enable_referrals" value="off" />
-							<div class="form-check mb-3">
-								<input class="form-check-input" type="checkbox" id="enable_referrals" name="enable_referrals" value="true" {% if settings.enable_referrals == 'true' %}checked{% endif %}>
-								<label class="form-check-label" for="enable_referrals">Включить реферальную систему</label>
+							<div class="mb-3">
+								Реферальная программа {{ 'включена' if settings.enable_referrals == 'true' else 'выключена' }}.
+								<a href="{{ url_for('referral_program_tiers_page') }}">Изменить режим и уровни</a>
 							</div>
 							
+							{% if (settings.referral_mode or 'legacy') == 'legacy' %}
 							<input type="hidden" name="enable_referral_days_bonus" value="off" />
 							<div class="form-check form-switch">
 								<input class="form-check-input" type="checkbox" id="enable_referral_days_bonus" name="enable_referral_days_bonus" {{ 'checked' if settings.get('enable_referral_days_bonus', 'true') == 'true' else '' }}>
 								<label class="form-check-label" for="enable_referral_days_bonus">Бонус +1 день к ключу пригласившему</label>
 							</div>
+							{% endif %}
 						</div>
 						<div class="alert alert-info d-flex align-items-center" role="alert">
 							<i class="ti ti-info-circle me-2"></i>

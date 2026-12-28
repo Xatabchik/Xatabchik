@@ -1,0 +1,84 @@
+{% extends "referral_program/_page.html" %}
+{% set heading = 'Аналитика' %}
+{% block report %}
+<div class="card mb-3">
+  <div class="card-body">
+    <form method="get" class="row align-items-end g-2">
+      <div class="col-sm-4 col-lg-3">
+        <label class="form-label" for="start">С (МСК)</label>
+        <input class="form-control" name="start" id="start" type="date" value="{{ period.start }}">
+      </div>
+      <div class="col-sm-4 col-lg-3">
+        <label class="form-label" for="end">По (МСК) включительно</label>
+        <input class="form-control" name="end" id="end" type="date" value="{{ period.end }}">
+      </div>
+      <div class="col-auto">
+        <button class="btn btn-primary" type="submit">Показать</button>
+        <a class="btn" href="{{ url_for('referral_program_analytics_page') }}">Всё время</a>
+      </div>
+    </form>
+  </div>
+</div>
+<div class="row row-deck g-3 mb-3">
+  {% for label, amount in [('Выручка от рефералов', revenue), ('Начисления партнёрам', reward), ('Выручка за вычетом начислений', revenue - reward)] %}
+  <div class="col-md-4">
+    <div class="card card-sm"><div class="card-body">
+      <div class="subheader">{{ label }}</div>
+      <div class="h1 mb-0">{{ money(amount) }}</div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+<div class="card mb-3">
+  <div class="card-header">
+    <h2 class="card-title">Топ-20 партнёров за период</h2>
+    <div class="card-actions"><a href="{{ url_for('referral_program_rewards_page', **period) }}">Журнал начислений</a></div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>#</th><th>Партнёр</th><th>Выручка</th><th>Начисления</th><th>После начислений</th></tr></thead>
+      <tbody>
+        {% for row in ranking %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td><a href="{{ url_for('referral_program_partner_page', user_id=row.user_id) }}">
+            {{ row.user_id }}{% if row.username %} · @{{ row.username }}{% endif %}</a></td>
+          <td>{{ money(row.revenue) }}</td><td>{{ money(row.reward) }}</td><td>{{ money(row.revenue - row.reward) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-center text-secondary py-4">За этот период операций нет.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-secondary">
+    Выручка — успешные внешние платежи по текущим привязкам рефералов. Оплаты с баланса не учитываются повторно.
+    Начисления взяты из журнала. Выводы не вычитаются повторно.
+  </div>
+</div>
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Распределение по уровням сейчас</h2></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr>
+        <th>Уровень</th><th>Партнёров</th><th>Активных / всего</th><th>Личный %</th><th>Риск понижения</th>
+        <th>За месяц</th><th>За всё время</th><th>Выведено</th><th>Доступно</th>
+      </tr></thead>
+      <tbody>
+        {% for row in groups %}
+        {% set lv = levels[row.level_id] %}
+        <tr>
+          <td><a href="{{ url_for('referral_program_partners_page', level=lv.id) }}">{{ lv.emoji }} {{ lv.name }}</a></td>
+          <td>{{ row.partners }}</td><td>{{ row.active }} / {{ row.invited }}</td>
+          <td>{{ row.overrides }}</td><td>{{ row.grace }}</td>
+          <td>{{ money(row.month) }}</td><td>{{ money(row.earned) }}</td>
+          <td>{{ money(row.withdrawn) }}</td><td>{{ money(row.available) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-center text-secondary py-4">Пока нет партнёров.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

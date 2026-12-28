@@ -1,0 +1,70 @@
+{% extends "referral_program/_page.html" %}
+{% set heading = 'Партнёры' %}
+{% block report %}
+<div class="card">
+  <div class="card-body">
+    <form class="row g-2 align-items-end" method="get">
+      <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="q">Поиск по всем пользователям</label>
+        <input class="form-control" id="q" name="q" value="{{ filters.q }}" placeholder="ID или @username" maxlength="100">
+      </div>
+      <div class="col-sm-6 col-lg-2">
+        <label class="form-label" for="level">Уровень</label>
+        <select class="form-select" id="level" name="level">
+          <option value="">Все уровни</option>
+          {% for lv in program.levels %}
+          <option value="{{ lv.id }}" {% if lv.id == filters.level %}selected{% endif %}>{{ lv.emoji }} {{ lv.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6 col-lg-2">
+        <label class="form-label" for="status">Условия</label>
+        <select class="form-select" id="status" name="status">
+          {% for key, name in [('', 'Все'), ('override', 'Личный процент'), ('grace', 'Риск понижения'), ('active', 'Есть активные'), ('inactive', 'Нет активных')] %}
+          <option value="{{ key }}" {% if key == filters.status %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6 col-lg-2">
+        <label class="form-label" for="sort">Сначала</label>
+        <select class="form-select" id="sort" name="sort">
+          {% for key, name in [('active', 'Больше активных'), ('total', 'Больше приглашённых'), ('month', 'Доход за месяц'), ('earned', 'Доход за всё время'), ('grace', 'Ближе понижение')] %}
+          <option value="{{ key }}" {% if key == filters.sort %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto">
+        <button class="btn btn-primary" type="submit">Найти</button>
+        <a class="btn" href="{{ url_for('referral_program_partners_page') }}">Сбросить</a>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table text-nowrap">
+      <thead><tr>
+        <th>Партнёр</th><th>Уровень</th><th>Активных / всего</th><th>Ставка уровня</th><th>Личная</th>
+        <th>Уровень сохранён до (МСК)</th><th>За месяц</th><th>Начислено</th><th>Выведено</th><th>Доступно</th>
+      </tr></thead>
+      <tbody>
+        {% for row in table.rows %}
+        {% set lv = levels[row.level_id] %}
+        <tr>
+          <td><a href="{{ url_for('referral_program_partner_page', user_id=row.user_id) }}">
+            {{ row.user_id }}{% if row.username %} · @{{ row.username }}{% endif %}</a></td>
+          <td>{{ lv.emoji }} {{ lv.name }}</td>
+          <td>{{ row.active_count }} / {{ row.total_count }}</td>
+          <td>{{ rate(lv.percentage) }}</td>
+          <td>{% if row.override_percent is not none %}<span class="badge bg-blue-lt">{{ rate(row.override_percent) }}</span>{% else %}—{% endif %}</td>
+          <td class="text-warning">{{ msk(row.grace_until) }}</td>
+          <td>{{ money(row.earned_month) }}</td><td>{{ money(row.earned) }}</td>
+          <td>{{ money(row.withdrawn) }}</td><td>{{ money(row.available) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="text-center text-secondary py-4">Партнёры не найдены. Для назначения личного процента найдите пользователя по ID или имени.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager() }}
+</div>
+{% endblock %}

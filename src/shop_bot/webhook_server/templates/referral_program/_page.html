@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% macro money(amount) -%}
+  {{ '%.2f ₽'|format(amount) if amount is not none else '—' }}
+{%- endmacro %}
+{% macro rate(value) -%}
+  {{ '%g%%'|format(value) if value is not none else '—' }}
+{%- endmacro %}
+{% macro pager() %}
+  {% if table.page > 1 or table.has_next %}
+  <div class="card-footer d-flex align-items-center gap-3">
+    {% if table.page > 1 %}<a class="btn btn-sm" href="{{ url_for(request.endpoint, page=table.page - 1, **filters) }}">Назад</a>{% endif %}
+    <span class="text-secondary">Страница {{ table.page }}</span>
+    {% if table.has_next %}<a class="btn btn-sm" href="{{ url_for(request.endpoint, page=table.page + 1, **filters) }}">Далее</a>{% endif %}
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% block title %}Рефералка — {{ heading }}{% endblock %}
+{% block content %}
+<div class="page-header d-print-none mb-3">
+  <div class="row align-items-center g-2">
+    <div class="col"><h1 class="page-title">Рефералка</h1></div>
+    <div class="col-auto">
+      <span class="badge {{ 'bg-green-lt' if program.enabled else 'bg-secondary-lt' }}">
+        {{ 'Включена' if program.enabled else 'Выключена' }}
+      </span>
+      <span class="ms-2 text-secondary">{{ modes[program.mode] }}</span>
+    </div>
+  </div>
+</div>
+{% include "referral_program/_tabs.html" %}
+{% if active_tab in ['partners', 'analytics'] and program.mode != 'tiered' %}
+<div class="alert alert-info">
+  Предпросмотр: уровни рассчитаны по числу активных рефералов. Ставки уровней и личные проценты
+  применяются только в режиме «По уровням».
+</div>
+{% endif %}
+{% block report %}{% endblock %}
+{% endblock %}

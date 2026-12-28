@@ -393,7 +393,6 @@ ALL_SETTINGS_KEYS = [
     "rollypay_signing_secret",
     "rollypay_payment_method",
     "domain",
-    "referral_percentage",
     "referral_discount",
     "ton_wallet_address",
     "tonapi_key",
@@ -403,12 +402,7 @@ ALL_SETTINGS_KEYS = [
     "trial_traffic_limit_gb",
     "trial_device_limit",
     "trial_default_host",
-    "enable_referrals",
     "minimum_withdrawal",
-    "enable_fixed_referral_bonus",
-    "fixed_referral_bonus_amount",
-    "referral_reward_type",
-    "referral_on_start_referrer_amount",
     "support_forum_chat_id",
     "ticket_auto_close_days",
     "support_bot_token",
@@ -861,7 +855,7 @@ def create_webhook_app(bot_controller_instance):
     def login_required(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            if 'logged_in' not in session:
+            if session.get('logged_in') is not True:
                 return redirect(url_for('login_page'))
             return f(*args, **kwargs)
         return decorated_function
@@ -1617,13 +1611,18 @@ def create_webhook_app(bot_controller_instance):
             "referral_withdraw_usdt_enabled",
         ]
         for key in checkbox_keys:
-            values = request.form.getlist(key) or ['off']
+            # Each withdrawal switch already posts a hidden "off" value.
+            # A partial settings form must not disable unrelated methods.
+            values = request.form.getlist(key)
+            if not values:
+                continue
             raw = values[-1]
             update_setting(key, 'true' if str(raw).lower() in ('on', 'true', '1', 'yes') else 'false')
 
-        for key in ("referral_reward_type", "minimum_withdrawal", "referral_percentage",
-                    "fixed_referral_bonus_amount", "referral_on_start_referrer_amount",
-                    "referral_discount", "referral_withdraw_sbp_banks"):
+        keys = ["minimum_withdrawal", "referral_discount", "referral_withdraw_sbp_banks"]
+        if (get_setting("referral_mode") or "legacy") == "legacy":
+            keys.extend(["referral_reward_type", "fixed_referral_bonus_amount", "referral_on_start_referrer_amount"])
+        for key in keys:
             if key in request.form:
                 update_setting(key, request.form.get(key))
 
@@ -4828,7 +4827,6 @@ def create_webhook_app(bot_controller_instance):
 
             
             checkbox_keys = [
-                "enable_referrals",
                 "enable_referral_days_bonus",
                 "force_subscription",
                 "key_info_show_connect_device",
@@ -4848,6 +4846,10 @@ def create_webhook_app(bot_controller_instance):
                 "smtp_use_tls",
             ]
             for checkbox_key in checkbox_keys:
+                if checkbox_key == "enable_referral_days_bonus" and (
+                    checkbox_key not in request.form or (get_setting("referral_mode") or "legacy") != "legacy"
+                ):
+                    continue
                 values = request.form.getlist(checkbox_key) or ['off']
                 raw = values[-1]
                 value = 'true' if str(raw).lower() in ('on','true','1','yes') else 'false'
@@ -7852,9 +7854,11 @@ def create_webhook_app(bot_controller_instance):
 
     from shop_bot.webhook_server.npd_admin import register_npd_admin
     from shop_bot.webhook_server.contest_admin import register_contest_admin
+    from shop_bot.webhook_server.referral_admin import register_referral_admin
 
     register_npd_admin(flask_app, login_required)
     register_contest_admin(flask_app, login_required, get_common_template_data)
+    register_referral_admin(flask_app, login_required, get_common_template_data)
 
     return flask_app
 
