@@ -1953,6 +1953,7 @@ def create_profile_keyboard(
     auto_renew_any_enabled: bool = False,
     show_auto_renew_toggle: bool = False,
     phone_label: str | None = None,
+    show_phone_delete: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text=(get_setting("btn_topup_text") or "💳 Пополнить баланс"), callback_data="top_up_start")
@@ -1969,6 +1970,8 @@ def create_profile_keyboard(
 
     if phone_label:
         builder.button(text=phone_label, callback_data="profile_phone")
+    if show_phone_delete:
+        builder.button(text="🗑 Удалить телефон", callback_data="profile_phone_delete")
     builder.button(text=(get_setting("btn_back_to_menu_text") or "⬅️ Назад в меню"), callback_data="back_to_main_menu")
     builder.adjust(1)
     return builder.as_markup()

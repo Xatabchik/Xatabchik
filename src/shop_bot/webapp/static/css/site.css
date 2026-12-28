@@ -405,6 +405,16 @@ body.website-cabinet .site-contest-phone .site-settings-form {
     width: 100%;
 }
 
+body.website-cabinet .site-settings-contact-phone .site-cabinet-danger {
+    width: auto;
+    margin-top: 8px;
+    padding: 8px 12px;
+}
+
+body.website-cabinet .site-settings-contact-phone .site-cabinet-danger[hidden] {
+    display: none;
+}
+
 body.website-cabinet .site-contest-phone {
     display: flex;
     flex-direction: column;

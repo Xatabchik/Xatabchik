@@ -427,6 +427,37 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     text, _keyboard = asyncio.run(contest_screen_for(88003))
     assert "Укажите телефон" not in text
     assert temp_db.get_user_phone(88003) == "+79001112233"
+    temp_db.clear_user_phone(88003)
+    assert temp_db.get_user_phone(88003) == ""
+    text, keyboard = asyncio.run(contest_screen_for(88003))
+    assert "Укажите телефон" in text
+    callbacks = [
+        button.callback_data
+        for row in keyboard.inline_keyboard
+        for button in row
+    ]
+    assert "contest:phone" in callbacks
+    from aiogram.types import ReplyKeyboardMarkup
+    from shop_bot.bot.phone_ui import phone_request_keyboard
+
+    request_keyboard = phone_request_keyboard()
+    assert isinstance(request_keyboard, ReplyKeyboardMarkup)
+    assert request_keyboard.keyboard[0][0].request_contact is True
+    assert request_keyboard.keyboard[0][0].text == "Отправить мой телефон"
+
+    from shop_bot.bot.phone_ui import prompt_phone_request
+
+    message = Mock()
+    message.answer = AsyncMock()
+    shown = asyncio.run(prompt_phone_request(message, 88003))
+    assert shown is True
+    markup = message.answer.await_args.kwargs["reply_markup"]
+    assert isinstance(markup, ReplyKeyboardMarkup)
+    assert markup.keyboard[0][0].request_contact is True
+    temp_db.set_user_phone(88003, "+79001112233")
+    message.answer.reset_mock()
+    assert asyncio.run(prompt_phone_request(message, 88003)) is False
+    message.answer.assert_not_awaited()
 
 
 if __name__ == "__main__":

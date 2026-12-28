@@ -551,6 +551,8 @@
             if (phoneValue) phoneValue.textContent = info.phone || 'Не указан';
             if (phoneInput && info.phone) phoneInput.value = info.phone;
             if (phoneSave) phoneSave.textContent = info.phone ? 'Изменить телефон' : 'Указать телефон';
+            const phoneDelete = document.getElementById('site-settings-phone-delete');
+            if (phoneDelete) phoneDelete.hidden = !info.phone;
             if (passwordCard) passwordCard.hidden = false;
             const profileBtn = document.getElementById('site-settings-profile');
             if (profileBtn) profileBtn.hidden = false;
@@ -817,7 +819,34 @@
                 if (phoneValue) phoneValue.textContent = phone;
                 if (input) input.value = phone;
                 if (phoneSave) phoneSave.textContent = 'Изменить телефон';
+                const phoneDelete = document.getElementById('site-settings-phone-delete');
+                if (phoneDelete) phoneDelete.hidden = false;
             });
+        });
+        document.getElementById('site-settings-phone-delete')?.addEventListener('click', async () => {
+            try {
+                const response = await window.apiFetch('/api/site/phone', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clear: true }),
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) {
+                    note(data.detail || data.error || 'Не удалось удалить телефон');
+                    return;
+                }
+                const phoneValue = document.getElementById('site-settings-phone');
+                const phoneInput = document.getElementById('site-settings-phone-input');
+                const phoneSave = document.getElementById('site-settings-phone-save');
+                const phoneDelete = document.getElementById('site-settings-phone-delete');
+                if (phoneValue) phoneValue.textContent = 'Не указан';
+                if (phoneInput) phoneInput.value = '';
+                if (phoneSave) phoneSave.textContent = 'Указать телефон';
+                if (phoneDelete) phoneDelete.hidden = true;
+                okNote('Телефон удалён');
+            } catch (error) {
+                note('Не удалось удалить телефон');
+            }
         });
         document.getElementById('site-expiry-toggle')?.addEventListener('click', async () => {
             const toggle = document.getElementById('site-expiry-toggle');

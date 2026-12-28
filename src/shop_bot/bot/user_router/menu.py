@@ -205,6 +205,10 @@ async def show_main_menu(message: types.Message, edit_message: bool = False):
         await _safe_edit_or_answer(message, text, reply_markup=keyboard, disable_web_page_preview=True)
     else:
         await message.answer(text, reply_markup=keyboard, disable_web_page_preview=True)
+    if user_db_data and not str(user_db_data.get("phone") or "").strip():
+        from shop_bot.bot.phone_ui import prompt_phone_request
+
+        await prompt_phone_request(message, user_id)
 
 async def process_successful_onboarding(callback: types.CallbackQuery, state: FSMContext):
     """Завершает онбординг: ставит флаг согласия и открывает главное меню."""

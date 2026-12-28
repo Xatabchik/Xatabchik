@@ -109,8 +109,13 @@ async def profile_handler_callback(callback: types.CallbackQuery):
             show_auto_renew_toggle=show_auto_renew_toggle,
             auto_renew_any_enabled=auto_renew_any_enabled,
             phone_label="✏️ Изменить телефон" if phone else "📱 Указать телефон",
+            show_phone_delete=bool(phone),
         )
     )
+    if not phone:
+        from shop_bot.bot.phone_ui import prompt_phone_request
+
+        await prompt_phone_request(callback.message, user_id)
 
 
 def register_profile_gifts(user_router: Router) -> None:

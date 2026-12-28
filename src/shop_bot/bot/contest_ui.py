@@ -209,8 +209,22 @@ def register_contest(router):
         except TelegramBadRequest as exc:
             if "message is not modified" not in str(exc).lower():
                 raise
+        if (
+            not await asyncio.to_thread(contests.ui_hidden)
+            and not await asyncio.to_thread(current_phone, callback.from_user.id)
+        ):
+            from shop_bot.bot.phone_ui import prompt_phone_request
+
+            await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.message(Command("contest"), F.chat.type == "private")
     async def contest_command(message):
         text, keyboard = await contest_screen_for(message.from_user.id)
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+        if (
+            not await asyncio.to_thread(contests.ui_hidden)
+            and not await asyncio.to_thread(current_phone, message.from_user.id)
+        ):
+            from shop_bot.bot.phone_ui import prompt_phone_request
+
+            await prompt_phone_request(message, message.from_user.id)

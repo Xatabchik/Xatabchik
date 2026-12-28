@@ -44,6 +44,7 @@ __all__ = (
     "normalize_phone",
     "get_user_phone",
     "set_user_phone",
+    "clear_user_phone",
 )
 
 
@@ -74,6 +75,17 @@ def set_user_phone(telegram_id: int, raw) -> str:
     if updated != 1:
         raise ValueError("Пользователь не найден.")
     return phone
+
+
+def clear_user_phone(telegram_id: int) -> None:
+    with sqlite3.connect(DB_FILE) as conn:
+        updated = conn.execute(
+            "UPDATE users SET phone = NULL WHERE telegram_id = ?",
+            (int(telegram_id),),
+        ).rowcount
+        conn.commit()
+    if updated != 1:
+        raise ValueError("Пользователь не найден.")
 
 
 def get_utm_links(*, only_active: bool = False) -> list[dict]:

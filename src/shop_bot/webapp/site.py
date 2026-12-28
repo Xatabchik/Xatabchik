@@ -246,6 +246,12 @@ async def site_phone_set(request: Request):
         payload = await request.json()
     except Exception:
         payload = {}
+    if payload.get("clear"):
+        try:
+            database.clear_user_phone(int(user["telegram_id"]))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "phone": ""}
     try:
         phone = database.set_user_phone(int(user["telegram_id"]), payload.get("phone"))
     except ValueError as exc:

@@ -210,3 +210,8 @@ def test_site_phone_can_be_saved_and_changed(temp_db):
     assert contest["phone"] == "+79010000000"
     profile = site.post("/api/user/profile-info", json={})
     assert profile.json()["phone"] == "+79010000000"
+    cleared = site.post("/api/site/phone", json={"clear": True})
+    assert cleared.status_code == 200
+    assert cleared.json() == {"ok": True, "phone": ""}
+    assert site.get("/api/site/contest").json()["contest"]["needs_phone"] is True
+    assert 'id="site-settings-phone-delete"' in cabinet.text
