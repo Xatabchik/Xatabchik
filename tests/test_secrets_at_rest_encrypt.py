@@ -1,6 +1,6 @@
 """F-02: секреты панели/хостов хранятся at-rest тем же enc1$, что и токены клонов.
 
-get_setting / get_host / get_ssh_target отдают plaintext для рабочего кода.
+get_setting / get_host отдают plaintext для рабочего кода.
 Сырой SELECT не содержит исходного секрета. Legacy без префикса читается как есть.
 Форма /settings не кладёт ssh_password в HTML.
 """
@@ -107,33 +107,6 @@ def test_ssh_password_and_host_token_encrypted_on_write(temp_db):
     assert cfg["token"] == REMNATOKEN
 
 
-def test_ssh_target_password_encrypted_and_legacy_reads(temp_db):
-    database = temp_db
-    assert database.create_ssh_target(
-        "probe",
-        ssh_host="10.0.0.8",
-        ssh_port=22,
-        ssh_user="root",
-        ssh_password=SSH_PASSWORD,
-    )
-    with sqlite3.connect(database.DB_FILE) as conn:
-        stored = conn.execute(
-            "SELECT ssh_password FROM speedtest_ssh_targets WHERE target_name = ?",
-            ("probe",),
-        ).fetchone()[0]
-    assert stored != SSH_PASSWORD
-    assert stored.startswith(database.MANAGED_BOT_TOKEN_PREFIX)
-    assert database.get_ssh_target("probe")["ssh_password"] == SSH_PASSWORD
-
-    with sqlite3.connect(database.DB_FILE) as conn:
-        conn.execute(
-            "INSERT INTO speedtest_ssh_targets (target_name, ssh_host, ssh_password) VALUES (?, ?, ?)",
-            ("legacy", "10.0.0.9", SSH_PASSWORD),
-        )
-        conn.commit()
-    assert database.get_ssh_target("legacy")["ssh_password"] == SSH_PASSWORD
-
-
 def test_backfill_encrypts_existing_plaintext_secrets(temp_db):
     database = temp_db
     database.create_host("beta", "https://old.example", "", "", 0)
@@ -166,13 +139,8 @@ def test_backfill_encrypts_existing_plaintext_secrets(temp_db):
 
 def test_settings_html_does_not_contain_ssh_password(temp_db, monkeypatch, tmp_path):
     database = temp_db
-    database.create_ssh_target(
-        "shown",
-        ssh_host="203.0.113.10",
-        ssh_port=22,
-        ssh_user="root",
-        ssh_password=SSH_PASSWORD,
-    )
+    database.create_host("shown", "https://panel.example", "", "", 0)
+    assert database.update_host_ssh_settings("shown", ssh_password=SSH_PASSWORD)
     backups = tmp_path / "backups"
     backups.mkdir()
     monkeypatch.setattr("shop_bot.data_manager.backup_manager.BACKUPS_DIR", backups)
@@ -198,4 +166,4 @@ def test_settings_html_does_not_contain_ssh_password(temp_db, monkeypatch, tmp_p
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert SSH_PASSWORD not in body
-    assert "пароль задан" in body
+    assert "ssh-targets" not in body

@@ -12,8 +12,6 @@ __all__ = (
     "insert_resource_metric",
     "get_latest_resource_metric",
     "get_metrics_series",
-    "get_speedtests",
-    "get_latest_speedtest",
     "get_admin_stats",
     "get_sales_overview",
     "get_revenue_series",
@@ -132,58 +130,6 @@ def get_metrics_series(scope: str, object_name: str, *, since_hours: int = 24, l
     except sqlite3.Error as e:
         logging.error("Failed to get metrics series for %s/%s: %s", scope, object_name, e)
         return []
-
-def get_speedtests(host_name: str, limit: int = 20) -> list[dict]:
-    """Получить последние результаты спидтестов по хосту (ssh/net), новые сверху."""
-    try:
-        host_name_n = normalize_host_name(host_name)
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            try:
-                limit_int = int(limit)
-            except Exception:
-                limit_int = 20
-            cursor.execute(
-                """
-                SELECT id, host_name, method, ping_ms, jitter_ms, download_mbps, upload_mbps,
-                       server_name, server_id, ok, error, created_at
-                FROM host_speedtests
-                WHERE TRIM(host_name) = TRIM(?)
-                ORDER BY datetime(created_at) DESC
-                LIMIT ?
-                """,
-                (host_name_n, limit_int),
-            )
-            rows = cursor.fetchall()
-            return [dict(r) for r in rows]
-    except sqlite3.Error as e:
-        logging.error(f"Не удалось получить speedtest-данные для хоста '{host_name}': {e}")
-        return []
-
-def get_latest_speedtest(host_name: str) -> dict | None:
-    """Получить последний по времени спидтест для хоста."""
-    try:
-        host_name_n = normalize_host_name(host_name)
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT id, host_name, method, ping_ms, jitter_ms, download_mbps, upload_mbps,
-                       server_name, server_id, ok, error, created_at
-                FROM host_speedtests
-                WHERE TRIM(host_name) = TRIM(?)
-                ORDER BY datetime(created_at) DESC
-                LIMIT 1
-                """,
-                (host_name_n,),
-            )
-            row = cursor.fetchone()
-            return dict(row) if row else None
-    except sqlite3.Error as e:
-        logging.error(f"Не удалось получить последний speedtest для хоста '{host_name}': {e}")
-        return None
 
 def get_admin_stats() -> dict:
     """Return aggregated statistics for the admin dashboard.

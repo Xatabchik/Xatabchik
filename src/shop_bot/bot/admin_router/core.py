@@ -5,18 +5,13 @@
 """
 
 import logging
-import html as html_escape
-import hashlib
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import types, BaseMiddleware
 from aiogram.filters import BaseFilter
 from aiogram.fsm.state import State, StatesGroup
 
-from shop_bot.data_manager.remnawave_repository import (
-    get_all_ssh_targets,
-    is_admin,
-)
+from shop_bot.data_manager.remnawave_repository import is_admin
 
 
 # Имя логгера прибито строкой, а не взято из __name__: после разделения
@@ -106,43 +101,6 @@ class AdminAccessMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-def _format_user_mention(u: types.User) -> str:
-    try:
-        if u.username:
-            uname = u.username.lstrip('@')
-            return f"@{uname}"
-
-        full_name = (u.full_name or u.first_name or "Администратор").strip()
-
-        try:
-            safe_name = html_escape.escape(full_name)
-        except Exception:
-            safe_name = full_name
-        return f"<a href='tg://user?id={u.id}'>{safe_name}</a>"
-    except Exception:
-        return str(getattr(u, 'id', '—'))
-
-
-def _resolve_target_from_hash(cb_data: str) -> str | None:
-    try:
-        digest = cb_data.split(':', 1)[1]
-    except Exception:
-        return None
-    try:
-        targets = get_all_ssh_targets() or []
-    except Exception:
-        targets = []
-    for t in targets:
-        name = t.get('target_name')
-        try:
-            h = hashlib.sha1((name or '').encode('utf-8', 'ignore')).hexdigest()
-        except Exception:
-            h = hashlib.sha1(str(name).encode('utf-8', 'ignore')).hexdigest()
-        if h == digest:
-            return name
-    return None
-
-
 # __all__ — имена, которые пакет раскладывает по остальным модулям (см. __init__.py).
 __all__ = [
     "_is_true",
@@ -153,6 +111,4 @@ __all__ = [
     "IsAdminFilter",
     "AdminAccessMiddleware",
     "logger",
-    "_format_user_mention",
-    "_resolve_target_from_hash",
 ]

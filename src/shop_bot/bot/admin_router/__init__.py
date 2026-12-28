@@ -31,7 +31,6 @@ from shop_bot.bot.admin_router import trial  # noqa: F401
 from shop_bot.bot.admin_router import lte_settings  # noqa: F401
 from shop_bot.bot.admin_router import notifications  # noqa: F401
 from shop_bot.bot.admin_router import plans  # noqa: F401
-from shop_bot.bot.admin_router import speedtest  # noqa: F401
 from shop_bot.bot.admin_router import backup  # noqa: F401
 from shop_bot.bot.admin_router import users  # noqa: F401
 from shop_bot.bot.admin_router import admins  # noqa: F401
@@ -61,7 +60,6 @@ MODULES = (
     lte_settings,
     notifications,
     plans,
-    speedtest,
     backup,
     users,
     admins,

@@ -1,7 +1,6 @@
 """Разделы «О сервисе» и «Помощь», обращения в поддержку и тикеты.
 """
 
-from datetime import datetime
 from aiogram import (
     Router,
     F,
@@ -10,13 +9,11 @@ from aiogram import (
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.enums import ChatMemberStatus
-from aiogram.utils.keyboard import InlineKeyboardBuilder
 from shop_bot.bot import keyboards
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
     is_admin,
 )
-from shop_bot.data_manager import remnawave_repository as rw_repo
 
 __all__: list[str] = []
 
@@ -44,58 +41,6 @@ def register_support(user_router: Router) -> None:
             reply_markup=keyboard,
             disable_web_page_preview=True
         )
-
-
-    @user_router.callback_query(F.data == "user_speedtest_last")
-    @registration_required
-    async def user_speedtest_last_handler(callback: types.CallbackQuery):
-        await callback.answer()
-        try:
-            targets = rw_repo.get_all_ssh_targets() or []
-        except Exception:
-            targets = []
-        lines = []
-        for t in targets:
-            name = (t.get('target_name') or '').strip()
-            if not name:
-                continue
-            try:
-                last = rw_repo.get_latest_speedtest(name)
-            except Exception:
-                last = None
-            if not last:
-                lines.append(f"• <b>{name}</b>: данных нет")
-                continue
-            ping = last.get('ping_ms')
-            down = last.get('download_mbps')
-            up = last.get('upload_mbps')
-            ok_badge = '✅' if last.get('ok') else '❌'
-            ping_s = f"{float(ping):.2f}" if isinstance(ping, (int, float)) else '—'
-            down_s = f"{float(down):.0f}" if isinstance(down, (int, float)) else '—'
-            up_s = f"{float(up):.0f}" if isinstance(up, (int, float)) else '—'
-            ts_raw = last.get('created_at') or ''
-            ts_s = ''
-            if ts_raw:
-                try:
-                    dt = datetime.fromisoformat(str(ts_raw).replace('Z', '+00:00'))
-
-                    ts_s = dt.strftime('%d.%m %H:%M')
-                except Exception:
-                    ts_s = str(ts_raw)
-
-            lines.append(
-                f"• <b>{name}</b> — SSH: {ok_badge} · ⏱ {ping_s} ms · ↓ {down_s} Mbps · ↑ {up_s} Mbps · 🕒 {ts_s}"
-            )
-        text = (
-            "⚡ <b>Последние результаты Speedtest</b>\n"
-            + ("\n".join(lines) if lines else "(цели не настроены)")
-        )
-        kb = InlineKeyboardBuilder()
-        kb.button(text="⬅️ В меню", callback_data="back_to_main_menu")
-        try:
-            await callback.message.edit_text(text, reply_markup=kb.as_markup())
-        except Exception:
-            await callback.message.answer(text, reply_markup=kb.as_markup())
 
     @user_router.callback_query(F.data == "show_help")
     @registration_required

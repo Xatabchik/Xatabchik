@@ -1,10 +1,9 @@
-"""Мониторинг ресурсов: локально, по хостам и по SSH-целям.
+"""Мониторинг ресурсов: локально и по хостам.
 
 Выделено из bot/admin_handlers.py: тела блоков перенесены побайтово,
 порядок регистрации хендлеров сохранён.
 """
 
-import hashlib
 import json
 
 from aiogram import Router, F, types
@@ -14,7 +13,6 @@ from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager.remnawave_repository import (
     get_all_hosts,
-    get_all_ssh_targets,
     is_admin,
 )
 
@@ -35,31 +33,16 @@ def register_monitor(admin_router: Router) -> None:
             return
         try:
             hosts = get_all_hosts() or []
-            targets = get_all_ssh_targets() or []
         except Exception:
-            hosts, targets = [], []
+            hosts = []
         kb = InlineKeyboardBuilder()
         kb.button(text="📟 Панель (локально)", callback_data="admin_monitor_local")
         for h in hosts:
             name = h.get('host_name')
             if name:
                 kb.button(text=f"🖥 {name}", callback_data=f"rmh:{name}")
-        for t in targets:
-            tname = t.get('target_name')
-            if not tname:
-                continue
-            try:
-                digest = hashlib.sha1((tname or '').encode('utf-8','ignore')).hexdigest()
-            except Exception:
-                digest = hashlib.sha1(str(tname).encode('utf-8','ignore')).hexdigest()
-            kb.button(text=f"🔌 {tname}", callback_data=f"rmt:{digest}")
-        kb.button(text="⬅️ В админ-меню", callback_data="admin_menu")
-        rows = [1]
-        total_items = len(hosts) + len(targets)
-        if total_items > 0:
-            rows.extend([2] * ((total_items + 1) // 2))
-        rows.append(1)
-        kb.adjust(*rows)
+        kb.adjust(1, 2)
+        kb.row(types.InlineKeyboardButton(text="⬅️ В админ-меню", callback_data="admin_menu"))
         await callback.message.edit_text("<b>Мониторинг ресурсов</b>\nВыберите объект:", reply_markup=kb.as_markup())
 
     @admin_router.callback_query(F.data == "admin_monitor_local")
@@ -307,136 +290,6 @@ def register_monitor(admin_router: Router) -> None:
             
             txt = [
                 f"🖥️ <b>Хост: {host_name}</b>",
-                "",
-                f"🖥 <b>Система:</b> <code>{data.get('uname', '—')}</code>",
-                f"⏱ <b>Время работы:</b> <code>{format_uptime(data.get('uptime_sec'))}</code>",
-                f"🔢 <b>Ядер процессора:</b> <code>{cpu_count}</code>",
-                "",
-                "📊 <b>Производительность:</b>",
-                f"{get_status_emoji(cpu_percent)} <b>Процессор:</b> {cpu_percent:.1f}%" if cpu_percent is not None else "⚪ <b>Процессор:</b> —",
-                f"📈 <b>Средняя загрузка:</b> <code>{format_loadavg(loadavg)}</code>",
-                f"{get_status_emoji(mem_percent)} <b>Память:</b> {mem_percent}% ({mem.get('used_mb', '—')} / {mem.get('total_mb', '—')} МБ)",
-                f"{get_status_emoji(disk_percent)} <b>Диск:</b> {disk_percent}%",
-            ]
-            
-
-            disks = data.get('disks', [])
-            if disks:
-                txt.append("")
-                txt.append("💾 <b>Диски:</b>")
-                for disk in disks[:3]:
-                    device = disk.get('device') or disk.get('mountpoint', '—')
-                    percent = disk.get('percent', 0) or 0
-                    used = disk.get('used', '—')
-                    size = disk.get('size', '—')
-                    txt.append(f"  {get_status_emoji(percent, 80, 95)} <code>{device}</code>: {percent}% ({used} / {size})")
-                if len(disks) > 3:
-                    txt.append(f"  ... и еще {len(disks) - 3} дисков")
-        
-
-        kb = InlineKeyboardBuilder()
-        kb.button(text="🔄 Обновить", callback_data=callback.data)
-        kb.button(text="⬅️ Назад", callback_data="admin_monitor")
-        kb.adjust(2)
-        
-        await callback.message.edit_text("\n".join(txt), parse_mode='HTML', reply_markup=kb.as_markup())
-
-    @admin_router.callback_query(F.data.startswith("rmt:"))
-    async def admin_monitor_target(callback: types.CallbackQuery):
-        if not is_admin(callback.from_user.id):
-            await callback.answer("Доступ только для админов", show_alert=True)
-            return
-        
-
-        try:
-            digest = callback.data.split(':',1)[1]
-        except Exception:
-            digest = ''
-        tname = None
-        try:
-            for t in get_all_ssh_targets() or []:
-                name = t.get('target_name')
-                if not name:
-                    continue
-                try:
-                    h = hashlib.sha1((name or '').encode('utf-8','ignore')).hexdigest()
-                except Exception:
-                    h = hashlib.sha1(str(name).encode('utf-8','ignore')).hexdigest()
-                if h == digest:
-                    tname = name; break
-        except Exception:
-            tname = None
-        if not tname:
-            await callback.answer("Цель не найдена", show_alert=True)
-            return
-        
-        await callback.answer("🔄 Подключение по SSH...")
-        data = resource_monitor.get_remote_metrics_for_target(tname)
-        
-        try:
-            mem_p = (data.get('memory') or {}).get('percent')
-            disks = data.get('disks') or []
-            disk_p = max((d.get('percent') or 0) for d in disks) if disks else None
-            rw_repo.insert_resource_metric(
-                'target', tname,
-                mem_percent=mem_p,
-                disk_percent=disk_p,
-                load1=(data.get('loadavg') or [None])[0],
-                raw_json=json.dumps(data, ensure_ascii=False)
-            )
-        except Exception:
-            pass
-        
-        if not data.get('ok'):
-            txt = [
-                f"🔌 <b>SSH-цель: {tname}</b>",
-                "",
-                "🚨 <b>ОШИБКА ПОДКЛЮЧЕНИЯ</b>",
-                f"❌ <code>{data.get('error', 'Неизвестная ошибка')}</code>"
-            ]
-        else:
-            mem = data.get('memory') or {}
-            loadavg = data.get('loadavg') or []
-            cpu_count = data.get('cpu_count', 1)
-            
-
-            cpu_percent = None
-            if loadavg and cpu_count:
-                cpu_percent = min((loadavg[0] / cpu_count) * 100, 100)
-            
-            mem_percent = mem.get('percent', 0) or 0
-            disk_percent = max((d.get('percent') or 0) for d in data.get('disks', [])) if data.get('disks') else 0
-            
-            def get_status_emoji(value, warning=70, critical=90):
-                if value is None:
-                    return "⚪"
-                if value >= critical:
-                    return "🔴"
-                elif value >= warning:
-                    return "🟡"
-                else:
-                    return "🟢"
-            
-            def format_uptime(seconds):
-                if not seconds:
-                    return "—"
-                days = int(seconds // 86400)
-                hours = int((seconds % 86400) // 3600)
-                minutes = int((seconds % 3600) // 60)
-                if days > 0:
-                    return f"{days}д {hours}ч {minutes}м"
-                elif hours > 0:
-                    return f"{hours}ч {minutes}м"
-                else:
-                    return f"{minutes}м"
-            
-            def format_loadavg(loads):
-                if not loads:
-                    return "—"
-                return " / ".join(f"{load:.2f}" for load in loads)
-            
-            txt = [
-                f"🔌 <b>SSH-цель: {tname}</b>",
                 "",
                 f"🖥 <b>Система:</b> <code>{data.get('uname', '—')}</code>",
                 f"⏱ <b>Время работы:</b> <code>{format_uptime(data.get('uptime_sec'))}</code>",

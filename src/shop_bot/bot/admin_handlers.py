@@ -33,7 +33,6 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from shop_bot.bot import keyboards
 from shop_bot.bot.callback_safety import fast_callback_answer, catch_callback_errors
 from shop_bot.modules import telegram_reachability
-from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
@@ -44,7 +43,6 @@ from shop_bot.data_manager.remnawave_repository import (
     get_keys_for_user,
     create_gift_key,
     get_all_hosts,
-    get_all_ssh_targets,
     add_to_balance,
     deduct_from_balance,
     ban_user,

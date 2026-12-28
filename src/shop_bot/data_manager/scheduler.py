@@ -13,7 +13,6 @@ from shop_bot.bot_controller import BotController
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
 from shop_bot.data_manager import resource_monitor
-from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import backup_manager
 from shop_bot.data_manager import auto_renew_ledger
 from shop_bot.data_manager import referral_tiers
@@ -37,9 +36,6 @@ notified_users = {}
 
 logger = logging.getLogger(__name__)
 
-
-
-SPEEDTEST_INTERVAL_SECONDS = 8 * 3600
 SYNC_KEYS_WITH_PANELS_INTERVAL_SECONDS = 30 * 60  # heavy operation; don't run every 5 minutes
 MISSING_KEY_GRACE = timedelta(minutes=10)
 EXPIRED_PANEL_KEY_GRACE = timedelta(hours=48)
@@ -51,7 +47,6 @@ _SYNC_UUID_RE = re.compile(
 )
 INACTIVE_USAGE_REMINDER_INTERVAL_SECONDS = 8 * 3600
 FIRST_INACTIVE_REMINDER_DELAY_SECONDS = 8 * 3600
-_last_speedtests_run_at: datetime | None = None
 _last_backup_run_at: datetime | None = None
 _last_resource_collect_at: datetime | None = None
 _last_resource_alert_at: dict[tuple[str, str, str], datetime] = {}
@@ -1916,10 +1911,6 @@ async def periodic_subscription_check(bot_controller: BotController):
             _maybe_purge_closed_ticket_media()
             _maybe_auto_close_idle_tickets()
 
-
-            await _maybe_run_periodic_speedtests()
-
-
             bot = bot_controller.get_bot_instance() if bot_controller.get_status().get("is_running") else None
             if bot:
                 await _maybe_run_daily_backup(bot)
@@ -1963,76 +1954,6 @@ async def _maybe_sync_keys_with_panels():
         _last_sync_with_panels_at = now
     except Exception as e:
         logger.error(f"Scheduler: Ошибка sync_keys_with_panels: {e}", exc_info=True)
-
-async def _maybe_run_periodic_speedtests():
-    global _last_speedtests_run_at
-    now = datetime.now()
-    if _last_speedtests_run_at and (now - _last_speedtests_run_at).total_seconds() < SPEEDTEST_INTERVAL_SECONDS:
-        return
-    try:
-        await _run_speedtests_for_all_ssh_targets()
-        _last_speedtests_run_at = now
-    except Exception as e:
-        logger.error(f"Scheduler: Ошибка запуска speedtests: {e}", exc_info=True)
-
-async def _run_speedtests_for_all_hosts():
-    hosts = rw_repo.get_all_hosts()
-    if not hosts:
-        logger.debug("Scheduler: Нет хостов для измерений скорости.")
-        return
-    logger.info(f"Scheduler: Запускаю speedtest для {len(hosts)} хост(ов)...")
-    for h in hosts:
-        host_name = h.get('host_name')
-        if not host_name:
-            continue
-        try:
-            logger.info(f"Scheduler: Speedtest для '{host_name}' запущен...")
-
-            try:
-                async with asyncio.timeout(180):
-                    res = await speedtest_runner.run_both_for_host(host_name)
-            except AttributeError:
-
-                res = await asyncio.wait_for(speedtest_runner.run_both_for_host(host_name), timeout=180)
-            ok = res.get('ok')
-            err = res.get('error')
-            if ok:
-                logger.info(f"Scheduler: Speedtest для '{host_name}' завершён успешно")
-            else:
-                logger.warning(f"Scheduler: Speedtest для '{host_name}' завершён с ошибками: {err}")
-        except asyncio.TimeoutError:
-            logger.warning(f"Scheduler: Таймаут speedtest для хоста '{host_name}'")
-        except Exception as e:
-            logger.error(f"Scheduler: Ошибка выполнения speedtest для '{host_name}': {e}", exc_info=True)
-
-async def _run_speedtests_for_all_ssh_targets():
-    targets = rw_repo.get_all_ssh_targets() or []
-    if not targets:
-        logger.debug("Scheduler: Нет SSH-целей для измерений скорости.")
-        return
-    logger.info(f"Scheduler: Запускаю SSH speedtest для {len(targets)} цел(ей)...")
-    for t in targets:
-        target_name = (t.get('target_name') or '').strip()
-        if not target_name:
-            continue
-        try:
-            logger.info(f"Scheduler: SSH speedtest для цели '{target_name}' запущен...")
-            try:
-                async with asyncio.timeout(180):
-                    res = await speedtest_runner.run_and_store_ssh_speedtest_for_target(target_name)
-            except AttributeError:
-                res = await asyncio.wait_for(speedtest_runner.run_and_store_ssh_speedtest_for_target(target_name), timeout=180)
-            ok = res.get('ok')
-            err = res.get('error')
-            if ok:
-                logger.info(f"Scheduler: SSH speedtest для цели '{target_name}' завершён успешно")
-            else:
-                logger.warning(f"Scheduler: SSH speedtest для цели '{target_name}' завершён с ошибками: {err}")
-        except asyncio.TimeoutError:
-            logger.warning(f"Scheduler: Таймаут SSH speedtest для цели '{target_name}'")
-        except Exception as e:
-            logger.error(f"Scheduler: Ошибка выполнения SSH speedtest для цели '{target_name}': {e}", exc_info=True)
-
 
 
 async def _maybe_collect_resource_metrics(bot: Bot | None):
@@ -2271,8 +2192,6 @@ async def _send_alert(bot: Bot, scope: str, name: str, issues: list[dict], level
         obj_name = f"🖥️ Панель ({name})"
     elif scope == 'host':
         obj_name = f"🖥️ Хост {name}"
-    elif scope == 'target':
-        obj_name = f"🔌 SSH-цель {name}"
     else:
         obj_name = f"❓ {scope}:{name}"
     

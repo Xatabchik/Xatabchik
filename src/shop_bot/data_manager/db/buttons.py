@@ -556,8 +556,7 @@ def initialize_default_button_configs():
                 ("referral", "🤝 Реферальная программа", "show_referral_program", 3, 1, 6, 2),
                 ("support", "🆘 Поддержка", "show_help", 4, 0, 7, 1),
                 ("about", "ℹ️ О проекте", "show_about", 4, 1, 8, 1),
-                ("speed", "⚡ Скорость", "user_speedtest_last", 5, 0, 9, 1),
-                ("howto", "❓ Как использовать", "howto_vless", 5, 1, 10, 1),
+                ("howto", "❓ Как использовать", "howto_vless", 5, 0, 10, 1),
                 ("admin", "⚙️ Админка", "admin_menu", 6, 0, 10, 2),
             ]
             
@@ -574,8 +573,7 @@ def initialize_default_button_configs():
                 ("host_keys", "🌍 Ключи на хосте", "admin_host_keys", 0, 1, 1),
                 ("gift_key", "🎁 Выдать ключ", "admin_gift_key", 1, 0, 2),
                 ("promo", "🎟 Промокоды", "admin_promo_menu", 1, 1, 3),
-                ("speedtest", "⚡ Тест скорости", "admin_speedtest", 2, 0, 4),
-                ("monitor", "📊 Мониторинг", "admin_monitor", 2, 1, 5),
+                ("monitor", "📊 Мониторинг", "admin_monitor", 2, 0, 5),
                 ("backup", "🗄 Бэкап БД", "admin_backup_db", 3, 0, 6),
                 ("restore", "♻️ Восстановить БД", "admin_restore_db", 3, 1, 7),
                 ("admins", "👮 Администраторы", "admin_admins_menu", 4, 0, 8),
@@ -623,8 +621,7 @@ def initialize_default_button_configs():
             
             # Admin System Menu (подменю)
             admin_system_menu_buttons = [
-                ("speedtest", "⚡ Тест скорости", "admin_speedtest", 0, 0, 0),
-                ("monitor", "📊 Мониторинг", "admin_monitor", 0, 1, 1),
+                ("monitor", "📊 Мониторинг", "admin_monitor", 0, 0, 1),
                 ("backup", "🗄 Бэкап БД", "admin_backup_db", 1, 0, 2),
                 ("restore", "♻️ Восстановить БД", "admin_restore_db", 1, 1, 3),
                 ("back_to_admin", "⬅️ Назад", "admin_menu", 2, 0, 4),

@@ -1,7 +1,6 @@
 import os
 import time
 import platform
-import json
 import logging
 from typing import Any, Dict, List
 
@@ -11,7 +10,7 @@ except Exception:
     psutil = None
 
 from shop_bot.data_manager import remnawave_repository as rw_repo
-from shop_bot.data_manager import speedtest_runner
+from shop_bot.data_manager import ssh_monitor
 
 logger = logging.getLogger(__name__)
 
@@ -300,7 +299,7 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
         return {"ok": False, "error": "host not found"}
 
     try:
-        ssh = speedtest_runner._ssh_connect(host)
+        ssh = ssh_monitor.connect(host)
     except Exception as e:
         return {"ok": False, "error": f"SSH connect failed: {e}"}
 
@@ -309,13 +308,13 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
         cpu_count = None
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "uname -srmo 2>/dev/null || uname -a")
+            rc, out, err = ssh_monitor.exec_command(ssh, "uname -srmo 2>/dev/null || uname -a")
             metrics["uname"] = (out or err or '').strip()
         except Exception:
             metrics["uname"] = None
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/uptime || uptime -p")
+            rc, out, err = ssh_monitor.exec_command(ssh, "cat /proc/uptime || uptime -p")
             txt = (out or err or '').strip()
             up_sec = None
             try:
@@ -329,13 +328,13 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
             metrics["uptime_sec"] = None
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/loadavg")
+            rc, out, err = ssh_monitor.exec_command(ssh, "cat /proc/loadavg")
             metrics["loadavg"] = _parse_loadavg(out)
         except Exception:
             metrics["loadavg"] = None
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(
+            rc, out, err = ssh_monitor.exec_command(
                 ssh,
                 "nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1"
             )
@@ -347,7 +346,7 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
         metrics["cpu_percent"] = _compute_cpu_percent(metrics.get("loadavg"), cpu_count)
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "free -m")
+            rc, out, err = ssh_monitor.exec_command(ssh, "free -m")
             mem = _parse_free_m(out)
             metrics["memory"] = mem
             metrics["mem_percent"] = mem.get("percent") if mem else None
@@ -356,7 +355,7 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
             metrics["mem_percent"] = None
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "df -h -x tmpfs -x devtmpfs --output=source,size,used,avail,pcent,target | tail -n +2")
+            rc, out, err = ssh_monitor.exec_command(ssh, "df -h -x tmpfs -x devtmpfs --output=source,size,used,avail,pcent,target | tail -n +2")
             metrics["disks"] = _parse_df_h(out)
         except Exception:
             metrics["disks"] = []
@@ -379,125 +378,10 @@ def get_remote_metrics_for_host(host_name: str) -> Dict[str, Any]:
         
 
         try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/net/dev | grep -E 'eth0|ens|enp|wlan0' | head -1")
+            rc, out, err = ssh_monitor.exec_command(ssh, "cat /proc/net/dev | grep -E 'eth0|ens|enp|wlan0' | head -1")
             if not out or err:
 
-                rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/net/dev | grep -v 'lo:' | grep -v 'docker' | grep -v 'veth' | tail -n +3 | head -1")
-            if out and not err:
-
-                parts = out.strip().split()
-                if len(parts) >= 10:
-                    metrics["network_recv"] = int(parts[1])
-                    metrics["network_sent"] = int(parts[9])
-                    metrics["network_packets_recv"] = int(parts[2])
-                    metrics["network_packets_sent"] = int(parts[10])
-                    logger.debug(f"Сетевые данные получены через SSH: sent={parts[9]}, recv={parts[1]}")
-                else:
-                    metrics["network_recv"] = 0
-                    metrics["network_sent"] = 0
-                    metrics["network_packets_recv"] = 0
-                    metrics["network_packets_sent"] = 0
-            else:
-                metrics["network_recv"] = 0
-                metrics["network_sent"] = 0
-                metrics["network_packets_recv"] = 0
-                metrics["network_packets_sent"] = 0
-        except Exception:
-            metrics["network_recv"] = 0
-            metrics["network_sent"] = 0
-            metrics["network_packets_recv"] = 0
-            metrics["network_packets_sent"] = 0
-        
-        return metrics
-    finally:
-        try:
-            ssh.close()
-        except Exception:
-            pass
-
-
-def get_remote_metrics_for_target(target_name: str) -> Dict[str, Any]:
-    target = rw_repo.get_ssh_target(target_name)
-    if not target:
-        return {"ok": False, "error": "target not found"}
-    host_row = speedtest_runner._target_to_host_row(target)
-    try:
-        ssh = speedtest_runner._ssh_connect(host_row)
-    except Exception as e:
-        return {"ok": False, "error": f"SSH connect failed: {e}"}
-
-    try:
-        metrics: Dict[str, Any] = {"ok": True}
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "uname -srmo 2>/dev/null || uname -a")
-            metrics["uname"] = (out or err or '').strip()
-        except Exception:
-            metrics["uname"] = None
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/uptime || uptime -p")
-            txt = (out or err or '').strip()
-            up_sec = None
-            try:
-                first = float(txt.split()[0])
-                up_sec = int(first)
-            except Exception:
-                up_sec = None
-            metrics["uptime_sec"] = up_sec
-        except Exception:
-            metrics["uptime_sec"] = None
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/loadavg")
-            metrics["loadavg"] = _parse_loadavg(out)
-        except Exception:
-            metrics["loadavg"] = None
-
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(
-                ssh,
-                "nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1"
-            )
-            first_line = (out or err or '').strip().splitlines()[0]
-            cpu_count = int(first_line)
-        except Exception:
-            cpu_count = None
-        metrics["cpu_count"] = cpu_count
-        metrics["cpu_percent"] = _compute_cpu_percent(metrics.get("loadavg"), cpu_count)
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "free -m")
-            mem = _parse_free_m(out)
-            metrics["memory"] = mem
-            metrics["mem_percent"] = mem.get("percent") if mem else None
-        except Exception:
-            metrics["memory"] = {}
-            metrics["mem_percent"] = None
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "df -h -x tmpfs -x devtmpfs --output=source,size,used,avail,pcent,target | tail -n +2")
-            metrics["disks"] = _parse_df_h(out)
-        except Exception:
-            metrics["disks"] = []
-        try:
-            disk_percents = [d.get('percent') for d in metrics["disks"] or [] if d.get('percent') is not None]
-            metrics["disk_percent"] = max(disk_percents) if disk_percents else None
-        except Exception:
-            metrics["disk_percent"] = None
-        
-
-        if metrics.get("memory"):
-            mem = metrics["memory"]
-            metrics["memory_percent"] = mem.get("percent")
-            metrics["memory_used_mb"] = mem.get("used_mb")
-            metrics["memory_total_mb"] = mem.get("total_mb")
-        
-        if metrics.get("disks") and len(metrics["disks"]) > 0:
-            first_disk = metrics["disks"][0]
-            metrics["disk_mountpoint"] = first_disk.get("mountpoint", "/")
-        
-
-        try:
-            rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/net/dev | grep -E 'eth0|ens|enp|wlan0' | head -1")
-            if not out or err:
-
-                rc, out, err = speedtest_runner._ssh_exec(ssh, "cat /proc/net/dev | grep -v 'lo:' | grep -v 'docker' | grep -v 'veth' | tail -n +3 | head -1")
+                rc, out, err = ssh_monitor.exec_command(ssh, "cat /proc/net/dev | grep -v 'lo:' | grep -v 'docker' | grep -v 'veth' | tail -n +3 | head -1")
             if out and not err:
 
                 parts = out.strip().split()

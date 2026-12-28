@@ -10,7 +10,7 @@ shop_bot.data_manager.database import get_setting`, и `database.DB_FILE`, и
 `monkeypatch.setattr(database, "DB_FILE", ...)` или подменяют отдельные функции.
 Пока весь код лежал в одном модуле, такая запись автоматически меняла то, что
 видят внутренние вызывающие, — они читали тот же словарь. После разделения
-пространство имён распалось на 18 частей, поэтому `__setattr__` ниже разносит
+пространство имён распалось на 17 частей, поэтому `__setattr__` ниже разносит
 запись по доменным модулям через `db.broadcast`, сохраняя прежнюю семантику.
 """
 import sys as _sys
@@ -47,7 +47,6 @@ from .db.plans import *  # noqa: F401,F403
 from .db.promo import *  # noqa: F401,F403
 from .db.referral import *  # noqa: F401,F403
 from .db.schema import *  # noqa: F401,F403
-from .db.ssh_targets import *  # noqa: F401,F403
 from .db.tickets import *  # noqa: F401,F403
 from .db.users import *  # noqa: F401,F403
 
