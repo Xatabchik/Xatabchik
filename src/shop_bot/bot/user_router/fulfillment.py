@@ -12,7 +12,6 @@ from datetime import (
     datetime,
     timezone,
 )
-from decimal import Decimal
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -39,7 +38,7 @@ from shop_bot.data_manager.remnawave_repository import (
 from shop_bot.config import get_purchase_success_text
 from shop_bot.contests import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
-from shop_bot.data_manager import database
+from shop_bot.data_manager import database, key_write_guard, referral_tiers
 from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 
@@ -198,6 +197,34 @@ async def _deliver_to_user(bot: Bot, user_id: int, text: str, *, edit=None, **kw
     except Exception as e:
         logger.warning(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
         return False
+
+
+async def _settle_referral(bot, payment_id, user_id, price, method, action, **period):
+    try:
+        reward = await asyncio.to_thread(
+            referral_tiers.settle, payment_id, user_id, price, method, action, **period,
+        )
+    except Exception:
+        # Выдача уже состоялась. Не допускать возврата или повторной выдачи ключа.
+        logger.exception("Ошибка расчёта реферального вознаграждения: payment_id=%s", payment_id)
+        try:
+            await asyncio.to_thread(
+                key_write_guard.add_ops_alert, "referral_settlement",
+                f"Платёж {html_escape(payment_id)} исполнен. Проверьте начисление партнёру вручную.",
+                payment_id=payment_id, dedupe_seconds=86400,
+            )
+        except Exception:
+            logger.exception("Не удалось зарегистрировать предупреждение по начислению")
+        return
+    if reward and reward["notify"]:
+        rate = reward["percentage"]
+        suffix = " за пополнение баланса" if action == "top_up" else ""
+        details = f"\n{rate:g}% от {price:.2f} ₽" if rate is not None else ""
+        await _deliver_to_user(
+            bot, reward["user_id"],
+            f"💰 Вам начислено реферальное вознаграждение{suffix}!{details}\n"
+            f"Сумма: {reward['amount']:.2f} ₽",
+        )
 
 
 async def _abort_balance_topup(
@@ -807,70 +834,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 f"amount={float(price):.2f} RUB: {e}. Это пополнение НЕ попадёт в доходы/аналитику!",
                 exc_info=True,
             )
-
-
-
-        try:
-            pm_for_ref = (payment_method or '').strip().lower()
-            if pm_for_ref in ('balance', 'referralbalance'):
-                logger.info(f"Referral(top_up): skip accrual for user {user_id} because top-up was made from internal balance.")
-            else:
-                user_data = get_user(user_id) or {}
-                referrer_id = user_data.get('referred_by')
-                if referrer_id:
-                    try:
-                        referrer_id = int(referrer_id)
-                    except Exception:
-                        logger.warning(f"Referral(top_up): invalid referrer_id={referrer_id} for user {user_id}")
-                        referrer_id = None
-                if referrer_id:
-                    try:
-                        reward_type = (get_setting("referral_reward_type") or "percent_purchase").strip()
-                    except Exception:
-                        reward_type = "percent_purchase"
-                    reward = Decimal("0")
-                    if reward_type == "fixed_start_referrer":
-                        reward = Decimal("0")
-                    elif reward_type == "fixed_purchase":
-                        try:
-                            amount_raw = get_setting("fixed_referral_bonus_amount") or "50"
-                            reward = Decimal(str(amount_raw)).quantize(Decimal("0.01"))
-                        except Exception:
-                            reward = Decimal("50.00")
-                    else:
-
-                        try:
-                            percentage = Decimal(get_setting("referral_percentage") or "0")
-                        except Exception:
-                            percentage = Decimal("0")
-                        reward = (Decimal(str(price)) * percentage / 100).quantize(Decimal("0.01"))
-                    logger.info(f"Referral(top_up): user={user_id}, referrer={referrer_id}, type={reward_type}, reward={float(reward):.2f}")
-                    if float(reward) > 0:
-                        try:
-                            outcome_ref = database.accrue_referral_reward_once(
-                                payment_id, referrer_id, float(reward), kind="topup"
-                            )
-                        except Exception as e:
-                            logger.warning(f"Referral(top_up): accrual failed for referrer {referrer_id}: {e}")
-                            outcome_ref = database.REFERRAL_REWARD_FAILED
-                        if outcome_ref == database.REFERRAL_REWARD_ALREADY:
-                            logger.info(f"Referral(top_up): payment {payment_id} already rewarded, skip duplicate accrual.")
-                        ok_ref = outcome_ref == database.REFERRAL_REWARD_ACCRUED
-                        referrer_username = user_data.get('username', 'пользователь')
-                        if ok_ref:
-                            await _deliver_to_user(
-                                bot,
-                                referrer_id,
-                                (
-                                    "💰 Вам начислено реферальное вознаграждение за пополнение баланса!\n"
-                                    f"Пользователь: {referrer_username} (ID: {user_id})\n"
-                                    f"Сумма: {float(reward):.2f} RUB"
-                                ),
-                            )
-        except Exception as e:
-            logger.warning(f"Referral(top_up): unexpected error while processing reward for user {user_id}: {e}")
-
-
+        await _settle_referral(bot, payment_id, user_id, price, payment_method, action)
         try:
             current_balance = 0.0
             try:
@@ -1322,69 +1286,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 host_name=host_name,
                 plan_id=plan_id or None,
             )
-
-        try:
-            pm_for_ref = (payment_method or '').strip().lower()
-            if pm_for_ref in ('balance', 'referralbalance'):
-                logger.info(f"Referral: skip accrual for user {user_id} because payment was made from internal balance.")
-            else:
-                user_data = get_user(user_id) or {}
-                referrer_id = user_data.get('referred_by')
-                if referrer_id:
-                    try:
-                        referrer_id = int(referrer_id)
-                    except Exception:
-                        logger.warning(f"Referral: invalid referrer_id={referrer_id} for user {user_id}")
-                        referrer_id = None
-                if referrer_id:
-
-                    try:
-                        reward_type = (get_setting("referral_reward_type") or "percent_purchase").strip()
-                    except Exception:
-                        reward_type = "percent_purchase"
-                    reward = Decimal("0")
-                    if reward_type == "fixed_start_referrer":
-                        reward = Decimal("0")
-                    elif reward_type == "fixed_purchase":
-                        try:
-                            amount_raw = get_setting("fixed_referral_bonus_amount") or "50"
-                            reward = Decimal(str(amount_raw)).quantize(Decimal("0.01"))
-                        except Exception:
-                            reward = Decimal("50.00")
-                    else:
-
-                        try:
-                            percentage = Decimal(get_setting("referral_percentage") or "0")
-                        except Exception:
-                            percentage = Decimal("0")
-                        reward = (Decimal(str(price)) * percentage / 100).quantize(Decimal("0.01"))
-                    logger.info(f"Referral: user={user_id}, referrer={referrer_id}, type={reward_type}, reward={float(reward):.2f}")
-                    if float(reward) > 0:
-                        try:
-                            outcome = database.accrue_referral_reward_once(
-                                payment_id, referrer_id, float(reward), kind="purchase"
-                            )
-                        except Exception as e:
-                            logger.warning(f"Referral: accrual failed for referrer {referrer_id}: {e}")
-                            outcome = database.REFERRAL_REWARD_FAILED
-                        if outcome == database.REFERRAL_REWARD_ALREADY:
-                            logger.info(f"Referral: payment {payment_id} already rewarded, skip duplicate accrual.")
-                        ok = outcome == database.REFERRAL_REWARD_ACCRUED
-                        referrer_username = user_data.get('username', 'пользователь')
-                        if ok:
-                            await _deliver_to_user(
-                                bot,
-                                referrer_id,
-                                (
-                                    "💰 Вам начислено реферальное вознаграждение!\n"
-                                    f"Пользователь: {referrer_username} (ID: {user_id})\n"
-                                    f"Сумма: {float(reward):.2f} RUB"
-                                ),
-                            )
-        except Exception as e:
-            logger.warning(f"Referral: unexpected error while processing reward for user {user_id}: {e}")
-
-
+            await _settle_referral(bot, payment_id, user_id, price, payment_method, action,
+                                   key_id=key_id, days=days_to_add)
         pm = (payment_method or '').strip().lower()
         spent_for_stats = 0.0 if pm in ('balance', 'referralbalance') else price
         # статистика в месяцах: для тарифов в днях округляем вверх до месяцев
@@ -1407,6 +1310,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         log_metadata = json.dumps({
             "action": action,
             "key_id": key_id,
+            "duration_days": days_to_add,
             "plan_id": metadata.get('plan_id'),
             "plan_name": get_plan_by_id(metadata.get('plan_id')).get('plan_name', 'Unknown') if get_plan_by_id(metadata.get('plan_id')) else 'Unknown',
             "host_name": metadata.get('host_name'),
@@ -1415,7 +1319,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         })
 
 
-        payment_id_for_log = metadata.get('payment_id') or str(uuid.uuid4())
+        payment_id_for_log = payment_id
 
         log_payment_stage("delivered", payment_id_for_log, metadata.get("yookassa_payment_id"))
         payment_flow_tx_ok = log_transaction(

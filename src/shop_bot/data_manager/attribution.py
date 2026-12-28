@@ -37,8 +37,11 @@ def _credit(cur, uid, rid):
         return None
     settings = dict(cur.execute("""
         SELECT key, value FROM bot_settings
-        WHERE key IN ('referral_reward_type', 'referral_on_start_referrer_amount')
+        WHERE key IN ('referral_reward_type', 'referral_on_start_referrer_amount',
+                      'referral_mode', 'enable_referrals')
     """).fetchall())
+    if settings.get("referral_mode", "legacy") != "legacy" or settings.get("enable_referrals") != "true":
+        return None
     if (settings.get("referral_reward_type") or "").strip() != "fixed_start_referrer":
         return None
     try:

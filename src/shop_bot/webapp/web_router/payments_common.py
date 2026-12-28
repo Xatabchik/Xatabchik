@@ -97,7 +97,7 @@ def calculate_webapp_price(price: float, user_id: int) -> float:
                 price -= price * (discount_percent / 100)
         
         # 2. Referral Discount (First purchase)
-        if user.get('referred_by') and user.get('total_spent', 0) == 0:
+        if user.get('referred_by') and user.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
             ref_discount = get_setting("referral_discount")
             if ref_discount:
                 try:

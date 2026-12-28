@@ -736,6 +736,11 @@ def delete_user_completely(user_id: int) -> bool:
             cursor.execute(
                 "DELETE FROM referral_intents WHERE user_id = ? OR referrer_id = ?", (user_id, user_id)
             )
+            # Удалённый аккаунт не должен передавать личный процент при повторной регистрации.
+            cursor.execute("DELETE FROM referral_tier_state WHERE user_id=?", (user_id,))
+            cursor.execute("DELETE FROM referral_paid_periods WHERE user_id=?", (user_id,))
+            cursor.execute("DELETE FROM referral_tier_events WHERE user_id=?", (user_id,))
+            cursor.execute("UPDATE referral_rewards SET invitee_id=NULL WHERE invitee_id=?", (user_id,))
             # Обнулить ссылки на этого пользователя как реферала
             cursor.execute(
                 "UPDATE users SET referred_by = NULL WHERE referred_by = ?",
@@ -942,7 +947,7 @@ def link_telegram_to_email_user(email_user_id: int, tg_id: int, tg_username: str
                 }
                 for column in (
                     "user_id", "telegram_id", "from_user_id", "activated_by_user_id",
-                    "consumed_by_user_id", "owner_telegram_id", "referrer_id",
+                    "consumed_by_user_id", "owner_telegram_id", "referrer_id", "invitee_id",
                 ):
                     if column in columns:
                         cursor.execute(

@@ -1330,6 +1330,8 @@ def run_migration():
             _ensure_auth_pending_actions_table(cursor)
             _ensure_key_write_tables(cursor)
             _ensure_key_counters(cursor)
+            from shop_bot.data_manager import referral_tiers
+            referral_tiers.initialize(conn)
             try:
                 cursor.execute(
                     "UPDATE plans SET traffic_limit_strategy = 'MONTH_ROLLING' "

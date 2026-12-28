@@ -44,9 +44,13 @@ async def grant_referrer_day_bonus_for_trial(*, referred_user_id: int, bot: Bot)
     if user_data.get("referral_trial_day_bonus_received"):
         return
 
-    # глобальный тумблер (оставляем для обратной совместимости)
+    # Бонус днями существует только для прежней схемы.
     try:
-        enabled = (get_setting("enable_referral_days_bonus") or "false").strip().lower() == "true"
+        enabled = (
+            get_setting("enable_referrals") == "true"
+            and (get_setting("referral_mode") or "legacy") == "legacy"
+            and (get_setting("enable_referral_days_bonus") or "false").strip().lower() == "true"
+        )
     except Exception:
         enabled = False
     if not enabled:

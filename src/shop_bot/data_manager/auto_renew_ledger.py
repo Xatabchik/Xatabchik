@@ -157,7 +157,17 @@ def mark_applied(charge_id: str) -> bool:
             )
             return cur.rowcount == 1
 
-    return bool(_retry(_work))
+    applied = bool(_retry(_work))
+    if applied:
+        try:
+            from . import referral_tiers
+            charge_row = get_charge(charge_id)
+            if charge_row:
+                referral_tiers.refresh_for_user(charge_row["user_id"])
+        except Exception:
+            # Запись applied уже видна периодической сверке, не повторять списание.
+            logger.exception("Не удалось обновить партнёрский уровень для %s", charge_id)
+    return applied
 
 
 def refund(charge_id: str) -> bool:
