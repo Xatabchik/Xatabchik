@@ -86,6 +86,7 @@ from shop_bot.data_manager.database import (
 )
 from shop_bot.data_manager.database import update_host_remnawave_settings, get_plan_by_id, SECRET_SETTING_KEYS
 from shop_bot.data_manager.database import (
+    update_settings_block,
     add_host_squad,
     get_host_squads,
     set_host_squad_active,
@@ -551,11 +552,7 @@ def _save_settings_block(block: str | None):
         else:
             extra["revision"] = int(get_setting("referral_revision") or 0)
 
-    for key, value in changes.items():
-        update_setting(key, value)
-        # update_setting logs SQLite failures rather than raising them.
-        if get_setting(key) != value:
-            return respond("Не удалось сохранить настройки. Повторите попытку.", 500)
+    update_settings_block(changes)
     if "franchise_enabled" in changes:
         _apply_franchise_runtime(franchise_settings())
     return respond(message, **extra)

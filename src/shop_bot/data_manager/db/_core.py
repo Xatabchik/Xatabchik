@@ -42,6 +42,7 @@ __all__ = (
     "_retry_sqlite",
     "get_all_settings",
     "update_setting",
+    "update_settings_block",
     "_parse_json_metadata",
     "UNREACHABLE_REASON_BLOCKED",
     "UNREACHABLE_REASON_DEACTIVATED",
@@ -252,15 +253,22 @@ def get_all_settings() -> dict:
         logging.error(f"Failed to get all settings: {e}")
     return settings
 
+
+def update_settings_block(changes: dict[str, str]) -> None:
+    """Commit one admin form in a single transaction; propagate errors to the caller."""
+    rows = []
+    for key, value in changes.items():
+        if key in SECRET_SETTING_KEYS:
+            value = encrypt_managed_bot_token("" if value is None else str(value))
+        rows.append((key, value))
+    if rows:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.executemany("INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)", rows)
+
+
 def update_setting(key: str, value: str):
     try:
-        stored = value
-        if key in SECRET_SETTING_KEYS:
-            stored = encrypt_managed_bot_token("" if value is None else str(value))
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)", (key, stored))
-            conn.commit()
+        update_settings_block({key: value})
             logging.info(f"Setting '{key}' updated.")
     except sqlite3.Error as e:
         logging.error(f"Failed to update setting '{key}': {e}")

@@ -1,4 +1,6 @@
 """Independent admin settings forms, including legacy unscoped submissions."""
+import re
+import sqlite3
 from io import BytesIO
 from unittest.mock import Mock
 
@@ -59,6 +61,45 @@ def test_legacy_partial_form_preserves_missing_checkboxes_and_totp(client, temp_
     response = client.post("/settings", data={"smtp_host": "mail.test", "next_hash": "#email"})
     assert response.location == "/settings?tab=email"
     assert temp_db.get_all_settings() == {**before, "smtp_host": "mail.test"}
+
+
+def test_database_failure_rolls_back_the_entire_block(client, temp_db):
+    before = temp_db.get_all_settings()
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("""
+            CREATE TRIGGER fail_last_field BEFORE INSERT ON bot_settings
+            WHEN NEW.key = 'auto_renew_hours_before'
+            BEGIN SELECT RAISE(ABORT, 'test failure'); END
+        """)
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": "auto-renew",
+        "auto_renew_globally_enabled": "off" if before.get("auto_renew_globally_enabled") == "true" else "on",
+        "auto_renew_hours_before": "12",
+    })
+    assert response.status_code == 500 and not response.json["ok"]
+    assert temp_db.get_all_settings() == before
+
+
+def test_rendered_forms_match_save_scopes(client, temp_db):
+    from shop_bot.webhook_server.app import SETTINGS_BLOCKS
+
+    temp_db.update_setting("referral_mode", "legacy")
+    temp_db.update_setting("platega_secret", "must-not-appear-in-html")
+    html = client.get("/settings").text
+    assert "must-not-appear-in-html" not in html
+    assert "data-host-catalog" not in html
+    assert html.count("data-settings-group=") == 6
+    assert 'id="settings-picker"' in html and 'id="settings-search"' in html
+    forms = re.findall(r'<form [^>]*data-settings-form[^>]*>(.*?)</form>', html, re.S)
+    assert len(forms) == len(SETTINGS_BLOCKS)
+    for form in forms:
+        block = re.search(r'name="settings_block" value="([^"]+)"', form)[1]
+        fields = set(re.findall(r'name="([^"]+)"', form))
+        assert {"csrf_token", "settings_block"} <= fields
+        assert fields & set().union(*SETTINGS_BLOCKS.values()) == set(SETTINGS_BLOCKS[block])
+
+    catalog = client.get("/settings?tab=hosts").text
+    assert "data-host-catalog" in catalog and "data-settings-form" not in catalog
 
 
 @pytest.mark.parametrize("block", ["", "missing", ["panel", "email"]])
