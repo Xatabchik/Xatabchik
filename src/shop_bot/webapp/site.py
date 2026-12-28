@@ -192,7 +192,7 @@ def site_contest(request: Request, page: int = 0):
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
     contest, count, page, pages, tickets, winners = contests.public_state(
-        int(user["telegram_id"]), page
+        int(user["telegram_id"]), page, size=4
     )
     if not contest:
         return {"ok": True, "contest": None}

@@ -156,6 +156,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "/static/img/contest-gift.png" in cabinet_js.text
     assert "Участвует" in cabinet_js.text
     assert "site-contest-tabs" in cabinet_js.text
+    assert "site-contest-pager" in cabinet_js.text
+    assert "Следующие билеты" in cabinet_js.text
     assert "Как получить билеты" in cabinet_js.text
     assert "contestTabButton('conditions', 'Условия')" in cabinet_js.text
     assert "Не участвует" in cabinet_js.text

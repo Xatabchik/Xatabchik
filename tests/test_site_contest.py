@@ -95,6 +95,33 @@ def test_site_contest_returns_own_tickets_and_hides_other_users(temp_db):
     assert other["ticket_count"] == 1
 
 
+def test_site_contest_pages_own_tickets(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    _open_contest()
+    now = int(time.time())
+    for index in range(5):
+        assert contests.award(
+            f"pay-owner-{index}",
+            OWNER,
+            "new",
+            100,
+            subscription_days=30,
+            now=now,
+        ) == 1
+
+    site = _site()
+    _login(site, OWNER)
+    first = site.get("/api/site/contest").json()["contest"]
+    second = site.get("/api/site/contest?page=1").json()["contest"]
+    assert first["ticket_count"] == 5
+    assert first["pages"] == 2
+    assert first["page"] == 0
+    assert first["tickets"] == [1, 2, 3, 4]
+    assert second["page"] == 1
+    assert second["tickets"] == [5]
+    assert second["ticket_count"] == 5
+
+
 def test_site_contest_empty_when_nothing_is_open(temp_db):
     insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
     site = _site()

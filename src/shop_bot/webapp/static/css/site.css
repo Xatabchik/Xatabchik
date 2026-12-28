@@ -2647,18 +2647,33 @@ body.website-cabinet .site-contest-ticket.is-winner {
 body.website-cabinet .site-contest-pager {
     display: flex;
     align-items: center;
-    gap: 10px;
+    justify-content: flex-start;
+    gap: 14px;
     margin-top: 12px;
 }
 
 body.website-cabinet .site-contest-pager button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 48px;
     height: 48px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.04);
-    color: #fff;
-    font-size: 22px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #f3f4f6;
+}
+
+body.website-cabinet .site-contest-pager .material-symbols-rounded {
+    font-size: 28px;
+}
+
+body.website-cabinet .site-contest-pager span:not(.material-symbols-rounded) {
+    min-width: 64px;
+    text-align: center;
+    color: #e5e7eb;
+    font-size: 15px;
+    font-weight: 600;
 }
 
 body.website-cabinet .site-contest-pager button:disabled {

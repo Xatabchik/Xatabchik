@@ -378,16 +378,18 @@
             pager.className = 'site-contest-pager';
             const prev = document.createElement('button');
             prev.type = 'button';
-            prev.textContent = '‹';
+            prev.setAttribute('aria-label', 'Предыдущие билеты');
+            prev.innerHTML = '<span class="material-symbols-rounded">chevron_left</span>';
             prev.disabled = contest.page <= 0;
-            prev.addEventListener('click', () => loadContest(contest.page - 1));
+            prev.addEventListener('click', () => loadContest(contest.page - 1, true));
             const label = document.createElement('span');
             label.textContent = String((contest.page || 0) + 1) + ' / ' + String(contest.pages);
             const next = document.createElement('button');
             next.type = 'button';
-            next.textContent = '›';
+            next.setAttribute('aria-label', 'Следующие билеты');
+            next.innerHTML = '<span class="material-symbols-rounded">chevron_right</span>';
             next.disabled = contest.page >= contest.pages - 1;
-            next.addEventListener('click', () => loadContest(contest.page + 1));
+            next.addEventListener('click', () => loadContest(contest.page + 1, true));
             pager.append(prev, label, next);
             tickets.append(pager);
         }
@@ -410,13 +412,15 @@
         }
     }
 
-    async function loadContest(page) {
+    async function loadContest(page, keepView) {
         const status = document.getElementById('site-contest-status');
         const body = document.getElementById('site-contest-body');
         if (!status || !body) return;
         contestPage = Math.max(0, Number(page) || 0);
-        status.textContent = 'Загрузка...';
-        body.replaceChildren();
+        if (!keepView) {
+            status.textContent = 'Загрузка...';
+            body.replaceChildren();
+        }
         try {
             const response = await window.apiFetch('/api/site/contest?page=' + contestPage);
             if (response.status === 401) {
