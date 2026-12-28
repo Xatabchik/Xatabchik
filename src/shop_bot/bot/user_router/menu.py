@@ -4,7 +4,7 @@
 
 from html import escape as html_escape
 from functools import wraps
-from decimal import Decimal
+from shop_bot.data_manager.attribution import credit_start_bonus
 from aiogram import (
     Bot,
     types,
@@ -16,11 +16,8 @@ from shop_bot.data_manager.remnawave_repository import (
     get_user,
     get_user_keys,
     get_balance,
-    add_to_referral_balance_all,
-    add_to_referral_balance,
     get_referral_balance,
     set_terms_agreed,
-    claim_referral_start_bonus,
     is_admin,
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
@@ -272,66 +269,14 @@ def registration_required(f):
                 await event.answer(message_text)
     return decorated_function
 
-async def _maybe_pay_referral_start_bonus(bot: Bot, user_id: int, referrer_id: int | None) -> None:
-    """Выплатить рефереру фиксированный бонус за регистрацию приглашённого пользователя
-    (настройка "Фиксированный бонус при старте по ссылке", referral_reward_type ==
-    'fixed_start_referrer'), если это применимо и ещё не выплачено.
-
-    Вынесено в отдельную функцию и вызывается из ВСЕХ путей завершения регистрации
-    (обычный /start, капча текстом, капча кнопкой) — раньше эта логика была только в
-    прямом /start-хендлере, и если у бота включена капча (а по умолчанию она включена,
-    см. initialize_default_button_configs: "captcha_enabled": "true"), приглашённые
-    пользователи регистрировались через отдельные капча-хендлеры, где этот бонус вообще
-    не начислялся — реферер мог быть корректно привязан (`users.referred_by`), но так и
-    не получал вознаграждение при этом типе награды.
-    """
-    if not referrer_id:
+async def _maybe_pay_referral_start_bonus(bot: Bot, user_id: int, referrer_id: int | None, *, paid=None) -> None:
+    """Notify only after the one-time credit to the actual referrer committed."""
+    if not referrer_id or referrer_id == user_id:
         return
-    try:
-        referrer_id = int(referrer_id)
-    except (TypeError, ValueError):
+    start_bonus = paid if paid is not None else credit_start_bonus(user_id, referrer_id)
+    if not start_bonus:
         return
-    if referrer_id <= 0 or referrer_id == user_id:
-        return
-
-    user_data = get_user(user_id)
-    if not user_data:
-        return
-
-    try:
-        reward_type = (get_setting("referral_reward_type") or "percent_purchase").strip()
-    except Exception:
-        reward_type = "percent_purchase"
-    if reward_type != "fixed_start_referrer":
-        return
-
-    try:
-        amount_raw = get_setting("referral_on_start_referrer_amount") or "20"
-        start_bonus = Decimal(str(amount_raw)).quantize(Decimal("0.01"))
-    except Exception:
-        start_bonus = Decimal("20.00")
-    if start_bonus <= 0:
-        return
-
-    # Claim BEFORE credit: иначе два параллельных /start оба видят флаг=0 и
-    # дважды начисляют одну и ту же сумму.
-    try:
-        claimed = claim_referral_start_bonus(user_id)
-    except Exception:
-        claimed = False
-    if not claimed:
-        return
-
-    try:
-        add_to_referral_balance(referrer_id, float(start_bonus))
-    except Exception as e:
-        logger.warning(f"Реферальный стартовый бонус: не удалось добавить к балансу для реферера {referrer_id}: {e}")
-
-    try:
-        add_to_referral_balance_all(referrer_id, float(start_bonus))
-    except Exception as e:
-        logger.warning(f"Реферальный стартовый бонус: не удалось увеличить referral_balance_all для {referrer_id}: {e}")
-
+    user_data = get_user(user_id) or {}
     try:
         display_name = user_data.get("username") or str(user_id)
         await bot.send_message(

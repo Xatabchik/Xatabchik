@@ -76,6 +76,7 @@ def create_pending_action(
     *,
     gift_code: str | None = None,
     referrer_id: int | None = None,
+    first_token: str | None = None,
     ttl_hours: int = PENDING_ACTION_DEFAULT_TTL_HOURS,
 ) -> str | None:
     """Создать pending action и вернуть одноразовый случайный токен.
@@ -93,10 +94,13 @@ def create_pending_action(
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO auth_pending_actions (token, action_type, gift_code, referrer_id, expires_at)
-                VALUES (?, ?, ?, ?, datetime('now', ?))
+                INSERT INTO auth_pending_actions
+                    (token, action_type, gift_code, referrer_id, first_token, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, datetime('now', ?))
                 """,
-                (token, action_type, gift_code, referrer_id, f"+{int(ttl_hours)} hours"),
+                (token, action_type, gift_code, referrer_id, first_token,
+                 datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ", timespec="microseconds"),
+                 f"+{int(ttl_hours)} hours"),
             )
             conn.commit()
         return token
@@ -181,8 +185,10 @@ def cleanup_expired_pending_actions(max_age_hours: int = 72) -> int:
                 "DELETE FROM auth_pending_actions WHERE expires_at < datetime('now', ?)",
                 (f"-{int(max_age_hours)} hours",),
             )
+            count = cursor.rowcount
+            cursor.execute("DELETE FROM referral_intents WHERE expires_at <= CURRENT_TIMESTAMP")
             conn.commit()
-            return cursor.rowcount
+            return count
     except sqlite3.Error as e:
         logging.error("Failed to cleanup expired pending actions: %s", e)
         return 0

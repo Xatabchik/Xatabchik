@@ -202,69 +202,42 @@ def get_user_inactive_gifts(from_user_id: int) -> list[dict]:
         return []
 
 
-def activate_user_gift(
-    gift_code: str,
-    activated_by_user_id: int,
-) -> tuple[bool, dict | None]:
-    """Активировать подарок для пользователя.
+def _transfer_gift(cur: sqlite3.Cursor, gift_code: str, uid: int) -> tuple[str, dict | None]:
+    """Caller holds BEGIN IMMEDIATE; invitation and token result commit with the key."""
+    row = cur.execute("SELECT * FROM user_gifts WHERE gift_code = ?", (gift_code,)).fetchone()
+    if not row:
+        return "not_found", None
+    gift = dict(row)
+    if gift["is_activated"]:
+        return ("already_activated" if gift["activated_by_user_id"] == uid else "taken"), gift
+    cur.execute("""
+        UPDATE user_gifts SET is_activated = 1, activated_by_user_id = ?, activated_at = CURRENT_TIMESTAMP
+        WHERE gift_code = ? AND is_activated = 0
+          AND (expires_at IS NULL OR expires_at = '' OR datetime(expires_at) > CURRENT_TIMESTAMP)
+    """, (uid, gift_code))
+    if not cur.rowcount:
+        return "expired", gift
+    number = _reserve_key_number(cur, uid)
+    cur.execute("""
+        UPDATE vpn_keys SET user_id = ?, key_number = ?, tag = '', updated_at = ?
+        WHERE key_id = ? AND user_id = ? AND tag = 'user_gift'
+    """, (uid, number, _now_str(), gift["key_id"], gift["from_user_id"]))
+    if cur.rowcount != 1:
+        raise ValueError("Gift key missing or owner changed")
+    gift.update(is_activated=True, activated_by_user_id=uid, activated_at=_now_str())
+    return "activated", gift
 
-    Атомарность/защита от race condition: сама активация — это одно UPDATE
-    с условием `is_activated = 0` прямо в WHERE, и именно `cursor.rowcount`
-    (а не предварительный SELECT) решает, "выиграл" ли этот вызов гонку.
-    Так два параллельных запроса на активацию одного и того же подарка не
-    могут оба посчитать себя успешными — только один получит rowcount=1.
 
-    Returns: (success, gift_data)
-    """
+def activate_user_gift(gift_code: str, activated_by_user_id: int) -> tuple[bool, dict | None]:
+    """Прямая активация вне регистрации не создаёт реферальную привязку."""
     try:
-        gift = get_gift_by_code(gift_code)
-        if not gift:
-            return False, None
-        
-        if gift.get("is_activated"):
-            return False, gift  # Already activated
-        
-        expires_at = gift.get("expires_at")
-        if expires_at:
-            if datetime.fromisoformat(expires_at) < datetime.utcnow():
-                return False, gift  # Expired
-        
         with sqlite3.connect(DB_FILE) as conn:
-            cur = conn.cursor()
-            cur.execute(
-                """
-                UPDATE user_gifts
-                SET is_activated = 1, activated_by_user_id = ?, activated_at = ?
-                WHERE gift_code = ? AND is_activated = 0 AND key_id IS ?
-                """,
-                (int(activated_by_user_id), _now_str(), gift_code, gift.get("key_id")),
-            )
-            won_race = cur.rowcount > 0
-            if won_race and gift.get("key_id"):
-                # Привязка, номер и активация фиксируются вместе. Не подменяем
-                # email уже выданной на панели подписки локальным адресом.
-                number = _reserve_key_number(cur, activated_by_user_id)
-                cur.execute("""
-                    UPDATE vpn_keys SET user_id = ?, key_number = ?, tag = '', updated_at = ?
-                    WHERE key_id = ? AND user_id = ? AND tag = 'user_gift'
-                """, (activated_by_user_id, number, _now_str(), gift["key_id"], gift["from_user_id"]))
-                if cur.rowcount != 1:
-                    raise ValueError("Gift key missing or owner changed")
-            conn.commit()
-
-        if not won_race:
-            # Другой параллельный запрос уже успел активировать этот подарок первым.
-            return False, gift
-        
-        gift["is_activated"] = True
-        gift["activated_by_user_id"] = int(activated_by_user_id)
-        gift["activated_at"] = _now_str()
-        
-        logging.info(f"Gift {gift_code} activated by user {activated_by_user_id}")
-        return True, gift
-        
-    except Exception as e:
-        logger.error(f"Failed to activate gift {gift_code}: {e}")
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN IMMEDIATE")
+            status, gift = _transfer_gift(conn.cursor(), gift_code, int(activated_by_user_id))
+            return status == "activated", gift
+    except (sqlite3.Error, ValueError):
+        logger.exception("Gift transfer failed for user %s", activated_by_user_id)
         return False, None
 
 

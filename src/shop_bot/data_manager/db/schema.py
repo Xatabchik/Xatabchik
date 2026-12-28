@@ -1500,6 +1500,7 @@ def _ensure_auth_pending_actions_table(cursor: sqlite3.Cursor) -> None:
             user_id INTEGER PRIMARY KEY,
             referrer_id INTEGER,
             gift_code TEXT,
+            first_gift_code TEXT,
             pending_token TEXT,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             expires_at TIMESTAMP NOT NULL
