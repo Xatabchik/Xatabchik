@@ -1183,32 +1183,29 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                             # Обновляем связь между подарком и ключом
                             rw_repo.link_key_to_gift(gift_result['gift_id'], key_id)
                             
-                            # Формируем ссылку для активации подарка
-                            domain = (get_setting("domain") or "").strip()
-                            if domain:
-                                gift_link = f"{domain.rstrip('/')}/start?start=gift_{gift_code_unique}"
-                            else:
-                                gift_link = f"https://t.me/{TELEGRAM_BOT_USERNAME}?start=gift_{gift_code_unique}" if TELEGRAM_BOT_USERNAME else None
-                            
+                            gift_link = _gift_share_link(gift_code_unique)
+
                             # Отправляем информацию пользователю
                             gift_message = (
                                 "🎁 <b>Подарок успешно куплен!</b>\n\n"
                                 f"Тип: Подарок на {days_to_add} дней\n"
                                 f"Сервер: {host_name}\n"
                                 f"Цена: {price:.2f} RUB\n\n"
-                                "<b>Вы можете:</b>\n"
-                                "1️⃣ Использовать подарок сами (подарочный ключ будет добавлен в ваш профиль)\n"
-                                f"2️⃣ Поделиться ссылкой: <code>{gift_link}</code>\n\n"
-                                "Ссылка активируется один раз - первый переходящий по ней получит ключ.\n"
-                                "Пока подарок не активирован, вы можете его использовать или видеть в разделе 'Неактивные подарки'."
                             )
                             
                             # Формируем клавиатуру с кнопкой поделиться
                             share_keyboard_builder = InlineKeyboardBuilder()
                             if gift_link:
+                                gift_message += (
+                                    "<b>Вы можете:</b>\n"
+                                    "1️⃣ Использовать подарок сами (подарочный ключ будет добавлен в ваш профиль)\n"
+                                    f"2️⃣ Поделиться ссылкой: <code>{html_escape(gift_link)}</code>\n\n"
+                                    "Ссылка активируется один раз - первый переходящий по ней получит ключ.\n"
+                                )
                                 share_text = _gift_share_text()
                                 share_url = _telegram_share_url(gift_link, share_text)
                                 share_keyboard_builder.button(text="📤 Поделиться подарком", url=share_url)
+                            gift_message += "Пока подарок не активирован, вы можете его использовать или видеть в разделе 'Неактивные подарки'."
                             share_keyboard_builder.button(text="⬅️ Назад в меню", callback_data="back_to_main_menu")
                             share_keyboard_builder.adjust(1)
                             
@@ -1533,7 +1530,6 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
         else:
             gift_id, gift_code = None, None
-        domain = (get_setting("domain") or "").strip()
 
         final_text = get_purchase_success_text(
             action="extend" if action == "extend" else "new",
@@ -1544,16 +1540,12 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         
         # Для подарков добавляем ссылку активации выше ссылки подписки
         if gift_code:
-            if domain:
-                gift_activation_link = f"{domain.rstrip('/')}/start?start=gift_{gift_code}"
-            else:
-                gift_activation_link = f"https://t.me/{TELEGRAM_BOT_USERNAME}?start=gift_{gift_code}" if TELEGRAM_BOT_USERNAME else None
-            
+            gift_activation_link = _gift_share_link(gift_code)
             if gift_activation_link:
                 # Добавляем ссылку активации перед ссылкой подписки
                 final_text = final_text.replace(
                     f"<code>{html_escape(connection_string or '')}</code>",
-                    f"🎁 <b>Ссылка активации подарка:</b>\n<code>{gift_activation_link}</code>\n\n"
+                    f"🎁 <b>Ссылка активации подарка:</b>\n<code>{html_escape(gift_activation_link)}</code>\n\n"
                     f"📱 <b>Ссылка подписки:</b>\n<code>{html_escape(connection_string or '')}</code>"
                 )
         

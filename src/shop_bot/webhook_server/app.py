@@ -3739,8 +3739,8 @@ def create_webhook_app(bot_controller_instance):
 
         if mode == 'gift':
             # Подарочный ключ создаётся так же, как в Telegram-боте: генерируется
-            # неактивированная запись в user_gifts + ссылка активации вида
-            # {domain}/start?start=gift_<code>. Единственное отличие от "боевого"
+            # неактивированная запись в user_gifts + ссылка активации.
+            # Единственное отличие от "боевого"
             # подарка от пользователя — здесь нет реального "отправителя" (Telegram-аккаунта),
             # поэтому from_user_id проставляется как системный (0), а ключ до момента
             # активации получателем не привязан ни к какому Telegram-аккаунту.
@@ -3817,20 +3817,12 @@ def create_webhook_app(bot_controller_instance):
                 logger.warning(f"Не удалось связать ключ {key_id} с подарком {gift_result.get('gift_id')}: {e}")
 
             gift_code = gift_result.get('gift_code')
-            domain = (get_setting("domain") or "").strip()
-            bot_username = (get_setting("telegram_bot_username") or "").strip()
-            if domain:
-                gift_link = f"{domain.rstrip('/')}/start?start=gift_{gift_code}"
-            elif bot_username:
-                gift_link = f"https://t.me/{bot_username}?start=gift_{gift_code}"
-            else:
-                gift_link = None
 
             return jsonify({
                 "ok": True,
                 "key_id": key_id,
                 "gift_code": gift_code,
-                "gift_link": gift_link,
+                "gift_link": handlers._gift_share_link(gift_code),
                 "email": candidate_email,
                 "uuid": result.get('client_uuid'),
                 "expiry_ms": result.get('expiry_timestamp_ms') or expiry_ms,

@@ -7,10 +7,12 @@ from urllib.parse import (
 )
 from shop_bot.data_manager.remnawave_repository import get_setting
 from shop_bot.data_manager import database
+from shop_bot.webapp.site_settings import normalize_origin, public_base_url, site_origin
 
 __all__ = [
     "_webapp_public_base",
     "_build_gift_links",
+    "_gift_share_link",
     "_build_referral_links",
     "DEFAULT_REFERRAL_SHARE_TEXT",
     "DEFAULT_GIFT_SHARE_TEXT",
@@ -37,15 +39,24 @@ def _webapp_public_base() -> str | None:
 
 
 def _build_gift_links(gift_code: str) -> tuple[str | None, str | None]:
-    """Построить обе ссылки активации подарка: в мини-приложении (webapp) и в Telegram.
-
-    Возвращает (webapp_link, telegram_link) — то же самое, что показывает
-    веб-приложение на своей странице подарков.
-    """
-    webapp_domain = (get_setting("webapp_domain") or "").rstrip("/")
-    webapp_link = f"{webapp_domain}/gift/{gift_code}" if webapp_domain else None
-    telegram_link = f"https://t.me/{TELEGRAM_BOT_USERNAME}?start=gift_{gift_code}" if TELEGRAM_BOT_USERNAME else None
+    """Абсолютные ссылки активации подарка в Mini App/на сайте и в Telegram."""
+    if not gift_code:
+        return None, None
+    webapp = normalize_origin(get_setting("webapp_domain"))
+    if (get_setting("webapp_enabled") or "").strip().lower() == "false":
+        webapp = ""
+    origin = public_base_url(webapp) or site_origin()
+    username = (TELEGRAM_BOT_USERNAME or get_setting("telegram_bot_username") or "").strip().lstrip("@")
+    code = quote(gift_code, safe="")
+    webapp_link = f"{origin}/gift/{code}" if origin else None
+    telegram_link = f"https://t.me/{username}?start=gift_{code}" if username else None
     return webapp_link, telegram_link
+
+
+def _gift_share_link(gift_code: str) -> str | None:
+    """Для одной кнопки предпочитаем веб-ссылку, доступную и без Telegram."""
+    web_link, telegram_link = _build_gift_links(gift_code)
+    return web_link or telegram_link
 
 
 def _build_referral_links(user_id: int, bot_username: str | None = None) -> tuple[str | None, str | None]:
