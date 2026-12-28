@@ -1,9 +1,11 @@
+import io
 from datetime import datetime
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, redirect, render_template, request, send_file, url_for
 
 from shop_bot import contests
 from shop_bot.bot.contest_ui import MSK
+from shop_bot.webhook_server.ticket_xlsx import build_tickets_xlsx
 
 
 def _time_input(timestamp):
@@ -164,3 +166,46 @@ def register_contest_admin(app, login_required, common_data):
         except ValueError as exc:
             flash(str(exc), "warning")
         return _tickets_redirect(contest_id)
+
+    @app.get("/contests/tickets.xlsx")
+    @login_required
+    def contests_tickets_xlsx():
+        contest_id = request.args.get("id", type=int)
+        _items, selected, _counts, _winners = contests.admin_state(contest_id)
+        if not contest_id or not selected:
+            abort(404)
+        tickets = contests.export_tickets(
+            selected["id"],
+            query=request.args.get("tickets_q", ""),
+            status=request.args.get("tickets_status", ""),
+        )
+        rows = [[
+            "Билет",
+            "ID пользователя",
+            "Имя",
+            "Телефон",
+            "Почта",
+            "Откуда",
+            "Статус",
+            "ID оплаты",
+            "Начислено, МСК",
+        ]]
+        for ticket in tickets:
+            rows.append([
+                ticket["label"],
+                ticket["user_id"],
+                ticket["username"],
+                ticket["phone"],
+                ticket["email"],
+                ticket["reason"],
+                ticket["status"],
+                ticket["payment_id"],
+                _display_time(ticket["awarded_at"]) if ticket["awarded_at"] else "",
+            ])
+        payload = build_tickets_xlsx(rows)
+        return send_file(
+            io.BytesIO(payload),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"contest-{selected['id']}-tickets.xlsx",
+        )

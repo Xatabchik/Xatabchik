@@ -1821,9 +1821,14 @@ body[data-page="contests_page"] .contest-select-all-mobile {
 
 body[data-page="contests_page"] .contest-filter-form {
   display: grid;
-  grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem) auto;
+  grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem) auto auto;
   gap: 0.5rem;
   align-items: center;
+}
+
+body[data-page="contests_page"] .contest-export-link {
+  white-space: nowrap;
+  justify-self: start;
 }
 
 body[data-page="contests_page"] .contest-bulk-all,

@@ -640,6 +640,40 @@ def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE, status=""
     }
 
 
+def export_tickets(contest_id, query="", status=""):
+    where, params = _ticket_filters(contest_id, query, status)
+    with _db() as conn:
+        user_columns = _table_columns(conn, "users")
+        email_sql = "u.auth_email" if "auth_email" in user_columns else "NULL"
+        rows = conn.execute(
+            f"""SELECT n.label, t.user_id, u.username, u.phone, {email_sql} AS email,
+                       t.reason, t.status, t.payment_id, e.awarded_at
+                FROM raffle_tickets t
+                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+                LEFT JOIN users u ON u.telegram_id=t.user_id
+                LEFT JOIN raffle_events e ON e.payment_id=t.payment_id
+                WHERE {where}
+                ORDER BY n.label""",
+            params,
+        ).fetchall()
+    tickets = []
+    for row in rows:
+        tickets.append(
+            {
+                "label": row["label"],
+                "user_id": row["user_id"],
+                "username": row["username"] or "",
+                "phone": row["phone"] or "",
+                "email": row["email"] or "",
+                "reason": TICKET_REASONS.get(row["reason"], row["reason"]),
+                "status": ticket_status_text(row["status"]),
+                "payment_id": row["payment_id"] or "",
+                "awarded_at": row["awarded_at"],
+            }
+        )
+    return tickets
+
+
 def _contest_ticket_ids(conn, contest_id, ticket_ids, *, all_tickets):
     if all_tickets:
         rows = conn.execute(

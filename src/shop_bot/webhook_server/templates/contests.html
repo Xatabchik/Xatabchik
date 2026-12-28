@@ -208,6 +208,8 @@
         {% endfor %}
       </select>
       <button class="btn btn-outline-secondary btn-sm" type="submit">Найти</button>
+      <a class="btn btn-outline-secondary btn-sm contest-export-link"
+         href="{{ url_for('contests_tickets_xlsx', id=selected.id, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}">Выгрузить в Excel</a>
     </form>
     <div class="contest-bulk-all mb-3">
       <form method="post" action="{{ url_for('contests_tickets') }}" class="contest-bulk-status" data-confirm="Изменить статус ВСЕХ билетов этого конкурса? Выбор на странице не учитывается.">

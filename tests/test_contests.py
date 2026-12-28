@@ -20,6 +20,7 @@ def test_admin_creates_a_draft_with_csrf(temp_db):
     app.config["TESTING"] = True
     with app.test_client() as client:
         assert client.get("/contests").status_code == 302
+        assert client.get("/contests/tickets.xlsx?id=1").status_code == 302
         with client.session_transaction() as session:
             session["logged_in"] = True
         page = client.get("/contests?new=1")
@@ -345,7 +346,27 @@ def test_admin_manages_ticket_status_and_bulk_actions(temp_db):
         assert "Статус ВСЕМ".encode() in page.data
         assert b'id="tickets-select-all"' in page.data
         assert b'name="tickets_status"' in page.data
+        assert "Выгрузить в Excel".encode() in page.data
         assert "+79001112233".encode() in page.data
+        assert client.get("/contests/tickets.xlsx").status_code == 404
+        export = client.get(f"/contests/tickets.xlsx?id={contest_id}")
+        assert export.status_code == 200
+        assert export.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        assert "contest-" in export.headers.get("Content-Disposition", "")
+        import zipfile
+        from io import BytesIO
+        with zipfile.ZipFile(BytesIO(export.data)) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+        assert "Билет" in sheet
+        assert "+79001112233" in sheet
+        assert "Участвует" in sheet
+        assert "ticket-owner" in sheet
+        filtered_export = client.get(
+            f"/contests/tickets.xlsx?id={contest_id}&tickets_status=won"
+        )
+        with zipfile.ZipFile(BytesIO(filtered_export.data)) as archive:
+            filtered_sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+        assert "+79001112233" not in filtered_sheet
         filtered = contests.list_tickets(contest_id, status="not_participating")
         assert filtered["total"] == 0
         assert contests.list_tickets(contest_id, status="participating")["total"] == 2
