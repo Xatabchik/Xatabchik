@@ -386,7 +386,7 @@ def list_hosts_by_class(node_class: str) -> list[dict]:
 
 
 def update_host_name(old_name: str, new_name: str) -> bool:
-    """Переименовать хост во всех связанных таблицах (xui_hosts, plans, vpn_keys, host_squads, traffic_packages)."""
+    """Переименовать хост вместе с тарифами, ключами, сквадами и пакетами."""
     try:
         old_name_n = normalize_host_name(old_name)
         new_name_n = normalize_host_name(new_name)
@@ -430,6 +430,10 @@ def update_host_name(old_name: str, new_name: str) -> bool:
                 "WHERE host_name IS NOT NULL AND TRIM(host_name) = TRIM(?) COLLATE NOCASE",
                 (new_name_n, old_name_n)
             )
+            cursor.execute(
+                "UPDATE device_packages SET host_name = ? WHERE host_name = ?",
+                (new_name_n, old_name_n),
+            )
             conn.commit()
             return True
     except sqlite3.Error as e:
@@ -441,6 +445,11 @@ def delete_host(host_name: str):
         host_name = normalize_host_name(host_name)
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM device_packages WHERE host_name = ? OR plan_id IN "
+                "(SELECT plan_id FROM plans WHERE TRIM(host_name) = ?)",
+                (host_name, host_name),
+            )
             cursor.execute("DELETE FROM plans WHERE TRIM(host_name) = TRIM(?)", (host_name,))
             cursor.execute("DELETE FROM xui_hosts WHERE TRIM(host_name) = TRIM(?)", (host_name,))
             # Иначе привязки сквадов остаются "мусором" и могут случайно подхватиться
@@ -560,16 +569,11 @@ def update_key_host(key_id: int, new_host_name: str) -> bool:
 def get_plans_for_host(host_name: str) -> list[dict]:
     try:
         host_name = normalize_host_name(host_name)
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute(
-                f"{_PLANS_WITH_HOST_LTE_SQL} WHERE TRIM(plans.host_name) = TRIM(?) "
-                "ORDER BY plans.sort_order, COALESCE(plans.duration_days, plans.months*30, plans.months, 0)",
-                (host_name,),
-            )
-            plans = cursor.fetchall()
-            return [dict(plan) for plan in plans]
+        return _read_plans(
+            "WHERE TRIM(plans.host_name) = TRIM(?) "
+            "ORDER BY plans.sort_order, COALESCE(plans.duration_days, plans.months*30, plans.months, 0)",
+            (host_name,),
+        )
     except sqlite3.Error as e:
         logging.error(f"Failed to get plans for host '{host_name}': {e}")
         return []
@@ -580,16 +584,11 @@ def get_active_plans_for_host(host_name: str) -> list[dict]:
     """Возвращает только активные тарифы (is_active = 1) для указанного хоста."""
     try:
         host_name = normalize_host_name(host_name)
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute(
-                f"{_PLANS_WITH_HOST_LTE_SQL} WHERE TRIM(plans.host_name) = TRIM(?) AND COALESCE(plans.is_active, 1) = 1 "
-                "ORDER BY plans.sort_order, COALESCE(plans.duration_days, plans.months*30, plans.months, 0)",
-                (host_name,)
-            )
-            plans = cursor.fetchall()
-            return [dict(plan) for plan in plans]
+        return _read_plans(
+            "WHERE TRIM(plans.host_name) = TRIM(?) AND COALESCE(plans.is_active, 1) = 1 "
+            "ORDER BY plans.sort_order, COALESCE(plans.duration_days, plans.months*30, plans.months, 0)",
+            (host_name,),
+        )
     except sqlite3.Error as e:
         logging.error(f"Failed to get active plans for host '{host_name}': {e}")
         return []

@@ -1339,7 +1339,10 @@ def run_migration():
             _ensure_auth_pending_actions_table(cursor)
             _ensure_key_write_tables(cursor)
             _ensure_key_counters(cursor)
-            from shop_bot.data_manager import referral_tiers
+            from shop_bot.data_manager import device_catalog, referral_tiers
+            from shop_bot.data_manager.device_quota import init_schema as init_quota_schema
+            device_catalog.init_schema(cursor)
+            init_quota_schema(cursor)
             referral_tiers.initialize(conn)
             try:
                 cursor.execute(
