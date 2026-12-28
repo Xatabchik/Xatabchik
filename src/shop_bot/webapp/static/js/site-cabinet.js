@@ -573,10 +573,6 @@
         }
     }
 
-    function syncCookieToken() {
-        return;
-    }
-
     let searchTimer = null;
 
     function renderHomeBalance(balance) {
@@ -874,7 +870,6 @@
                 });
                 const data = await response.json();
                 if (!response.ok || !data.ok) throw new Error('sessions');
-                syncCookieToken();
                 okNote('Другие сессии завершены');
             } catch (error) {
                 note('Не удалось завершить сессии');

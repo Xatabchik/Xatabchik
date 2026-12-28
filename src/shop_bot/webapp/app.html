@@ -14,34 +14,18 @@
     <link rel="icon" type="image/x-icon" href="{{ webapp_icon }}">
     <title>Информация о подписке VPN</title>
     <script>
-        window._legacyAuthToken = localStorage.getItem('auth_token') || '';
-        if (!window._legacyAuthToken) {
-            const legacyCookie = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
-            if (legacyCookie) window._legacyAuthToken = decodeURIComponent(legacyCookie[2]);
-        }
-        if (window._legacyAuthToken) {
-            fetch('/api/auth/adopt', {
-                method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + window._legacyAuthToken, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: window._legacyAuthToken })
-            }).finally(function () {
-                localStorage.removeItem('auth_token');
-                document.cookie = "auth_token=; max-age=0; path=/; SameSite=Lax";
-                window._legacyAuthToken = '';
-            });
-        }
+        // Сессия хранится в HttpOnly cookie. Старый токен из localStorage больше не нужен.
+        localStorage.removeItem('auth_token');
 
         window.setAuthToken = function () {
             localStorage.removeItem('auth_token');
         };
 
         window.getAuthToken = function () {
-            if (window._legacyAuthToken) return window._legacyAuthToken;
             return /(?:^|; )auth_present=1(?:;|$)/.test(document.cookie || '') ? '1' : '';
         };
 
         window.removeAuthToken = function () {
-            window._legacyAuthToken = '';
             localStorage.removeItem('auth_token');
             document.cookie = "auth_present=; max-age=0; path=/; SameSite=Lax";
         };

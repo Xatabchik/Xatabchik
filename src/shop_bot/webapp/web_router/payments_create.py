@@ -410,7 +410,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                 return {"ok": True, "payment_url": pay_url, "payment_id": pid, "message": "Счёт создан"}
             except Exception as e:
                 logger.error(f"YooKassa error: {e}")
-                return {"ok": False, "error": f"Ошибка YooKassa: {e}"}
+                return {"ok": False, "error": "Ошибка YooKassa. Попробуйте позже"}
 
         # --- Platega ---
         elif method_id == "pay_platega":
@@ -439,7 +439,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                     return {"ok": True, "payment_url": url, "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка получения ссылки Platega"}
             except Exception as e:
-                return {"ok": False, "error": f"Ошибка Platega: {e}"}
+                logger.error(f"Platega error: {e}")
+                return {"ok": False, "error": "Ошибка Platega. Попробуйте позже"}
 
         # --- RollyPay ---
         elif method_id == "pay_rollypay":
@@ -504,7 +505,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                     return {"ok": True, "payment_url": url, "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка получения ссылки Platega Crypto"}
             except Exception as e:
-                 return {"ok": False, "error": f"Ошибка Platega Crypto: {e}"}
+                 logger.error(f"Platega Crypto error: {e}")
+                 return {"ok": False, "error": "Ошибка Platega Crypto. Попробуйте позже"}
 
          # --- CryptoBot ---
         elif method_id == "pay_cryptobot":
@@ -533,7 +535,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                      return {"ok": True, "payment_url": res[0], "payment_id": pid, "message": "Счёт создан"}
                  return {"ok": False, "error": "Ошибка API CryptoBot"}
              except Exception as e:
-                 return {"ok": False, "error": f"Ошибка CryptoBot: {e}"}
+                 logger.error(f"CryptoBot error: {e}")
+                 return {"ok": False, "error": "Ошибка CryptoBot. Попробуйте позже"}
              
         # --- Heleket ---
         elif method_id == "pay_heleket":
@@ -570,7 +573,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
 
             except Exception as e:
                 logger.error(f"Heleket error: {e}")
-                return {"ok": False, "error": f"Ошибка Heleket: {e}"}
+                return {"ok": False, "error": "Ошибка Heleket. Попробуйте позже"}
                 
         # --- YooMoney ---
         elif method_id == "pay_yoomoney":

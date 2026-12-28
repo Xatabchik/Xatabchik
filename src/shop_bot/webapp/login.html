@@ -759,24 +759,25 @@
                 window.history.replaceState(null, '', appendPendingToken('/'));
             }
 
-            // Сервер отдаёт login.html именно тогда, когда токен из cookie не принят. Если
-            // сохранённый токен устарел (его заменил вход с другого устройства), слепой
-            // редирект на "/" зацикливается: "/" снова отдаёт эту страницу. Поэтому на
-            // редирект с токеном даётся одна попытка за короткое окно, после неё токен
-            // считается недействительным и показывается обычный вход.
-            const legacyToken = localStorage.getItem('auth_token');
-            if (legacyToken) {
-                fetch('/api/auth/adopt', {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + legacyToken, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: legacyToken })
-                }).then(function (resp) { return resp.json(); }).then(function (data) {
-                    localStorage.removeItem('auth_token');
-                    if (data && data.ok) window.location.href = appendPendingToken("/");
-                }).catch(function () {
-                    localStorage.removeItem('auth_token');
-                });
-                return;
+            // Старый токен из localStorage один раз переносится в HttpOnly cookie.
+            // Если он устарел, показывается обычный вход.
+            async function adoptLegacyToken() {
+                const legacyToken = localStorage.getItem('auth_token');
+                if (!legacyToken) return false;
+                localStorage.removeItem('auth_token');
+                try {
+                    const resp = await fetch('/api/auth/adopt', {
+                        method: 'POST',
+                        headers: { 'Authorization': 'Bearer ' + legacyToken, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token: legacyToken })
+                    });
+                    const data = await resp.json();
+                    if (data && data.ok) {
+                        window.location.href = appendPendingToken("/");
+                        return true;
+                    }
+                } catch (e) { }
+                return false;
             }
 
             async function startAuthPolling(token) {
@@ -847,6 +848,7 @@
             }
 
             setTimeout(async () => {
+                if (await adoptLegacyToken()) return;
                 let success = await tryTelegramAuth();
                 if (!success) {
                     await new Promise(r => setTimeout(r, 500));

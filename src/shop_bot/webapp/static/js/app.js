@@ -3350,19 +3350,26 @@ function syncTelegram(botUsername) {
         showNotification("Ошибка: токен не найден", "error");
         return;
     }
-    if (token !== '1') {
-        window.open(`https://t.me/${botUsername}?start=sync_${token}`, '_blank');
-        return;
-    }
+    // Вкладку открываем сразу по нажатию, иначе браузер может заблокировать её после ответа сервера.
+    const tab = window.open('', '_blank');
+    const closeTab = function () { if (tab && tab.close) tab.close(); };
     window.apiFetch('/api/auth/sync-link', { method: 'POST' }).then(function (resp) {
         return resp.json();
     }).then(function (data) {
         if (data && data.ok && data.code) {
-            window.open(`https://t.me/${botUsername}?start=sync_${data.code}`, '_blank');
+            const url = `https://t.me/${botUsername}?start=sync_${data.code}`;
+            if (tab && tab.location) {
+                tab.opener = null;
+                tab.location.href = url;
+            } else {
+                window.open(url, '_blank');
+            }
         } else {
+            closeTab();
             showNotification((data && data.error) || "Не удалось открыть привязку", "error");
         }
     }).catch(function () {
+        closeTab();
         showNotification("Не удалось открыть привязку", "error");
     });
 }
@@ -4291,7 +4298,7 @@ async function _loadReferralPayoutMethods(contentEl) {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token })
         });
         const d = await resp.json();
-        if (!d.ok) { contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">' + (d.error || 'Ошибка') + '</div>'; return; }
+        if (!d.ok) { contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">' + escapeHtmlAttr(d.error || 'Ошибка') + '</div>'; return; }
         if (d.withdraw_enabled === false) {
             contentEl.innerHTML = '<div class="text-center text-gray-500 py-4 text-xs">Вывод средств временно недоступен.</div>';
             return;

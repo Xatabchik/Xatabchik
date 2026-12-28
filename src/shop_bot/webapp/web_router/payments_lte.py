@@ -243,7 +243,7 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
                 return {"ok": True, "payment_url": pay_url, "payment_id": pid, "message": "Счёт создан"}
             except Exception as e:
                 logger.error(f"YooKassa lte-gb error: {e}")
-                return {"ok": False, "error": f"Ошибка YooKassa: {e}"}
+                return {"ok": False, "error": "Ошибка YooKassa. Попробуйте позже"}
 
         if method_id == "pay_platega":
             mid, key_secret = get_setting("platega_merchant_id"), get_setting("platega_secret")
@@ -270,7 +270,8 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
                     return {"ok": True, "payment_url": url, "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка получения ссылки Platega"}
             except Exception as e:
-                return {"ok": False, "error": f"Ошибка Platega: {e}"}
+                logger.error(f"Platega error: {e}")
+                return {"ok": False, "error": "Ошибка Platega. Попробуйте позже"}
 
         if method_id == "pay_rollypay":
             if not _rollypay_is_enabled():
@@ -323,7 +324,8 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
                     return {"ok": True, "payment_url": res[0], "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка API CryptoBot"}
             except Exception as e:
-                return {"ok": False, "error": f"Ошибка CryptoBot: {e}"}
+                logger.error(f"CryptoBot error: {e}")
+                return {"ok": False, "error": "Ошибка CryptoBot. Попробуйте позже"}
 
         if method_id == "pay_heleket":
             if not ((get_setting("heleket_merchant_id") or "") and (get_setting("heleket_api_key") or "")):
@@ -350,7 +352,7 @@ async def api_create_lte_topup_payment(req: CreateLteTopUpPaymentRequest, reques
                 return {"ok": False, "error": "Ошибка создания платежа Heleket"}
             except Exception as e:
                 logger.error(f"Heleket lte-gb error: {e}")
-                return {"ok": False, "error": f"Ошибка Heleket: {e}"}
+                return {"ok": False, "error": "Ошибка Heleket. Попробуйте позже"}
 
         if method_id == "pay_yoomoney":
             if (get_setting("yoomoney_enabled") or "false").strip().lower() != "true":

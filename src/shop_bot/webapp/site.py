@@ -17,8 +17,10 @@ from shop_bot.webapp.site_settings import (
 )
 from shop_bot.webapp.web_router._core import _WEBAPP_PAGE_CSP
 from shop_bot.webapp.web_router.auth_session import (
+    _clear_webapp_auth_cookie,
     _legacy_auth_token_redirect,
     _resolve_user_from_request_token,
+    _set_webapp_auth_cookie,
 )
 from shop_bot.webapp.web_router.render_keys import _process_template_placeholders
 from shop_bot.webapp.web_router.render_page import _render_main_page
@@ -142,9 +144,8 @@ async def login(request: Request):
     if _resolve_user_from_request_token({}, request):
         return RedirectResponse(_pending_url(request, "/cabinet"), status_code=303)
     response = HTMLResponse(await asyncio.to_thread(_site_login_html))
-    if request.cookies.get("auth_token"):
-        response.delete_cookie("auth_token", path="/", secure=True, samesite="lax")
-        response.delete_cookie("auth_present", path="/", secure=True, samesite="lax")
+    if request.cookies.get("auth_token") or request.cookies.get("auth_present"):
+        _clear_webapp_auth_cookie(response, request)
     return response
 
 
@@ -153,7 +154,11 @@ async def cabinet(request: Request):
     user = _resolve_user_from_request_token({}, request)
     if not user:
         return RedirectResponse(_pending_url(request, "/login"), status_code=303)
-    return await _render_main_page(int(user["telegram_id"]), website=True)
+    response = await _render_main_page(int(user["telegram_id"]), website=True)
+    cookie_token = request.cookies.get("auth_token")
+    if cookie_token and not user.get("is_banned"):
+        _set_webapp_auth_cookie(response, cookie_token, request)
+    return response
 
 
 app.mount("/", mini_app)

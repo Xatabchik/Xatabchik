@@ -326,6 +326,9 @@ const sandbox = {
     if (String(url).indexOf('/api/gift/activate') >= 0) {
       payload = { ok: true, message: 'activated' };
     }
+    if (String(url).indexOf('/api/auth/sync-link') >= 0) {
+      payload = { ok: true, code: 'one-time' };
+    }
     return Promise.resolve({ json: () => Promise.resolve(payload), ok: true });
   },
   document: {
@@ -465,7 +468,8 @@ Promise.resolve().then(() => null).then(() => null).then(() => null).then(() => 
     assert result["leftoverBridge"] is False
     assert result["purchaseBridge"] is False
     assert result["closedHidden"] is True
-    assert any("t.me/demo_bot?start=sync_t" in u for u in result["opened"])
+    assert any("t.me/demo_bot?start=sync_one-time" in u for u in result["opened"])
+    assert not any(u.endswith("start=sync_t") for u in result["opened"])
     assert result["hash"] == "rebay"
     auto_bodies = [json.loads(b) if isinstance(b, str) else b for b in result["autoFetch"]]
     assert any(b.get("key_id") == 42 and b.get("enabled") is True for b in auto_bodies), result.get("autoFetch")

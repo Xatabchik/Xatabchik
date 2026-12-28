@@ -31,11 +31,10 @@ import asyncio
 def _password_reset_record(email_lower: str) -> dict | None:
     from shop_bot.data_manager import database
 
-    record = PASSWORD_RESET_TOKENS.get(email_lower)
-    if record:
-        return record
+    # Источник истины — база: сайт и Mini App работают в разных процессах.
     stored = database.load_password_reset(email_lower)
     if not stored:
+        PASSWORD_RESET_TOKENS.pop(email_lower, None)
         return None
     record = {
         "code_hash": stored.get("code_hash"),
@@ -49,9 +48,8 @@ def _password_reset_record(email_lower: str) -> dict | None:
 def _note_password_reset_failure(email_lower: str, record: dict) -> None:
     from shop_bot.data_manager import database
 
-    record["attempts"] = int(record.get("attempts") or 0) + 1
+    record["attempts"] = database.bump_password_reset_attempt(email_lower)
     PASSWORD_RESET_TOKENS[email_lower] = record
-    database.bump_password_reset_attempt(email_lower)
     if record["attempts"] >= 5:
         PASSWORD_RESET_TOKENS.pop(email_lower, None)
         database.delete_password_reset(email_lower)
@@ -66,7 +64,6 @@ async def _issue_email_verification_code(user_id: int, email: str) -> tuple[bool
     с паузами при сетевых сбоях) выполняется в отдельном потоке через
     `asyncio.to_thread`, чтобы не блокировать event loop на время ожидания/повторов.
     """
-    import random
     from shop_bot.data_manager import database
     from shop_bot.modules.email_sender import send_activation_code, is_smtp_configured
 
@@ -289,10 +286,6 @@ async def api_email_reset_verify(request: Request, req: PasswordResetVerifyReque
     return response
 
 
-# __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы
-# обращение по имени внутри функций разрешалось как до разделения
-# (см. __init__.py). Значение берётся из текущей привязки модуля, поэтому
-# затенение импортом воспроизводится само.
 @app.post("/api/auth/logout")
 async def api_auth_logout(request: Request):
     from shop_bot.data_manager import database
@@ -313,7 +306,8 @@ async def api_auth_adopt(request: Request):
         data = await request.json()
     except Exception:
         data = {}
-    token = (data.get("token") or "").strip()
+    token = data.get("token") if isinstance(data, dict) else None
+    token = token.strip() if isinstance(token, str) else ""
     if not token:
         auth = request.headers.get("Authorization") or ""
         if auth.startswith("Bearer "):
@@ -327,6 +321,10 @@ async def api_auth_adopt(request: Request):
     return _auth_json(request, {"ok": True}, token)
 
 
+# __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы
+# обращение по имени внутри функций разрешалось как до разделения
+# (см. __init__.py). Значение берётся из текущей привязки модуля, поэтому
+# затенение импортом воспроизводится само.
 __all__ = [
     "_issue_email_verification_code",
     "api_email_register",

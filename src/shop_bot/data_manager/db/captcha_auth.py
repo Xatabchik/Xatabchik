@@ -7,6 +7,7 @@ API по-прежнему предоставляет фасад `shop_bot.data_m
 import sqlite3
 from datetime import datetime, timezone, timedelta
 import logging
+import os
 import hashlib
 import hmac
 import secrets
@@ -42,10 +43,46 @@ __all__ = (
 )
 
 
+def _ensure_webapp_auth_schema(conn) -> None:
+    """WebApp и сайт не запускают initialize_db, поэтому нужные поля добавляются здесь."""
+    cursor = conn.cursor()
+    for table, column, definition in (
+        ("webapp_auth_requests", "binder_hash", "TEXT"),
+        ("users", "email_code_attempts", "INTEGER DEFAULT 0"),
+    ):
+        columns = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()}
+        if columns and column not in columns:
+            try:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS webapp_sync_codes (
+            code TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at REAL NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS webapp_password_resets (
+            email TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            attempts INTEGER DEFAULT 0
+        )
+        """
+    )
+
+
 def create_webapp_auth_request(token: str, binder_hash: str | None = None) -> bool:
     """Создаёт запись ожидания подтверждения входа через deep-link бота (user_id пока NULL)."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             cursor = conn.cursor()
             cursor.execute(
                 "INSERT OR REPLACE INTO webapp_auth_requests (token, user_id, binder_hash, created_at) VALUES (?, NULL, ?, CURRENT_TIMESTAMP)",
@@ -80,6 +117,7 @@ def confirm_webapp_auth_request(token: str, user_id: int) -> bool:
 def get_webapp_auth_binder_hash(token: str) -> str | None:
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             cursor = conn.cursor()
             cursor.execute(
                 "SELECT binder_hash FROM webapp_auth_requests WHERE token = ?",
@@ -240,20 +278,34 @@ def update_user_password(email: str, new_password: str) -> bool:
         return False
 
 
+_OTP_PEPPER_FALLBACK = secrets.token_hex(32)
+
+
 def otp_pepper() -> str:
-    """Серверный секрет для HMAC одноразовых кодов. Сохраняется в bot_settings."""
+    """Серверный секрет для HMAC одноразовых кодов."""
+    env = (os.getenv("SHOPBOT_SECRET_KEY") or "").strip()
+    if env:
+        return hashlib.sha256(f"webapp-otp|{env}".encode("utf-8")).hexdigest()
     existing = (get_setting("webapp_otp_pepper") or "").strip()
     if existing:
         return existing
     token = (get_setting("telegram_bot_token") or "").strip()
     if token:
         return token
-    generated = secrets.token_hex(32)
     try:
-        update_setting("webapp_otp_pepper", generated)
-    except Exception:
-        pass
-    return generated
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO bot_settings (key, value) VALUES (?, ?)",
+                ("webapp_otp_pepper", _OTP_PEPPER_FALLBACK),
+            )
+            conn.execute(
+                "UPDATE bot_settings SET value = ? WHERE key = ? AND TRIM(COALESCE(value, '')) = ''",
+                (_OTP_PEPPER_FALLBACK, "webapp_otp_pepper"),
+            )
+            conn.commit()
+    except sqlite3.Error:
+        return _OTP_PEPPER_FALLBACK
+    return (get_setting("webapp_otp_pepper") or "").strip() or _OTP_PEPPER_FALLBACK
 
 
 def _hash_verification_code(user_id: int, code: str) -> str:
@@ -270,6 +322,7 @@ def set_email_verification_code(user_id: int, code: str, ttl_seconds: int = 600)
         code_hash = _hash_verification_code(user_id, code)
         expires_at = (datetime.utcnow() + timedelta(seconds=ttl_seconds)).strftime("%Y-%m-%d %H:%M:%S")
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             cur = conn.cursor()
             cur.execute(
                 """
@@ -291,6 +344,7 @@ def get_email_verification(user_id: int) -> dict | None:
     """Вернуть данные о статусе подтверждения email и последнем отправленном коде."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
             cur.execute(
@@ -341,6 +395,7 @@ def mark_email_verified(user_id: int) -> bool:
     """Отметить email пользователя как подтверждённый и очистить код."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             cur = conn.cursor()
             cur.execute(
                 """
@@ -390,6 +445,7 @@ def update_user_password_by_id(user_id: int, new_password: str) -> bool:
 
 def save_password_reset(email: str, code_hash: str, expires_at: float) -> None:
     with sqlite3.connect(DB_FILE) as conn:
+        _ensure_webapp_auth_schema(conn)
         conn.execute(
             """
             INSERT OR REPLACE INTO webapp_password_resets (email, code_hash, expires_at, attempts)
@@ -403,6 +459,7 @@ def save_password_reset(email: str, code_hash: str, expires_at: float) -> None:
 def load_password_reset(email: str) -> dict | None:
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT email, code_hash, expires_at, attempts FROM webapp_password_resets WHERE email = ?",
@@ -415,6 +472,7 @@ def load_password_reset(email: str) -> dict | None:
 
 def bump_password_reset_attempt(email: str) -> int:
     with sqlite3.connect(DB_FILE) as conn:
+        _ensure_webapp_auth_schema(conn)
         conn.execute(
             "UPDATE webapp_password_resets SET attempts = COALESCE(attempts, 0) + 1 WHERE email = ?",
             (email,),
@@ -429,6 +487,7 @@ def bump_password_reset_attempt(email: str) -> int:
 
 def delete_password_reset(email: str) -> None:
     with sqlite3.connect(DB_FILE) as conn:
+        _ensure_webapp_auth_schema(conn)
         conn.execute("DELETE FROM webapp_password_resets WHERE email = ?", (email,))
         conn.commit()
 
@@ -436,6 +495,7 @@ def delete_password_reset(email: str) -> None:
 def create_webapp_sync_code(user_id: int, code: str, expires_at: float) -> bool:
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             conn.execute("DELETE FROM webapp_sync_codes WHERE expires_at < ?", (expires_at - 600,))
             conn.execute(
                 "INSERT OR REPLACE INTO webapp_sync_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
@@ -453,6 +513,7 @@ def consume_webapp_sync_code(code: str) -> int | None:
 
     try:
         with sqlite3.connect(DB_FILE) as conn:
+            _ensure_webapp_auth_schema(conn)
             row = conn.execute(
                 "SELECT user_id, expires_at FROM webapp_sync_codes WHERE code = ?",
                 (str(code),),
