@@ -13,7 +13,6 @@ from datetime import (
     timezone,
 )
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from shop_bot.bot import keyboards
 from shop_bot.data_manager.payment_flow_log import log_payment_stage
@@ -399,7 +398,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 factory_bot_id = rw_repo.resolve_factory_bot_id(getattr(bot, "id", None))
             except Exception:
                 factory_bot_id = 0
-        if factory_bot_id > 0:
+        if factory_bot_id > 0 and action != "device_topup":
             try:
                 rw_repo.accrue_partner_commission(factory_bot_id, str(payment_id), int(user_id), float(price), payment_method, 35.0)
             except Exception:
@@ -415,12 +414,14 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
     if chat_id_to_delete and message_id_to_delete:
         try:
             await bot.delete_message(chat_id=chat_id_to_delete, message_id=message_id_to_delete)
-        except TelegramBadRequest as e:
+        except Exception as e:
             logger.warning(f"Could not delete payment message: {e}")
 
     if action == "device_topup":
         try:
-            total = await device_quota.apply_payment({**metadata, "payment_id": payment_id})
+            total = await device_quota.apply_payment({
+                **metadata, "payment_id": payment_id, "factory_bot_id": factory_bot_id,
+            })
         except device_quota.PendingConfirmation:
             logger.exception("Докупка устройств ожидает сверки: %s", payment_id)
             await _deliver_to_user(
@@ -437,7 +438,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         await _deliver_to_user(
             bot, user_id,
             f"✅ Лимит устройств увеличен: {total - int(metadata['devices'])} → {total}.\n"
-            f"Дополнительные места действуют до {html_escape(str(metadata['until']))}.\n"
+            f"Дополнительные места действуют до {device_quota.display_expiry(int(metadata['expires_at']))}.\n"
             "Срок подписки и трафик не изменились.",
         )
         return True

@@ -44,7 +44,7 @@ def _expiry(key: dict) -> int:
         return 0
 
 
-def _display(ts: int) -> str:
+def display_expiry(ts: int) -> str:
     return datetime.fromtimestamp(ts, MSK).strftime("%d.%m.%Y %H:%M МСК")
 
 
@@ -80,7 +80,7 @@ def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
     base = max(0, int(plan.get("hwid_device_limit") or 0))
     extra, until, last = _active(int(key["key_id"]), now)
     total = base + extra if base else 0
-    result = dict(base=base, extra=extra, total=total, until=_display(until) if until else "", packages=[])
+    result = dict(base=base, extra=extra, total=total, until=display_expiry(until) if until else "", packages=[])
     if until != last:
         result["multiple_expiries"] = True
     expiry = _expiry(key)
@@ -100,7 +100,7 @@ def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
         if devices > 0 and total + devices <= maximum and price > 0:
             result["packages"].append(dict(
                 package_id=package["package_id"], devices=devices, days=days, price=price,
-                expires_at=expiry, until=_display(expiry),
+                expires_at=expiry, until=display_expiry(expiry),
             ))
     return result
 
@@ -177,6 +177,14 @@ def _finish(meta: dict, target: int) -> None:
         ).rowcount:
             conn.execute("UPDATE users SET total_spent=COALESCE(total_spent,0)+? WHERE telegram_id=?",
                          (meta["price"], user_id))
+    # Не начислять комиссию за отклонённые или возвращённые докупки.
+    if meta.get("factory_bot_id"):
+        try:
+            database.accrue_partner_commission(
+                meta["factory_bot_id"], pid, user_id, meta["price"], meta["payment_method"], 35.0,
+            )
+        except Exception:
+            logger.exception("Ошибка комиссии по докупке устройств %s", pid)
 
 
 class PendingConfirmation(Exception):
@@ -207,7 +215,7 @@ async def apply_payment(metadata: dict) -> int:
             raise ValueError("Лимит ключа в панели отличается от тарифа")
         target = previous + current["devices"]
         meta = dict(current, payment_id=pid, payment_method=metadata["payment_method"])
-        for field in ("yookassa_payment_id", "platega_transaction_id", "cryptobot_invoice_id",
+        for field in ("factory_bot_id", "yookassa_payment_id", "platega_transaction_id", "cryptobot_invoice_id",
                       "heleket_uuid", "rollypay_payment_id"):
             if metadata.get(field):
                 meta[field] = metadata[field]
@@ -234,7 +242,7 @@ async def apply_payment(metadata: dict) -> int:
         return target
 
 
-async def reconcile() -> None:
+async def reconcile(bot=None) -> None:
     """Проверять только неопределённые платежи и наступившие окончания докупок."""
     now = _now()
     with sqlite3.connect(database.DB_FILE) as conn:
@@ -246,12 +254,22 @@ async def reconcile() -> None:
     for (key_id,) in due:
         try:
             async with _locked_key(key_id) as key:
-                await _reconcile_key(key, now)
+                message = await _reconcile_key(key, now)
         except Exception:
             logger.exception("Не удалось сверить докупку устройств ключа %s", key_id)
+            key_write_guard.add_ops_alert(
+                "device_quota", f"Не удалось сверить лимит устройств ключа #{key_id}. Проверьте панель.",
+                dedupe_seconds=6 * 3600,
+            )
+            continue
+        if message and bot:
+            try:
+                await bot.send_message(key["user_id"], message)
+            except Exception:
+                logger.warning("Не удалось сообщить результат сверки ключа %s", key_id)
 
 
-async def _reconcile_key(key: dict, now: int) -> None:
+async def _reconcile_key(key: dict, now: int) -> str | None:
     from shop_bot.modules import remnawave_api
 
     key_id = key["key_id"]
@@ -268,12 +286,14 @@ async def _reconcile_key(key: dict, now: int) -> None:
             return
         if actual == target:
             _finish(meta, target)
+            return f"✅ Лимит устройств увеличен до {target}. Дополнительные места действуют до {meta['until']}."
         elif actual == target - meta["devices"]:
             pid = meta["payment_id"]
-            if database.refund_payment_once(pid, meta["user_id"], meta["price"], meta["payment_method"]) \
-                    or database.payment_fulfillment_claimed(f"refund:{pid}"):
+            if (database.refund_payment_once(pid, meta["user_id"], meta["price"], meta["payment_method"])
+                    or database.payment_fulfillment_claimed(f"refund:{pid}")):
                 with sqlite3.connect(database.DB_FILE) as conn:
                     conn.execute("UPDATE key_device_addons SET state='refunded' WHERE payment_id=?", (pid,))
+                return "Не удалось увеличить лимит устройств. Деньги возвращены на баланс."
         else:
             raise RuntimeError("Лимит изменён вручную, требуется сверка")
         return

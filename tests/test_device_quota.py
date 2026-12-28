@@ -139,8 +139,11 @@ def test_ambiguous_patch_reconciled_before_refund(subscription, applied, monkeyp
     if applied:
         panel["hwidDeviceLimit"] = 3
     monkeypatch.setattr(device_quota, "_now", lambda: NOW + 300)
-    asyncio.run(device_quota.reconcile())
-    asyncio.run(device_quota.reconcile())
+    bot = AsyncMock()
+    asyncio.run(device_quota.reconcile(bot))
+    asyncio.run(device_quota.reconcile(bot))
+    bot.send_message.assert_awaited_once()
+    assert ("увеличен" if applied else "возвращены") in bot.send_message.await_args.args[1]
     assert _pay(meta) is applied
     assert db.get_balance(101) == (0 if applied else 120)
     assert device_quota.extra_devices(key) == (2 if applied else 0)

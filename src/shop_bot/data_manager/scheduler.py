@@ -1910,7 +1910,7 @@ async def periodic_subscription_check(bot_controller: BotController):
             # Докупки истекают по своей оплаченной дате, независимо от продления
             # самого ключа (в том числе автоматического) и ежемесячного сброса LTE.
             try:
-                await device_quota.reconcile()
+                await device_quota.reconcile(_early_bot)
             except Exception:
                 logger.exception("Не удалось сверить квоты устройств")
             await _maybe_enforce_dual_traffic_limits(_early_bot)
