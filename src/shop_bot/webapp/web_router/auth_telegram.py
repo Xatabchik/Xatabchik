@@ -96,26 +96,36 @@ def validate_telegram_data(
         return None
 
 
-def _issue_persistent_token_for_telegram_user(user_id: int) -> dict:
+def _issue_persistent_token_for_telegram_user(
+    user_id: int, pending_token: str | None = None, *, signup_username: str | None = None,
+) -> dict:
     """Shared token issue/lookup used by /api/auth/token and /api/auth/telegram-direct."""
     from shop_bot.data_manager import database
+    from shop_bot.data_manager.attribution import complete_after_login
 
     user = get_user(user_id)
-    if user and user.get("is_banned"):
+    if not user and signup_username is not None and pending_token:
+        pending = database.get_pending_action(pending_token)
+        if pending and _pending_action_public_info(pending).get("valid"):
+            database.register_user_if_not_exists(user_id, signup_username, None)
+            user = get_user(user_id)
+    if not user:
+        return {"ok": False, "error": "User not registered", "status_code": 401}
+    if user.get("is_banned"):
         return {"ok": False, "error": "Access denied", "status_code": 403}
 
-    existing_token = database.get_auth_token_by_user_id(user_id)
-    if existing_token:
-        return {"ok": True, "token": existing_token, "user_id": user_id}
-
-    token = str(uuid.uuid4())
-    database.update_user_auth_token(user_id, token)
+    token = database.get_auth_token_by_user_id(user_id)
+    if not token:
+        token = str(uuid.uuid4())
+        if not database.update_user_auth_token(user_id, token):
+            return {"ok": False, "error": "Auth error", "status_code": 500}
+    complete_after_login(user_id, pending_token)
     return {"ok": True, "token": token, "user_id": user_id}
 
 
 @app.get("/api/auth/request-token")
 @limiter.limit(AUTH_RATE_LIMIT)
-async def api_request_auth_token(request: Request):
+async def api_request_auth_token(request: Request, pending_token: str | None = None):
     from shop_bot.data_manager import database
     import hashlib
     import secrets
@@ -123,16 +133,13 @@ async def api_request_auth_token(request: Request):
     token = str(uuid.uuid4())[:36]
     binder = secrets.token_urlsafe(32)
     binder_hash = hashlib.sha256(binder.encode("utf-8")).hexdigest()
+    if not database.create_webapp_auth_request(token, binder_hash, pending_token):
+        return JSONResponse({"ok": False, "error": "Login unavailable"}, status_code=503)
     TEMP_AUTH_TOKENS[token] = None
     TEMP_AUTH_BINDERS[token] = binder_hash
-    try:
-        database.create_webapp_auth_request(token, binder_hash)
-        database.cleanup_old_webapp_auth_requests()
-    except Exception as e:
-        logger.error(f"Failed to persist webapp auth request: {e}")
+    database.cleanup_old_webapp_auth_requests()
     bot_username = get_setting("telegram_bot_username")
     auth_url = f"tg://resolve?domain={bot_username}&start=auth_{token}"
-    from fastapi.responses import JSONResponse
     response = JSONResponse({"ok": True, "token": token, "auth_url": auth_url})
     _set_login_binder_cookie(response, binder, request)
     return response
@@ -214,7 +221,9 @@ async def api_create_token(request: Request, req: TokenRequest):
     if not user_data or not user_data.get("id"):
         return JSONResponse({"ok": False, "error": "Invalid auth data"}, status_code=401)
 
-    result = _issue_persistent_token_for_telegram_user(int(user_data["id"]))
+    result = _issue_persistent_token_for_telegram_user(
+        int(user_data["id"]), req.pending_token, signup_username=user_data.get("username") or "",
+    )
     status = result.pop("status_code", 200)
     if not result.get("ok"):
         return JSONResponse(result, status_code=status)
@@ -229,7 +238,6 @@ async def api_telegram_direct_auth(request: Request, req: TelegramDirectAuthRequ
     Previously accepted a bare ``user_id`` from the client (CWE-306). User identity
     is now taken exclusively from HMAC-validated Telegram WebApp initData.
     """
-    from shop_bot.data_manager import database
     try:
         token_str = get_setting("telegram_bot_token")
         if not token_str:
@@ -239,21 +247,11 @@ async def api_telegram_direct_auth(request: Request, req: TelegramDirectAuthRequ
         if not user_data or not user_data.get("id"):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
 
-        user_id = int(user_data["id"])
-        user = get_user(user_id)
-        if not user:
-            return JSONResponse({"ok": False, "error": "User not registered"}, status_code=401)
-
-        if user.get("is_banned"):
-            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
-
-        existing_token = database.get_auth_token_by_user_id(user_id)
-        if existing_token:
-            return _auth_json(request, {"ok": True, "token": existing_token, "user_id": user_id}, existing_token)
-
-        token = str(uuid.uuid4())
-        database.update_user_auth_token(user_id, token)
-        return _auth_json(request, {"ok": True, "token": token, "user_id": user_id}, token)
+        result = _issue_persistent_token_for_telegram_user(int(user_data["id"]), req.pending_token)
+        if not result.get("ok"):
+            status = result.pop("status_code", 500)
+            return JSONResponse(result, status_code=status)
+        return _auth_json(request, result, result["token"])
     except Exception as e:
         logger.error(f"Telegram direct auth error: {e}")
         return JSONResponse({"ok": False, "error": "Auth error"}, status_code=500)

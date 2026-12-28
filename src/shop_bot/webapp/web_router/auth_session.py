@@ -7,6 +7,7 @@
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from shop_bot.data_manager.database import WEBAPP_AUTH_TTL_SECONDS
 from shop_bot.data_manager.remnawave_repository import get_setting, get_user
 import shop_bot.data_manager.remnawave_repository as rw_repo
 from urllib.parse import urlencode
@@ -15,7 +16,7 @@ _AUTH_COOKIE_NAME = "auth_token"
 _AUTH_PRESENT_COOKIE = "auth_present"
 _AUTH_LOGIN_COOKIE = "auth_login"
 _AUTH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
-_AUTH_LOGIN_MAX_AGE = 10 * 60
+_AUTH_LOGIN_MAX_AGE = WEBAPP_AUTH_TTL_SECONDS
 
 
 def _resolve_user_from_request_token(data: dict, request: Request) -> dict | None:
@@ -56,17 +57,19 @@ def _resolve_authenticated_user(data: dict, request: Request) -> dict | None:
     (например, POST /api/webapp/pending-actions/complete).
     """
     user = _resolve_user_from_request_token(data, request)
-    if user:
-        return user
-
     init_data = data.get("init_data")
-    if init_data:
+    if not user and init_data:
         bot_token = get_setting("telegram_bot_token")
         if bot_token:
             tg_user = validate_telegram_data(init_data, bot_token)
             if tg_user and tg_user.get("id"):
-                return get_user(int(tg_user["id"]))
-    return None
+                user = get_user(int(tg_user["id"]))
+    # В другой вкладке могли сменить аккаунт между загрузкой страницы и повтором.
+    # Сравнение только отклоняет запрос, но никогда не выбирает пользователя.
+    expected = data.get("expected_user_id")
+    if user and expected is not None and int(user["telegram_id"]) != expected:
+        return None
+    return user
 
 
 def _unauthorized(detail: str = "Unauthorized") -> JSONResponse:
@@ -120,6 +123,8 @@ def _request_is_https(request: Request | None) -> bool:
 def _set_webapp_auth_cookie(response, token: str, request: Request | None = None) -> None:
     """Сессия только в HttpOnly cookie. JS видит лишь флаг auth_present."""
     secure = _request_is_https(request)
+    if request and request.cookies.get("signup_invitation"):
+        response.delete_cookie("signup_invitation", path="/", secure=secure, httponly=True, samesite="lax")
     response.set_cookie(
         key=_AUTH_COOKIE_NAME,
         value=token,

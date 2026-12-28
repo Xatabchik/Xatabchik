@@ -108,21 +108,11 @@ def _gift_share_text_setting() -> str:
 
 
 def _gift_activation_links(gift_code: str, *, absolute: bool = False) -> tuple[str, str]:
-    """(webapp_link, telegram_link) активации подарка; пустая строка, если домен/бот не настроены.
+    """Для QR и шаринга обе ссылки всегда абсолютные; `absolute` оставлен для совместимости."""
+    from shop_bot.bot.user_router.share_links import _build_gift_links
 
-    `webapp_domain` в настройках хранится без схемы (app.example.com). Для
-    QR-кода и шаринга нужна полноценная ссылка, поэтому при absolute=True
-    недостающая схема дописывается как https://.
-    """
-    bot_username = get_setting("telegram_bot_username") or ""
-    webapp_domain = (get_setting("webapp_domain") or "").strip().rstrip("/")
-    if absolute and webapp_domain and not webapp_domain.lower().startswith(("http://", "https://")):
-        webapp_domain = f"https://{webapp_domain}"
-    from shop_bot.webapp.site_settings import public_base_url
-    webapp_domain = public_base_url(webapp_domain)
-    webapp_link = f"{webapp_domain}/gift/{gift_code}" if webapp_domain else ""
-    telegram_link = f"https://t.me/{bot_username}?start=gift_{gift_code}" if bot_username else ""
-    return webapp_link, telegram_link
+    webapp_link, telegram_link = _build_gift_links(gift_code)
+    return webapp_link or "", telegram_link or ""
 
 
 @app.post("/api/user/gifts")
@@ -225,7 +215,7 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
             except Exception:
                 pass
 
-        success, activated_gift = database.activate_user_gift(gift_code, user_id)
+        success, _ = database.activate_user_gift(gift_code, user_id)
         if not success:
             # Либо гонка (кто-то другой успел активировать первым), либо подарок
             # истёк/удалён между проверкой и попыткой активации — перечитываем
@@ -234,15 +224,6 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
             if fresh.get("is_activated") and int(fresh.get("activated_by_user_id") or 0) == int(user_id):
                 return {"ok": True, "status": "already_activated", "message": "Подарок уже активирован на ваш аккаунт."}
             return {"ok": False, "status": "already_activated" if fresh.get("is_activated") else "error", "message": "Не удалось активировать подарок"}
-
-        # Привязываем реферала от дарителя (если применимо) — используя существующую
-        # бизнес-логику/условия (см. set_referred_by_from_gift).
-        try:
-            from_user_id = int((activated_gift or gift or {}).get("from_user_id") or 0)
-            if from_user_id > 0:
-                database.set_referred_by_from_gift(user_id, from_user_id)
-        except Exception:
-            pass
 
         return {"ok": True, "status": "activated", "message": "Подарок успешно активирован! Ключ добавлен в ваш профиль."}
     except Exception as e:

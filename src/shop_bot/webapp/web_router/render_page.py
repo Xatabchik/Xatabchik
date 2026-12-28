@@ -416,6 +416,10 @@ async def index(request: Request, user_id: int | None = None, token: str | None 
 
         # 2. If no valid token, serve login.html
         if user_id is None:
+            from .public_pages import resume_invitation
+            resume = resume_invitation(request)
+            if resume:
+                return resume
             p = os.path.join(os.path.dirname(os.path.dirname(__file__)), "login.html")
             if os.path.exists(p):
                 with open(p, "r", encoding="utf-8") as f:

@@ -18,7 +18,6 @@ from shop_bot.bot import keyboards
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
     get_user,
-    register_user_if_not_exists,
     set_terms_agreed,
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
@@ -27,6 +26,7 @@ from shop_bot.data_manager.captcha_utils import (
     has_passed_captcha,
     mark_user_passed_captcha,
 )
+from shop_bot.data_manager import attribution, database
 from shop_bot.data_manager.database import (
     log_utm_visit,
     set_user_utm_slug_if_absent,
@@ -47,6 +47,21 @@ async def back_to_main_menu_handler(callback: types.CallbackQuery):
     await show_main_menu(callback.message, edit_message=True)
 
 
+async def _finish_signup(message, bot, user, gift_code):
+    try:
+        result = attribution.finish_bot_signup(user.id, user.username or user.full_name, gift_code)
+    except Exception:
+        logger.exception("Signup rolled back for user=%s", user.id)
+        await message.answer("Не удалось завершить регистрацию. Повторите /start или откройте ссылку ещё раз.")
+        return True
+    if result.get("bonus"):
+        await _maybe_pay_referral_start_bonus(bot, user.id, result["referrer_id"], paid=result["bonus"])
+    if "gift" in result:
+        await _activate_gift_directly(message, bot, user.id, gift_code, activation=result)
+        return True
+    return False
+
+
 def register_onboarding(user_router: Router) -> None:
     """Регистрирует хендлеры блока в порядке исходного файла."""
 
@@ -60,9 +75,10 @@ def register_onboarding(user_router: Router) -> None:
         if command.args and command.args.startswith('auth_'):
             auth_token = command.args[5:]
             try:
-                register_user_if_not_exists(user_id, username, None)
-                ok = rw_repo.confirm_webapp_auth_request(auth_token, user_id)
+                pending_token = database.get_webapp_pending_token(auth_token)
+                ok = rw_repo.confirm_webapp_auth_request(auth_token, user_id, username=username)
                 if ok:
+                    attribution.complete_after_login(user_id, pending_token)
                     await message.answer("✅ Вход выполнен! Вернитесь во вкладку с веб-приложением — она обновится автоматически.")
                 else:
                     await message.answer("⚠️ Ссылка для входа устарела. Попробуйте открыть веб-приложение заново.")
@@ -74,7 +90,6 @@ def register_onboarding(user_router: Router) -> None:
         if command.args and command.args.startswith('sync_'):
             sync_code = command.args[5:]
             try:
-                from shop_bot.data_manager import database
                 email_user_id = database.consume_webapp_sync_code(sync_code)
                 if not email_user_id:
                     await message.answer("⚠️ Ссылка для привязки устарела. Откройте кабинет и запросите её снова.")
@@ -89,36 +104,14 @@ def register_onboarding(user_router: Router) -> None:
                 await message.answer("⚠️ Не удалось привязать Telegram. Попробуйте ещё раз.")
             return
 
-        # Обрабатываем активацию подарка
-        if command.args and command.args.startswith('gift_'):
-            gift_code = command.args[5:]  # Убираем "gift_"
+        gift_code = command.args[5:] if command.args and command.args.startswith('gift_') else None
 
-            # Запоминаем ДО регистрации — нужно для определения нового пользователя
-            _gift_user_is_new = (get_user(user_id) is None)
-
-            # Пользователь должен быть зарегистрирован или зарегистрируется
-            register_user_if_not_exists(user_id, username, None)
-
-            # Проверяем, нужна ли капча для активации подарка
-            captcha_enabled = get_setting("captcha_enabled") == "true"
-
-            if captcha_enabled and not has_passed_captcha(user_id):
-                # Сохраняем gift_code и флаг нового пользователя в FSM
-                await state.update_data(gift_code=gift_code, is_gift_activation=True, gift_user_is_new=_gift_user_is_new)
-                await show_captcha(message, state, user_id)
-                return
-            else:
-                # Капча отключена или уже пройдена, активируем подарок
-                await _activate_gift_directly(message, bot, user_id, gift_code, is_new_user=_gift_user_is_new)
-                return
-        
         # Обрабатываем реферальную ссылку
         if command.args and command.args.startswith('ref_'):
             try:
                 potential_referrer_id = int(command.args.split('_')[1])
                 if potential_referrer_id != user_id:
                     referrer_id = potential_referrer_id
-                    logger.info(f"Новый пользователь {user_id} пришел по реферальной ссылке от {referrer_id}")
             except (IndexError, ValueError):
                 logger.warning(f"Получен неверный реферальный код: {command.args}")
 
@@ -132,47 +125,15 @@ def register_onboarding(user_router: Router) -> None:
             except Exception:
                 logger.warning(f"Не удалось обработать UTM-метку: {command.args}", exc_info=True)
 
-        # Проверяем, нужна ли капча
-        captcha_enabled = get_setting("captcha_enabled") == "true"
-        user_exists = get_user(user_id) is not None
-        
-        # Капча нужна только новым пользователям при первой регистрации
-        if captcha_enabled and not user_exists:
-            # НЕ регистрируем пользователя здесь - только показываем капчу
-            # Регистрация произойдёт после успешного прохождения капчи
-
-            # Сохраняем реферальную информацию в FSM для последующей регистрации.
-            # ВАЖНО: обновляем только если пришла НОВАЯ реферальная ссылка — если
-            # пользователь уже ждёт капчу (например, прошло много времени и он
-            # просто написал "/start" заново без параметра рефссылки), referrer_id
-            # здесь будет None, и его НЕЛЬЗЯ сохранять — это затрёт уже сохранённое
-            # значение из первого перехода по ссылке (FSMContext.update_data делает
-            # обычный dict.update, а не "установить, если ещё не задано").
-            if referrer_id:
-                await state.update_data(referred_by=referrer_id)
-            else:
-                existing_state_data = await state.get_data()
-                referrer_id = existing_state_data.get("referred_by")
-            
-            # Если капча уже пройдена ранее - пропускаем
-            if not has_passed_captcha(user_id):
-                # Показываем капчу
-                await show_captcha(message, state, user_id)
-                return
-            # Если капча была пройдена ранее, продолжаем регистрацию
-            # Зарегистрируем пользователя сейчас
-            register_user_if_not_exists(user_id, username, referrer_id)
-        else:
-            # Капча отключена или пользователь уже существует
-            register_user_if_not_exists(user_id, username, referrer_id)
-
-        # Важно: +1 день за реферала начисляем только после того, как реферал активирует триал.
-
-        user_id = message.from_user.id
-        username = message.from_user.username or message.from_user.full_name
+        gift_code = attribution.remember_bot_visit(user_id, referrer_id, gift_code)
+        if (get_setting("captcha_enabled") == "true" and (gift_code or not get_user(user_id))
+                and not has_passed_captcha(user_id)):
+            await state.update_data(gift_code=gift_code)
+            await show_captcha(message, state, user_id)
+            return
+        if await _finish_signup(message, bot, message.from_user, gift_code):
+            return
         user_data = get_user(user_id)
-
-        await _maybe_pay_referral_start_bonus(bot, user_id, referrer_id)
 
         if user_data and user_data.get('agreed_to_terms'):
             await message.answer(
@@ -278,7 +239,6 @@ def register_onboarding(user_router: Router) -> None:
             data = await state.get_data()
             challenge_id = data.get("captcha_challenge_id")
             captcha_type = data.get("captcha_type", "math")
-            referred_by = data.get("referred_by")  # Получаем сохранённую реферальную информацию
             
             if not challenge_id:
                 await message.answer("❌ Сессия капчи истекла. Напишите /start для новой попытки.")
@@ -293,25 +253,9 @@ def register_onboarding(user_router: Router) -> None:
                 mark_user_passed_captcha(user_id, challenge_id)
                 await message.answer(msg)
                 
-                # 🔴 РЕГИСТРИРУЕМ ПОЛЬЗОВАТЕЛЯ в БД после успешного прохождения капчи
-                # Используем сохранённую реферальную информацию
-                username = message.from_user.username or message.from_user.full_name
-                register_user_if_not_exists(user_id, username, referred_by)
-                # Тот же фиксированный бонус рефереру, что и в прямом /start без капчи
-                # (см. _maybe_pay_referral_start_bonus) — раньше здесь не начислялся вообще.
-                await _maybe_pay_referral_start_bonus(message.bot, user_id, referred_by)
-        
-                # Проверяем, активируем ли мы подарок
-                gift_code = data.get("gift_code")
-                if gift_code:
-                    # Captcha is only shown to new users — default True, but honour FSM flag if stored
-                    _is_new = data.get("gift_user_is_new", True)
-                    await state.clear()
-                    await _activate_gift_directly(message, message.bot, user_id, gift_code, is_new_user=_is_new)
-                    return
-
-                # Продолжаем onboarding
                 await state.clear()
+                if await _finish_signup(message, message.bot, message.from_user, data.get("gift_code")):
+                    return
 
                 # Выполняем логику регистрации с согласием
                 terms_url = get_setting("terms_url")
@@ -372,7 +316,6 @@ def register_onboarding(user_router: Router) -> None:
         try:
             data = await state.get_data()
             challenge_id = data.get("captcha_challenge_id")
-            referred_by = data.get("referred_by")  # Получаем сохранённую реферальную информацию
             
             if not challenge_id:
                 await callback.answer("❌ Сессия капчи истекла. Напишите /start для новой попытки.", show_alert=True)
@@ -386,24 +329,9 @@ def register_onboarding(user_router: Router) -> None:
                 mark_user_passed_captcha(user_id, challenge_id)
                 await callback.answer(msg, show_alert=True)
                 
-                # 🔴 РЕГИСТРИРУЕМ ПОЛЬЗОВАТЕЛЯ в БД после успешного прохождения капчи
-                # Используем сохранённую реферальную информацию
-                username = callback.from_user.username or callback.from_user.full_name
-                register_user_if_not_exists(user_id, username, referred_by)
-                # Тот же фиксированный бонус рефереру, что и в прямом /start без капчи
-                # (см. _maybe_pay_referral_start_bonus) — раньше здесь не начислялся вообще.
-                await _maybe_pay_referral_start_bonus(callback.bot, user_id, referred_by)
-                
-                # Проверяем, активируем ли мы подарок
-                gift_code = data.get("gift_code")
-                if gift_code:
-                    _is_new = data.get("gift_user_is_new", True)
-                    await state.clear()
-                    await _activate_gift_directly(callback.message, callback.bot, user_id, gift_code, is_new_user=_is_new)
-                    return
-
-                # Продолжаем onboarding
                 await state.clear()
+                if await _finish_signup(callback.message, callback.bot, callback.from_user, data.get("gift_code")):
+                    return
 
                 # Выполняем логику регистрации с согласием
                 terms_url = get_setting("terms_url")

@@ -82,6 +82,7 @@ def test_gift_link_email_register_activates_gift(temp_db, app_client, no_smtp):
     key = database.get_key_by_id(key_id)
     assert key["user_id"] == new_user_id
     assert database.get_user_gift(gift_id)["is_activated"] == 1
+    assert database.get_user(new_user_id)["referred_by"] == 1002
 
 
 # ── 3) Неавторизован → /gift/<code> → входит в СУЩЕСТВУЮЩИЙ email-аккаунт → подарок активируется ──
@@ -113,6 +114,7 @@ def test_gift_link_email_login_existing_account_activates_gift(temp_db, app_clie
     key = database.get_key_by_id(key_id)
     assert key["user_id"] == existing_user_id
     assert database.get_user_gift(gift_id)["is_activated"] == 1
+    assert database.get_user(existing_user_id)["referred_by"] is None
 
 
 # ── 4) Подарок нельзя активировать дважды параллельными запросами ──
@@ -237,10 +239,9 @@ def test_referral_link_telegram_login_sets_referred_by(temp_db, app_client):
     from shop_bot.data_manager import database
 
     insert_user(database.DB_FILE, telegram_id=3002, username="referrer")
-    insert_user(database.DB_FILE, telegram_id=4002, username="newtguser")
-
     r = app_client.get("/ref/3002", follow_redirects=False)
     pending_token = _pending_token_from_redirect(r)
+    database.register_user_if_not_exists(4002, "newtguser", None)
 
     init_data = make_telegram_init_data(4002)
     complete = app_client.post(
@@ -283,10 +284,9 @@ def test_existing_referred_by_is_not_overwritten(temp_db, app_client, no_smtp):
     insert_user(database.DB_FILE, telegram_id=3003, username="first_referrer")
     insert_user(database.DB_FILE, telegram_id=3004, username="second_referrer")
 
-    auth_token, user_id = register_and_verify_email_user(app_client, database.DB_FILE, "doublereferral@example.com")
-
     r1 = app_client.get("/ref/3003", follow_redirects=False)
     token1 = _pending_token_from_redirect(r1)
+    auth_token, user_id = register_and_verify_email_user(app_client, database.DB_FILE, "doublereferral@example.com")
     complete1 = app_client.post(
         "/api/webapp/pending-actions/complete", json={"pending_token": token1, "token": auth_token}
     )

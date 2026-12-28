@@ -386,7 +386,7 @@ def register_profile_gifts(user_router: Router) -> None:
                 await callback.answer("❌ Не удалось активировать подарок", show_alert=True)
                 return
 
-            await _activate_gift_directly(callback.message, callback.bot, user_id, gift_code, is_new_user=False)
+            await _activate_gift_directly(callback.message, callback.bot, user_id, gift_code)
         except Exception as e:
             logger.error(f"Error activating own gift {gift_id} for user {user_id}: {e}", exc_info=True)
             await callback.answer("❌ Произошла ошибка при активации подарка", show_alert=True)

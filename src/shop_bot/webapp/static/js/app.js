@@ -4586,32 +4586,48 @@ async function toggleKeyAutoRenew(keyId, currentEnabled, btnEl) {
 }
 
 // ── Единый сценарий pending action (подарок/реферальная ссылка) ──────
-// window._pendingActionToken снят из URL ещё в начале файла (см. <head>).
-// Пользователь на этот момент уже точно авторизован — эта страница
-// (app.html) рендерится сервером только для авторизованных.
-// Действие применяется на сервере ровно один раз (см.
-// POST /api/webapp/pending-actions/complete — claim_pending_action).
+// <head> берёт токен из URL или восстанавливает его для этого аккаунта.
+// complete_after_login применяет действие и сохраняет результат в одной
+// транзакции. При повторе сервер вернёт результат без повторной активации.
 window.addEventListener('appReady', async () => {
     const pendingToken = window._pendingActionToken;
-    if (!pendingToken) return;
-    window._pendingActionToken = null; // не повторяем запрос на этой же загрузке страницы
-    try {
-        const authToken = window.getAuthToken();
-        const r = await fetch('/api/webapp/pending-actions/complete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pending_token: pendingToken, token: authToken })
-        });
-        const d = await r.json();
-        if (d.message) {
-            showNotification(d.message, d.ok ? 'success' : 'error');
+    if (!pendingToken || !RENDERED_USER_ID) return;
+    window._pendingActionToken = null;
+    const delays = [1000, 3000, 10000];
+    let retryTimer;
+
+    async function complete() {
+        // Во время запроса нет ни таймера, ни второго обработчика online.
+        if (retryTimer) clearTimeout(retryTimer);
+        window.removeEventListener?.('online', complete);
+        let d;
+        try {
+            const r = await fetch('/api/webapp/pending-actions/complete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pending_token: pendingToken,
+                    expected_user_id: RENDERED_USER_ID,
+                    token: window.getAuthToken()
+                })
+            });
+            d = await r.json();
+            if (r.status >= 500 || r.status === 429 || r.status === 408) d = null;
+        } catch (e) { /* сеть или неполный ответ — повторяем тот же токен */ }
+        if (!d || d.retryable || d.error === 'unauthorized') {
+            if (delays.length) retryTimer = setTimeout(complete, delays.shift());
+            window.addEventListener('online', complete);
+            return; // После исчерпания повторов токен остаётся до восстановления сети или перезагрузки.
         }
+        window.clearPendingAction?.(pendingToken);
+        if (d.message) showNotification(d.message, d.ok ? 'success' : 'error');
         if (d.ok && d.action_type === 'gift' && d.status === 'activated') {
             if (typeof refreshAfterGiftActivation === 'function') {
                 await refreshAfterGiftActivation({ giftCode: d.gift_code || '' });
             }
         }
-    } catch (e) { /* тихо игнорируем — страница уже загружена и рабочая */ }
+    }
+    await complete();
 });
 
 // ── Профиль: смена пароля / email (пункт меню "Профиль") ─────────────

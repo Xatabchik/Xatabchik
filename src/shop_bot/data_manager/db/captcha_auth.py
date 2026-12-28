@@ -14,9 +14,11 @@ import secrets
 import uuid
 
 __all__ = (
+    "WEBAPP_AUTH_TTL_SECONDS",
     "create_webapp_auth_request",
     "confirm_webapp_auth_request",
     "get_webapp_auth_request",
+    "get_webapp_pending_token",
     "cleanup_old_webapp_auth_requests",
     "get_user_by_auth_token",
     "get_auth_token_by_user_id",
@@ -42,12 +44,19 @@ __all__ = (
     "consume_webapp_sync_code",
 )
 
+WEBAPP_AUTH_TTL_SECONDS = 10 * 60
+_LIVE_AUTH_REQUEST = (
+    f"datetime(created_at) > datetime('now', '-{WEBAPP_AUTH_TTL_SECONDS} seconds') "
+    "AND datetime(created_at) <= CURRENT_TIMESTAMP"
+)
+
 
 def _ensure_webapp_auth_schema(conn) -> None:
     """WebApp и сайт не запускают initialize_db, поэтому нужные поля добавляются здесь."""
     cursor = conn.cursor()
     for table, column, definition in (
         ("webapp_auth_requests", "binder_hash", "TEXT"),
+        ("webapp_auth_requests", "pending_token", "TEXT"),
         ("users", "email_code_attempts", "INTEGER DEFAULT 0"),
     ):
         columns = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()}
@@ -78,39 +87,59 @@ def _ensure_webapp_auth_schema(conn) -> None:
     )
 
 
-def create_webapp_auth_request(token: str, binder_hash: str | None = None) -> bool:
+def create_webapp_auth_request(
+    token: str, binder_hash: str | None = None, pending_token: str | None = None,
+) -> bool:
     """Создаёт запись ожидания подтверждения входа через deep-link бота (user_id пока NULL)."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
             _ensure_webapp_auth_schema(conn)
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT OR REPLACE INTO webapp_auth_requests (token, user_id, binder_hash, created_at) VALUES (?, NULL, ?, CURRENT_TIMESTAMP)",
-                (str(token), binder_hash),
+                "INSERT INTO webapp_auth_requests (token, user_id, binder_hash, pending_token, created_at) "
+                "VALUES (?, NULL, ?, ?, CURRENT_TIMESTAMP)",
+                (str(token), binder_hash, pending_token),
             )
             conn.commit()
             return True
     except sqlite3.Error as e:
-        logging.error(f"Failed to create webapp auth request {token}: {e}")
+        logging.error("Failed to create webapp auth request: %s", e)
         return False
 
 
-def confirm_webapp_auth_request(token: str, user_id: int) -> bool:
-    """Подтверждает вход: бот вызывает эту функцию после получения deep-link auth_{token}."""
+def get_webapp_pending_token(auth_token: str) -> str | None:
+    """Контекст для /start auth_… до подтверждения; после подтверждения строку может забрать браузер."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT token FROM webapp_auth_requests WHERE token = ?", (str(token),))
-            if not cursor.fetchone():
-                return False
-            cursor.execute(
-                "UPDATE webapp_auth_requests SET user_id = ? WHERE token = ?",
+            _ensure_webapp_auth_schema(conn)
+            row = conn.execute(
+                f"SELECT pending_token FROM webapp_auth_requests WHERE token = ? AND {_LIVE_AUTH_REQUEST}",
+                (str(auth_token),),
+            ).fetchone()
+            return row[0] if row else None
+    except sqlite3.Error as e:
+        logging.error("Failed to read webapp pending token: %s", e)
+        return None
+
+
+def confirm_webapp_auth_request(token: str, user_id: int, *, username: str | None = None) -> bool:
+    """Браузер увидит подтверждение /start auth_… только после регистрации в той же транзакции."""
+    from .users import _register_user
+
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.execute(
+                "UPDATE webapp_auth_requests SET user_id = ? "
+                f"WHERE token = ? AND user_id IS NULL AND {_LIVE_AUTH_REQUEST}",
                 (int(user_id), str(token)),
             )
-            conn.commit()
+            if cursor.rowcount != 1:
+                return False
+            if username is not None:
+                _register_user(cursor, int(user_id), username, None)
             return True
     except sqlite3.Error as e:
-        logging.error(f"Failed to confirm webapp auth request {token}: {e}")
+        logging.error("Failed to confirm webapp auth request: %s", e)
         return False
 
 
@@ -120,7 +149,7 @@ def get_webapp_auth_binder_hash(token: str) -> str | None:
             _ensure_webapp_auth_schema(conn)
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT binder_hash FROM webapp_auth_requests WHERE token = ?",
+                f"SELECT binder_hash FROM webapp_auth_requests WHERE token = ? AND {_LIVE_AUTH_REQUEST}",
                 (str(token),),
             )
             row = cursor.fetchone()
@@ -137,17 +166,24 @@ def get_webapp_auth_request(token: str, *, consume: bool = False) -> int | None:
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT user_id FROM webapp_auth_requests WHERE token = ?", (str(token),))
+            cursor.execute(
+                f"SELECT user_id FROM webapp_auth_requests WHERE token = ? AND {_LIVE_AUTH_REQUEST}",
+                (str(token),),
+            )
             row = cursor.fetchone()
             if not row or row[0] is None:
                 return None
             user_id = int(row[0])
             if consume:
-                cursor.execute("DELETE FROM webapp_auth_requests WHERE token = ?", (str(token),))
-                conn.commit()
+                cursor.execute(
+                    f"DELETE FROM webapp_auth_requests WHERE token = ? AND user_id = ? AND {_LIVE_AUTH_REQUEST}",
+                    (str(token), user_id),
+                )
+                if cursor.rowcount != 1:
+                    return None
             return user_id
     except sqlite3.Error as e:
-        logging.error(f"Failed to get webapp auth request {token}: {e}")
+        logging.error("Failed to get webapp auth request: %s", e)
         return None
 
 

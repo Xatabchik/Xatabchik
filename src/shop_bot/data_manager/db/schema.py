@@ -1290,6 +1290,7 @@ def run_migration():
             _ensure_users_columns(cursor)
             _ensure_email_verification_columns(cursor)
             _ensure_table_column(cursor, "webapp_auth_requests", "binder_hash", "TEXT")
+            _ensure_table_column(cursor, "webapp_auth_requests", "pending_token", "TEXT")
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS webapp_sync_codes (
                     code TEXT PRIMARY KEY,
@@ -1315,6 +1316,7 @@ def run_migration():
             _ensure_ssh_known_hosts_table(cursor)
             _ensure_gift_tokens_table(cursor)
             _ensure_user_gifts_table(cursor)
+            _ensure_referral_aliases_table(cursor)
             _ensure_promo_tables(cursor)
             _ensure_traffic_packages_table(cursor)
             _ensure_subscription_lte_table(cursor)
@@ -1452,6 +1454,19 @@ def _ensure_user_gifts_table(cursor: sqlite3.Cursor) -> None:
     _ensure_index(cursor, "idx_user_gifts_is_activated", "user_gifts", "is_activated")
 
 
+def _ensure_referral_aliases_table(cursor: sqlite3.Cursor) -> None:
+    """Старые ссылки после синхронизации. Удаление аккаунта не освобождает old_id."""
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referral_aliases (
+            old_id INTEGER PRIMARY KEY,
+            target_id INTEGER NOT NULL
+        )
+        """
+    )
+    _ensure_index(cursor, "idx_referral_aliases_target", "referral_aliases", "target_id")
+
+
 def _ensure_auth_pending_actions_table(cursor: sqlite3.Cursor) -> None:
     """Миграция для таблицы pending action — единого механизма "открыл ссылку
     подарка/рефералки → потом авторизовался (Telegram ИЛИ email) → действие
@@ -1479,6 +1494,19 @@ def _ensure_auth_pending_actions_table(cursor: sqlite3.Cursor) -> None:
     _ensure_index(cursor, "idx_auth_pending_actions_expires_at", "auth_pending_actions", "expires_at")
     _ensure_index(cursor, "idx_auth_pending_actions_gift_code", "auth_pending_actions", "gift_code")
     _ensure_index(cursor, "idx_auth_pending_actions_referrer_id", "auth_pending_actions", "referrer_id")
+    _ensure_table_column(cursor, "auth_pending_actions", "first_token", "TEXT")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS referral_intents (
+            user_id INTEGER PRIMARY KEY,
+            referrer_id INTEGER,
+            gift_code TEXT,
+            first_gift_code TEXT,
+            pending_token TEXT,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP NOT NULL
+        )
+    """)
+    _ensure_index(cursor, "idx_referral_intents_expiry", "referral_intents", "expires_at")
 
 
 def _ensure_promo_tables(cursor: sqlite3.Cursor) -> None:

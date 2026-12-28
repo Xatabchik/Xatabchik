@@ -343,16 +343,16 @@
                     const res = await fetch(endpoint, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email, password })
+                        body: JSON.stringify({ email, password, pending_token: PENDING_TOKEN || null })
                     });
                     const data = await res.json();
                     
                     if (data.ok && data.token) {
                         loginWithToken(data.token);
                     } else if (data.ok && data.requires_verification) {
-                        openVerifyForm(email, true);
+                        openVerifyForm(email, 60);
                     } else if (!data.ok && data.email_not_verified) {
-                        openVerifyForm(email, false);
+                        openVerifyForm(email, 0);
                     } else {
                         emailError.textContent = data.error || "Ошибка связи с сервером";
                         emailError.classList.remove('hidden');
@@ -383,7 +383,19 @@
             let verifyResendInterval;
             let verifyPendingEmail = '';
 
+            // Состояние только этой записи истории: при перезагрузке можно
+            // продолжить ввод кода. Пароль и сам код не сохраняем.
+            function saveVerification(email, resendAt = 0) {
+                try {
+                    const state = { ...window.history.state };
+                    if (email) state.emailVerification = { email, resendAt };
+                    else delete state.emailVerification;
+                    window.history.replaceState(state, '');
+                } catch (e) { /* WebView может запрещать History API */ }
+            }
+
             function startVerifyResendCooldown(seconds) {
+                saveVerification(verifyPendingEmail, Date.now() + seconds * 1000);
                 let timeLeft = seconds;
                 verifyResendBtn.disabled = true;
                 verifyResendTimer.classList.remove('hidden');
@@ -400,7 +412,7 @@
                 }, 1000);
             }
 
-            function openVerifyForm(email, autoStartCooldown) {
+            function openVerifyForm(email, cooldownSeconds) {
                 verifyPendingEmail = email;
                 verifyEmailLabel.textContent = email;
                 authHeader.classList.add('hidden');
@@ -414,7 +426,8 @@
                 verifyError.classList.add('hidden');
                 verifyDigitInputs.forEach(i => i.value = '');
                 setTimeout(() => verifyDigitInputs[0].focus(), 100);
-                if (autoStartCooldown) startVerifyResendCooldown(60);
+                if (cooldownSeconds > 0) startVerifyResendCooldown(cooldownSeconds);
+                else saveVerification(email);
             }
 
             async function submitVerifyCode() {
@@ -428,7 +441,7 @@
                     const res = await fetch('/api/auth/email/verify', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email: verifyPendingEmail, code })
+                        body: JSON.stringify({ email: verifyPendingEmail, code, pending_token: PENDING_TOKEN || null })
                     });
                     const data = await res.json();
                     if (data.ok && data.token) {
@@ -502,6 +515,10 @@
 
             if (verifyBackBtn) verifyBackBtn.addEventListener('click', () => {
                 if (verifyResendInterval) clearInterval(verifyResendInterval);
+                saveVerification(null);
+                verifyPendingEmail = '';
+                verifyResendBtn.disabled = false;
+                verifyResendTimer.classList.add('hidden');
                 emailVerifyForm.classList.add('hidden');
                 emailVerifyForm.classList.remove('flex');
                 emailAuthForm.classList.remove('hidden');
@@ -795,19 +812,22 @@
             }
 
             async function handleExternalAuth() {
+                loader.classList.add('hidden');
+                authContainer.classList.remove('hidden');
+                authLink.classList.add('hidden');
                 try {
-                    const response = await fetch('/api/auth/request-token');
+                    const response = await fetch(appendPendingToken('/api/auth/request-token'));
                     const data = await response.json();
                     if (data.ok) {
                         authLink.href = data.auth_url;
-                        loader.classList.add('hidden');
-                        authContainer.classList.remove('hidden');
+                        authLink.classList.remove('hidden');
                         startAuthPolling(data.token);
                     }
-                } catch (e) { }
+                } catch (e) { /* вход по email остаётся доступным */ }
             }
 
             async function loginWithToken(token) {
+                saveVerification(null);
                 setAuthToken(token);
                 window.location.href = appendPendingToken("/");
             }
@@ -831,7 +851,7 @@
                     const response = await fetch('/api/auth/token', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ init_data: initData })
+                        body: JSON.stringify({ init_data: initData, pending_token: PENDING_TOKEN || null })
                     });
 
                     if (response.ok) {
@@ -848,6 +868,13 @@
             }
 
             setTimeout(async () => {
+                const verification = window.history.state?.emailVerification;
+                if (verification?.email) {
+                    emailInput.value = verification.email;
+                    openVerifyForm(verification.email, Math.ceil((verification.resendAt - Date.now()) / 1000));
+                    handleExternalAuth();
+                    return;
+                }
                 if (await adoptLegacyToken()) return;
                 let success = await tryTelegramAuth();
                 if (!success) {
