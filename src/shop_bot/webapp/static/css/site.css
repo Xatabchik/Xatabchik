@@ -2509,7 +2509,7 @@ body.website-cabinet .site-home-contest-ticket {
     display: none;
     align-items: center;
     width: 100%;
-    min-height: 64px;
+    min-height: 84px;
     padding: 0 22px 0 0;
     border: 0;
     border-radius: 16px;
@@ -2536,13 +2536,21 @@ body.website-cabinet .site-contest-ticket-stub {
     align-items: center;
     justify-content: center;
     align-self: stretch;
-    min-width: 72px;
+    min-width: 88px;
     margin-right: 16px;
+    padding: 6px 8px;
     border-right: 1px dashed rgba(58, 40, 6, 0.35);
     font-size: 12px;
     font-weight: 800;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+body.website-cabinet .site-home-contest-ticket-stub img,
+body.website-cabinet .site-contest-ticket-stub img {
+    display: block;
+    width: 68px;
+    height: 68px;
+    object-fit: contain;
 }
 
 body.website-cabinet .site-home-contest-ticket-title {
@@ -2562,7 +2570,7 @@ body.website-cabinet .site-contest-ticket {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 64px;
+    min-height: 84px;
     padding-right: 18px;
     border-radius: 14px;
     background:

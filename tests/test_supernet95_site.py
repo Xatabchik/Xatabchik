@@ -153,6 +153,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     cabinet_js = site.get("/static/js/site-cabinet.js")
     assert cabinet_js.status_code == 200
     assert "site-contest-ticket" in cabinet_js.text
+    assert "/static/img/contest-gift.png" in cabinet_js.text
+    assert "stub.textContent = stubText || 'Билет'" not in cabinet_js.text
     assert "renderHomeOverview" in cabinet_js.text
     assert "function pickHomeKey(" in cabinet_js.text
     assert "function homeKeyCard(" in cabinet_js.text

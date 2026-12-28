@@ -47,7 +47,10 @@ def test_site_contest_requires_session_and_stays_out_of_mini_app(temp_db):
     assert 'id="contest-page"' in cabinet.text
     assert 'data-site-hash="contest"' in cabinet.text
     assert 'id="site-home-contest-ticket"' in cabinet.text
+    assert "/static/img/contest-gift.png" in cabinet.text
+    assert ">Билет<" not in cabinet.text
     assert ">Конкурс<" in cabinet.text
+    assert site.get("/static/img/contest-gift.png").status_code == 200
     assert "Конкурсы" in cabinet.text
     assert cabinet.text.count("<h1>Конкурсы</h1>") == 1
     assert "body.website-cabinet #contest-page,\nbody.website-cabinet .site-cabinet-page" not in site.get("/static/css/site.css").text

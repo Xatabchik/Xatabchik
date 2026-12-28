@@ -264,7 +264,14 @@
         ticket.className = winning ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
         const stub = document.createElement('span');
         stub.className = 'site-contest-ticket-stub';
-        stub.textContent = stubText || 'Билет';
+        if (stubText) {
+            stub.textContent = stubText;
+        } else {
+            const gift = document.createElement('img');
+            gift.src = '/static/img/contest-gift.png';
+            gift.alt = '';
+            stub.append(gift);
+        }
         const label = document.createElement('strong');
         label.textContent = '#' + String(number);
         ticket.append(stub, label);
