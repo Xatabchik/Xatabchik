@@ -1897,18 +1897,42 @@ def create_webhook_app(bot_controller_instance):
         if not recipients:
             flash('Нет пользователей для отправки: никто не подходит под условия или все уже получили сообщение.', 'warning')
             return redirect(url_for('analytics_broadcasts_page'))
+        from shop_bot.broadcast_delivery import (
+            can_receive_telegram,
+            html_to_plain,
+            send_broadcast_email,
+            user_email,
+        )
+
         text = c.get('text_html') or ''
-        sent = 0
+        email_body = html_to_plain(text)
+        email_subject = str(c.get('name') or '').strip() or 'Рассылка'
+        sent_ids = []
         failed = 0
+        emailed = 0
         for uid in recipients:
-            try:
-                _dispatch_bot_notification(int(uid), text)
-                sent += 1
-            except Exception:
+            user = get_user(int(uid)) or {'telegram_id': int(uid)}
+            bot_ok = False
+            email_ok = False
+            if can_receive_telegram(user):
+                try:
+                    bot_ok = _send_bot_message_now(int(uid), text)
+                except Exception:
+                    bot_ok = False
+            if user_email(user):
+                email_ok = send_broadcast_email(user, email_subject, email_body)
+                if email_ok:
+                    emailed += 1
+            if bot_ok or email_ok:
+                sent_ids.append(int(uid))
+            else:
                 failed += 1
-        if sent:
-            record_broadcast_sends(campaign_id, recipients)
-        flash(f'Отправлено: {sent}, не доставлено: {failed}.', 'success' if sent else 'warning')
+        if sent_ids:
+            record_broadcast_sends(campaign_id, sent_ids)
+        flash(
+            f'Отправлено: {len(sent_ids)}, не доставлено: {failed}, на почту: {emailed}.',
+            'success' if sent_ids else 'warning',
+        )
         return redirect(url_for('analytics_broadcasts_page'))
 
     # ─── Webapp auto-setup ────────────────────────────────────────────────────

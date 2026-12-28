@@ -49,15 +49,20 @@ def test_get_inactive_subscribers_excludes_email_only_users(temp_db):
     assert 10003 not in recipients
 
 
-def test_get_pending_broadcast_recipients_excludes_email_only(temp_db):
+def test_get_pending_broadcast_recipients_includes_email_only_with_mail(temp_db):
     from shop_bot.data_manager import database
 
     insert_user(database.DB_FILE, telegram_id=20001, username="tg_ok")
     insert_user(
         database.DB_FILE,
         telegram_id=999000000100,
-        username="email_skip",
-        auth_email="skip@example.com",
+        username="email_only",
+        auth_email="only@example.com",
+    )
+    insert_user(
+        database.DB_FILE,
+        telegram_id=999000000101,
+        username="email_blank",
     )
 
     campaign_id = database.create_broadcast_campaign(
@@ -70,7 +75,8 @@ def test_get_pending_broadcast_recipients_excludes_email_only(temp_db):
 
     recipients = database.get_pending_broadcast_recipients(campaign_id, 72)
     assert 20001 in recipients
-    assert 999000000100 not in recipients
+    assert 999000000100 in recipients
+    assert 999000000101 not in recipients
 
 
 def test_create_user_by_email_uses_virtual_id_range(temp_db):

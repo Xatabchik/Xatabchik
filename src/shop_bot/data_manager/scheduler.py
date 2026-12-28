@@ -21,6 +21,12 @@ from shop_bot.data_manager import key_write_guard
 from shop_bot.modules import remnawave_api
 from shop_bot.modules import telegram_reachability
 from shop_bot.bot import keyboards
+from shop_bot.broadcast_delivery import (
+    can_receive_telegram,
+    html_to_plain,
+    send_broadcast_email,
+    user_email,
+)
 
 CHECK_INTERVAL_SECONDS = 300
 NOTIFY_BEFORE_HOURS = {72, 48, 24, 1}
@@ -1771,25 +1777,41 @@ async def check_broadcast_campaigns(bot: Bot):
             logger.debug(f"Broadcast {campaign_id}: нет получателей.")
             continue
         text = c.get("text_html") or ""
+        email_body = html_to_plain(text)
+        email_subject = str(c.get("name") or "").strip() or "Рассылка"
         sent_ids: list[int] = []
         failed = 0
         unreachable = 0
+        emailed = 0
         for uid in recipients:
-            try:
-                await bot.send_message(int(uid), text, parse_mode="HTML")
+            user = await asyncio.to_thread(database.get_user, int(uid)) or {"telegram_id": int(uid)}
+            bot_ok = False
+            email_ok = False
+            if can_receive_telegram(user):
+                try:
+                    await bot.send_message(int(uid), text, parse_mode="HTML")
+                    bot_ok = True
+                except Exception as e:
+                    if telegram_reachability.handle_send_exception(int(uid), e):
+                        unreachable += 1
+                    else:
+                        logger.warning(f"Broadcast {campaign_id}: не удалось отправить пользователю {uid}: {e}")
+                await asyncio.sleep(0.05)  # stay within Telegram rate limits
+            if user_email(user):
+                email_ok = await asyncio.to_thread(
+                    send_broadcast_email, user, email_subject, email_body
+                )
+                if email_ok:
+                    emailed += 1
+            if bot_ok or email_ok:
                 sent_ids.append(uid)
-            except Exception as e:
+            else:
                 failed += 1
-                if telegram_reachability.handle_send_exception(int(uid), e):
-                    unreachable += 1
-                else:
-                    logger.warning(f"Broadcast {campaign_id}: не удалось отправить пользователю {uid}: {e}")
-            await asyncio.sleep(0.05)  # stay within Telegram rate limits
         if sent_ids:
             rw_repo.record_broadcast_sends(campaign_id, sent_ids)
         logger.info(
             f"Broadcast {campaign_id} «{c.get('name')}»: отправлено {len(sent_ids)}, не доставлено {failed} "
-            f"(из них недоступны боту {unreachable})."
+            f"(из них недоступны боту {unreachable}, писем {emailed})."
         )
 
 

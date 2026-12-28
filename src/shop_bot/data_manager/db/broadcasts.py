@@ -353,7 +353,11 @@ def broadcast_campaign_finished(campaign: dict | None) -> bool:
 
 
 def list_broadcast_audience(campaign: dict) -> list[int]:
-    """Пользователи, которым можно отправить кампанию с её условиями."""
+    """Пользователи кампании: доступный Telegram-чат или указанная почта.
+
+    Забаненные не входят. Пользователь без Telegram-чата остаётся в списке,
+    если у него указан auth_email: письмо уйдёт на почту.
+    """
     campaign = campaign or {}
     if broadcast_campaign_finished(campaign):
         return []
@@ -382,8 +386,13 @@ def list_broadcast_audience(campaign: dict) -> list[int]:
                 SELECT u.telegram_id, COALESCE(u.total_spent, 0) AS total_spent
                 FROM users u
                 WHERE u.is_banned = 0
-                  AND (u.is_unreachable IS NULL OR u.is_unreachable = 0)
-                  AND (u.telegram_id < ? OR u.telegram_id > ?)
+                  AND (
+                    (
+                      (u.is_unreachable IS NULL OR u.is_unreachable = 0)
+                      AND (u.telegram_id < ? OR u.telegram_id > ?)
+                    )
+                    OR (u.auth_email IS NOT NULL AND TRIM(u.auth_email) != '')
+                  )
             """
             params: list = [EMAIL_ONLY_TELEGRAM_ID_MIN, EMAIL_ONLY_TELEGRAM_ID_MAX]
             if segment != "all":

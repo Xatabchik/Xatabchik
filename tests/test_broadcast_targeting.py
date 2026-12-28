@@ -51,7 +51,7 @@ def test_broadcast_audience_filters(temp_db):
     assert 31001 in recipients
     assert 31002 in recipients
     assert 31003 in recipients
-    assert 999000000310 not in recipients
+    assert 999000000310 in recipients
 
     database.record_broadcast_sends(everyone, [31001])
     pending = database.get_pending_broadcast_recipients(everyone, 72)
@@ -148,3 +148,4 @@ def test_admin_broadcast_form_shows_targeting(temp_db):
         assert "Потратили меньше".encode() in page.data
         assert b"Alpha" in page.data
         assert "Alpha месяц".encode() in page.data
+        assert "сообщение уходит и на неё".encode() in page.data
