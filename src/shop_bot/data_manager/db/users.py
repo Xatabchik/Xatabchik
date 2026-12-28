@@ -310,6 +310,19 @@ def is_admin(user_id: int) -> bool:
         return False
 
 
+def _register_user(cursor, telegram_id: int, username: str, referrer_id) -> bool:
+    """Return True only for the transaction that created this account."""
+    cursor.execute(
+        """INSERT INTO users (telegram_id, username, registration_date, referred_by)
+           VALUES (?, ?, ?, ?) ON CONFLICT(telegram_id) DO NOTHING""",
+        (telegram_id, username, datetime.now(timezone.utc).replace(tzinfo=None), referrer_id),
+    )
+    if cursor.rowcount:
+        return True
+    cursor.execute("UPDATE users SET username = ? WHERE telegram_id = ?", (username, telegram_id))
+    return False
+
+
 def register_user_if_not_exists(telegram_id: int, username: str, referrer_id):
     """Зарегистрировать пользователя, если его ещё нет.
 
@@ -319,19 +332,7 @@ def register_user_if_not_exists(telegram_id: int, username: str, referrer_id):
     """
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT referred_by FROM users WHERE telegram_id = ?", (telegram_id,))
-            row = cursor.fetchone()
-            if not row:
-
-                cursor.execute(
-                    "INSERT INTO users (telegram_id, username, registration_date, referred_by) VALUES (?, ?, ?, ?)",
-                    (telegram_id, username, datetime.now(), referrer_id)
-                )
-            else:
-
-                cursor.execute("UPDATE users SET username = ? WHERE telegram_id = ?", (username, telegram_id))
-            conn.commit()
+            _register_user(conn.cursor(), telegram_id, username, referrer_id)
     except sqlite3.Error as e:
         logging.error(f"Failed to register user {telegram_id}: {e}")
 
@@ -732,11 +733,24 @@ def delete_user_completely(user_id: int) -> bool:
                 (user_id,),
             )
 
+            cursor.execute(
+                "DELETE FROM referral_intents WHERE user_id = ? OR referrer_id = ?", (user_id, user_id)
+            )
             # Обнулить ссылки на этого пользователя как реферала
             cursor.execute(
                 "UPDATE users SET referred_by = NULL WHERE referred_by = ?",
                 (user_id,),
             )
+
+            # Ссылка удалённого аккаунта не должна перейти к новому владельцу:
+            # 0 сохраняет резерв виртуального ID без действующего получателя.
+            cursor.execute("UPDATE referral_aliases SET target_id = 0 WHERE target_id = ?", (user_id,))
+            if is_email_only_user(user_id):
+                cursor.execute(
+                    "INSERT OR IGNORE INTO referral_aliases (old_id, target_id) "
+                    "SELECT telegram_id, 0 FROM users WHERE telegram_id = ?",
+                    (user_id,),
+                )
 
             # Удалить самого пользователя (по telegram_id)
             cursor.execute(
@@ -760,9 +774,9 @@ def _registration_age_seconds(reg_date_raw) -> float | None:
         return None
     try:
         reg_dt = datetime.fromisoformat(str(reg_date_raw).replace("Z", "+00:00"))
-        if reg_dt.tzinfo is not None:
-            reg_dt = reg_dt.replace(tzinfo=None)
-        return (datetime.now() - reg_dt).total_seconds()
+        if reg_dt.tzinfo is None:
+            reg_dt = reg_dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - reg_dt).total_seconds()
     except Exception:
         return None
 
@@ -816,18 +830,30 @@ def create_user_by_email(email: str, password: str) -> dict | None:
         password_hash = hash_password(password)
         with sqlite3.connect(DB_FILE) as conn:
             cur = conn.cursor()
+            # Не выдаём повторно ID из уже опубликованных ссылок, даже если
+            # последний email-аккаунт перенесён на Telegram.
+            cur.execute("BEGIN IMMEDIATE")
             cur.execute(
-                "SELECT MAX(telegram_id) FROM users WHERE telegram_id BETWEEN ? AND ?",
-                (EMAIL_ONLY_TELEGRAM_ID_MIN, EMAIL_ONLY_TELEGRAM_ID_MAX),
+                """
+                SELECT MAX(id) FROM (
+                    SELECT MAX(telegram_id) AS id FROM users WHERE telegram_id BETWEEN :lo AND :hi
+                    UNION ALL
+                    SELECT MAX(old_id) FROM referral_aliases WHERE old_id BETWEEN :lo AND :hi
+                )
+                """,
+                {"lo": EMAIL_ONLY_TELEGRAM_ID_MIN, "hi": EMAIL_ONLY_TELEGRAM_ID_MAX},
             )
-            row = cur.fetchone()
-            next_id = int(row[0]) + 1 if row and row[0] else EMAIL_ONLY_TELEGRAM_ID_MIN + 1
+            next_id = (cur.fetchone()[0] or EMAIL_ONLY_TELEGRAM_ID_MIN) + 1
+            if next_id > EMAIL_ONLY_TELEGRAM_ID_MAX:
+                logger.error("Email-only Telegram ID range exhausted")
+                return None
+            registered_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ", timespec="microseconds")
             cur.execute(
                 """
                 INSERT INTO users (telegram_id, username, agreed_to_terms, auth_email, auth_pass, email_verified, registration_date)
-                VALUES (?, ?, 1, ?, ?, 0, CURRENT_TIMESTAMP)
+                VALUES (?, ?, 1, ?, ?, 0, ?)
                 """,
-                (next_id, norm.split('@')[0], norm, password_hash),
+                (next_id, norm.split('@')[0], norm, password_hash, registered_at),
             )
             conn.commit()
         return get_user(next_id)
@@ -848,15 +874,34 @@ def link_telegram_to_email_user(email_user_id: int, tg_id: int, tg_username: str
         return "Некорректный идентификатор"
     if not is_email_only_user(email_user_id):
         return "Telegram уже привязан"
-    if email_user_id == tg_id:
-        return True
-    if get_user(tg_id):
-        return "Этот Telegram уже зарегистрирован"
+    if tg_id <= 0 or tg_id > 2**63 - 1 or is_email_only_user(tg_id):
+        return "Некорректный идентификатор"
     username = (tg_username or "").strip() or None
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA foreign_keys = OFF")
+            cursor.execute("BEGIN IMMEDIATE")
+            if cursor.execute("SELECT 1 FROM users WHERE telegram_id = ?", (tg_id,)).fetchone():
+                return "Этот Telegram уже зарегистрирован"
+            cursor.execute(
+                """
+                UPDATE users SET telegram_id = ?, username = COALESCE(?, username),
+                    referred_by = CASE WHEN referred_by IN (?, ?) THEN NULL ELSE referred_by END
+                WHERE telegram_id = ?
+                """,
+                (tg_id, username, email_user_id, tg_id, email_user_id),
+            )
+            if cursor.rowcount != 1:
+                return "Пользователь не найден"
+            cursor.execute(
+                "UPDATE users SET referred_by = ? WHERE referred_by = ?",
+                (tg_id, email_user_id),
+            )
+            cursor.execute(
+                "INSERT INTO referral_aliases (old_id, target_id) VALUES (?, ?)",
+                (email_user_id, tg_id),
+            )
             tables = [
                 row[0]
                 for row in cursor.execute(
@@ -866,28 +911,45 @@ def link_telegram_to_email_user(email_user_id: int, tg_id: int, tg_username: str
             for table in tables:
                 if table == "users" or table.startswith("sqlite_"):
                     continue
+                if table == "referral_intents":
+                    # До регистрации Telegram мог получить свою ссылку. При
+                    # конфликте сохраняем действующий выбор email-аккаунта.
+                    cursor.execute(
+                        "DELETE FROM referral_intents WHERE user_id IN (?, ?) "
+                        "AND (expires_at <= CURRENT_TIMESTAMP OR referrer_id IN (?, ?))",
+                        (email_user_id, tg_id, email_user_id, tg_id),
+                    )
+                    cursor.execute(
+                        "DELETE FROM referral_intents WHERE user_id = ? "
+                        "AND EXISTS (SELECT 1 FROM referral_intents WHERE user_id = ?)",
+                        (tg_id, email_user_id),
+                    )
+                if table == "vpn_key_counters":
+                    # После удаления прежнего Telegram-аккаунта его счётчик остаётся.
+                    cursor.execute(
+                        """
+                        INSERT INTO vpn_key_counters (user_id, last_key_number)
+                        SELECT ?, last_key_number FROM vpn_key_counters WHERE user_id = ?
+                        ON CONFLICT(user_id) DO UPDATE SET last_key_number = MAX(last_key_number, excluded.last_key_number)
+                        """,
+                        (tg_id, email_user_id),
+                    )
+                    cursor.execute("DELETE FROM vpn_key_counters WHERE user_id = ?", (email_user_id,))
+                    continue
                 columns = {
                     row[1]
                     for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()
                 }
-                for column in ("user_id", "telegram_id", "from_user_id", "activated_by_user_id", "consumed_by_user_id", "owner_telegram_id"):
+                for column in (
+                    "user_id", "telegram_id", "from_user_id", "activated_by_user_id",
+                    "consumed_by_user_id", "owner_telegram_id", "referrer_id",
+                ):
                     if column in columns:
                         cursor.execute(
                             f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
                             (tg_id, email_user_id),
                         )
-            if username:
-                cursor.execute(
-                    "UPDATE users SET telegram_id = ?, username = ? WHERE telegram_id = ?",
-                    (tg_id, username, email_user_id),
-                )
-            else:
-                cursor.execute(
-                    "UPDATE users SET telegram_id = ? WHERE telegram_id = ?",
-                    (tg_id, email_user_id),
-                )
-            conn.commit()
-        return True if get_user(tg_id) else "Ошибка базы данных"
+        return True
     except sqlite3.Error as e:
         logger.error("Failed to link telegram %s to email user %s: %s", tg_id, email_user_id, e)
         return "Ошибка базы данных"
