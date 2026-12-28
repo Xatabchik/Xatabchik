@@ -105,15 +105,20 @@ def _format_traffic_gb(plan: dict) -> str:
 
 def _format_devices(plan: dict) -> str:
     try:
-        d = plan.get('hwid_device_limit')
-        if d is None:
-            return "без лимита"
-        d = int(d)
-        if d <= 0:
-            return "без лимита"
-        return str(d)
+        d = int(plan.get('hwid_device_limit') or 0)
+        label = str(d) if d > 0 else "без лимита"
+        return label + " (от хоста)" if plan.get("inherit_hwid_limit") else label
     except Exception:
         return "—"
+
+
+def _parse_device_limit(text: str | None) -> int | None:
+    raw = (text or "").strip().lower()
+    if raw == "хост":
+        return None
+    if not raw.isdecimal() or not 0 <= int(raw) <= 1000:
+        raise ValueError("Введите число от 0 до 1000 или слово «хост».")
+    return int(raw)
 
 
 def _format_plans_for_host(host_name: str) -> str:
@@ -892,7 +897,7 @@ def register_plans(admin_router: Router) -> None:
         await callback.answer()
         await state.set_state(AdminPlans.edit_devices)
         await callback.message.edit_text(
-            "📱 <b>Лимит устройств</b>\n\nВведите целое число.\n0 — без лимита.",
+            "📱 <b>Лимит устройств</b>\n\nВведите целое число.\n0 — без лимита, «хост» — наследовать лимит хоста.",
             reply_markup=keyboards.create_admin_plan_edit_flow_keyboard(),
             parse_mode='HTML'
         )
@@ -1200,17 +1205,11 @@ def register_plans(admin_router: Router) -> None:
     async def admin_plan_edit_devices_received(message: types.Message, state: FSMContext):
         if not is_admin(message.from_user.id):
             return
-        raw = (message.text or '').strip().replace(',', '.')
         try:
-            val = int(float(raw))
-        except Exception:
-            await message.answer("❌ Введите целое число (например 1 или 3).", reply_markup=keyboards.create_admin_plan_edit_flow_keyboard())
+            limit = _parse_device_limit(message.text)
+        except ValueError as exc:
+            await message.answer(f"❌ {exc}", reply_markup=keyboards.create_admin_plan_edit_flow_keyboard())
             return
-        if val < 0 or val > 1000:
-            await message.answer("❌ Некорректное значение (0–1000).", reply_markup=keyboards.create_admin_plan_edit_flow_keyboard())
-            return
-
-        limit = None if val <= 0 else val
 
         data = await state.get_data()
         plan_id = data.get('current_plan_id')
@@ -1433,7 +1432,7 @@ def register_plans(admin_router: Router) -> None:
         await state.update_data(new_plan_traffic_limit_bytes=limit_bytes)
         await state.set_state(AdminPlans.waiting_for_devices)
         await message.answer(
-            "📱 Теперь введите <b>лимит устройств</b> (HWID).\n0 — без лимита.",
+            "📱 Теперь введите <b>лимит устройств</b> (HWID).\n0 — без лимита, «хост» — наследовать лимит хоста.",
             reply_markup=keyboards.create_admin_plans_flow_keyboard(),
             parse_mode='HTML'
         )
@@ -1443,16 +1442,11 @@ def register_plans(admin_router: Router) -> None:
     async def admin_plan_add_devices_received(message: types.Message, state: FSMContext):
         if not is_admin(message.from_user.id):
             return
-        raw = (message.text or '').strip().replace(',', '.')
         try:
-            val = int(float(raw))
-        except Exception:
-            await message.answer("❌ Введите целое число (например 1 или 3).", reply_markup=keyboards.create_admin_plans_flow_keyboard())
+            limit = _parse_device_limit(message.text)
+        except ValueError as exc:
+            await message.answer(f"❌ {exc}", reply_markup=keyboards.create_admin_plans_flow_keyboard())
             return
-        if val < 0 or val > 1000:
-            await message.answer("❌ Некорректное значение (0–1000).", reply_markup=keyboards.create_admin_plans_flow_keyboard())
-            return
-        limit = None if val <= 0 else val
 
         await state.update_data(new_plan_hwid_device_limit=limit)
         await state.set_state(AdminPlans.waiting_for_price)

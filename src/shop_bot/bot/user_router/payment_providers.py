@@ -47,6 +47,7 @@ async def _create_heleket_payment_request(
 
 
     metadata = {
+        **(state_data if state_data.get("action") == "device_topup" else {}),
         "user_id": int(user_id),
         "months": int(months or 0),
         "price": float(Decimal(str(price)).quantize(Decimal("0.01"))),
@@ -64,12 +65,16 @@ async def _create_heleket_payment_request(
 
 
     try:
-        create_payload_pending(payment_id, user_id, float(metadata["price"]), metadata)
+        saved = create_payload_pending(payment_id, user_id, float(metadata["price"]), metadata)
+        if not saved and metadata["action"] == "device_topup":
+            return None
     except PromoUnavailableError:
         logger.warning("Heleket: промокод больше недоступен, слот не зарезервирован")
         return None
     except Exception as e:
         logger.warning(f"Heleket: не удалось создать pending: {e}")
+        if metadata["action"] == "device_topup":
+            return None
 
 
     amount_str = f"{Decimal(str(price)).quantize(Decimal('0.01'))}"
@@ -214,6 +219,7 @@ async def _create_cryptobot_invoice(
 
     payment_id = str(uuid.uuid4())
     metadata = {
+        **(state_data if action == "device_topup" else {}),
         "user_id": int(user_id),
         "months": int(months or 0),
         "price": float(Decimal(str(price_rub)).quantize(Decimal("0.01"))),
@@ -229,12 +235,16 @@ async def _create_cryptobot_invoice(
         "payment_id": payment_id,
     }
     try:
-        create_payload_pending(payment_id, int(user_id), float(metadata["price"]), metadata)
+        saved = create_payload_pending(payment_id, int(user_id), float(metadata["price"]), metadata)
+        if not saved and action == "device_topup":
+            return None
     except PromoUnavailableError:
         logger.warning("CryptoBot: промокод больше недоступен, слот не зарезервирован")
         return None
     except Exception as e:
         logger.warning(f"CryptoBot: не удалось создать pending для {payment_id}: {e}")
+        if action == "device_topup":
+            return None
 
 
     price_str = f"{Decimal(str(price_rub)).quantize(Decimal('0.01'))}"

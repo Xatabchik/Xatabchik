@@ -1586,10 +1586,30 @@ def create_lte_packages_keyboard(key_id: int, packages: list[dict], lte_label: s
     return builder.as_markup()
 
 
-def create_lte_gb_payment_method_keyboard(payment_methods: dict) -> InlineKeyboardMarkup:
-    """Выбор способа оплаты докупки LTE-пула (полный аналог create_traffic_gb_payment_method_keyboard,
-    но с callback-префиксом ltegb_pay_*)."""
+def create_device_packages_keyboard(key_id: int, packages: list[dict]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    for package in packages:
+        builder.button(
+            text=f"📱 +{package['devices']} · {package['price']:.2f} ₽ до {package['until']}",
+            callback_data=f"device_pick_{key_id}_{package['package_id']}",
+        )
+    builder.button(text="⬅️ К ключу", callback_data=f"show_key_{key_id}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def create_lte_gb_payment_method_keyboard(payment_methods: dict) -> InlineKeyboardMarkup:
+    return create_addon_payment_method_keyboard()
+
+
+def create_addon_payment_method_keyboard(
+    *, device_token: str | None = None, back_callback: str = "back_to_main_menu",
+) -> InlineKeyboardMarkup:
+    """Способы оплаты LTE и устройств. Для устройств кнопки привязаны к показанному расчёту."""
+    builder = InlineKeyboardBuilder()
+
+    def _pay(method: str) -> str:
+        return f"device_pay_{method}:{device_token}" if device_token else f"ltegb_pay_{method}"
 
     def _label(setting_key: str, fallback: str) -> str:
         try:
@@ -1611,27 +1631,27 @@ def create_lte_gb_payment_method_keyboard(payment_methods: dict) -> InlineKeyboa
 
     if pm.get("yookassa"):
         if (get_setting("sbp_enabled") or '').strip().lower() in ('true','1','on','yes','y'):
-            builder.button(text=_label("payment_label_yookassa_sbp", "🏦 СБП / Банковская карта"), callback_data="ltegb_pay_yookassa")
+            builder.button(text=_label("payment_label_yookassa_sbp", "🏦 СБП / Банковская карта"), callback_data=_pay("yookassa"))
         else:
-            builder.button(text=_label("payment_label_yookassa_card", "🏦 Банковская карта"), callback_data="ltegb_pay_yookassa")
+            builder.button(text=_label("payment_label_yookassa_card", "🏦 Банковская карта"), callback_data=_pay("yookassa"))
     if pm.get("platega"):
-        builder.button(text=_label("payment_label_platega", "💳 Platega"), callback_data="ltegb_pay_platega")
+        builder.button(text=_label("payment_label_platega", "💳 Platega"), callback_data=_pay("platega"))
     if pm.get("rollypay"):
-        builder.button(text=_label("payment_label_rollypay", "💳 СБП"), callback_data="ltegb_pay_rollypay")
+        builder.button(text=_label("payment_label_rollypay", "💳 СБП"), callback_data=_pay("rollypay"))
     if pm.get("cryptobot"):
-        builder.button(text=_label("payment_label_cryptobot", "💎 Криптовалюта"), callback_data="ltegb_pay_cryptobot")
+        builder.button(text=_label("payment_label_cryptobot", "💎 Криптовалюта"), callback_data=_pay("cryptobot"))
     elif pm.get("heleket"):
-        builder.button(text=_label("payment_label_heleket", "💎 Криптовалюта"), callback_data="ltegb_pay_heleket")
-    if pm.get("tonconnect"):
-        builder.button(text=_label("payment_label_tonconnect", "🪙 TON Connect"), callback_data="ltegb_pay_tonconnect")
+        builder.button(text=_label("payment_label_heleket", "💎 Криптовалюта"), callback_data=_pay("heleket"))
+    if pm.get("tonconnect") and not device_token:
+        builder.button(text=_label("payment_label_tonconnect", "🪙 TON Connect"), callback_data=_pay("tonconnect"))
     if pm.get("stars"):
-        builder.button(text=_label("payment_label_stars", "⭐ Telegram Stars"), callback_data="ltegb_pay_stars")
+        builder.button(text=_label("payment_label_stars", "⭐ Telegram Stars"), callback_data=_pay("stars"))
     if pm.get("yoomoney"):
-        builder.button(text=_label("payment_label_yoomoney", "🏦 Банковская карта"), callback_data="ltegb_pay_yoomoney")
+        builder.button(text=_label("payment_label_yoomoney", "🏦 Банковская карта"), callback_data=_pay("yoomoney"))
 
-    builder.button(text="💼 Оплатить с баланса", callback_data="ltegb_pay_balance")
-    builder.button(text="💎 Реферальным балансом", callback_data="ltegb_pay_referral_balance")
-    builder.button(text="⬅️ Отмена", callback_data="back_to_main_menu")
+    builder.button(text="💼 Оплатить с баланса", callback_data=_pay("balance"))
+    builder.button(text="💎 Реферальным балансом", callback_data=_pay("referral_balance"))
+    builder.button(text="⬅️ Отмена", callback_data=back_callback)
     builder.adjust(1)
     return builder.as_markup()
 
@@ -1877,10 +1897,19 @@ def create_gift_info_keyboard(gift_id: int, key_id: int, is_activated: bool = Fa
     builder.adjust(1)
     return builder.as_markup()
 
-def create_key_info_keyboard(key_id: int, connection_string: str | None = None, devices_list: list | None = None, gift_code: str | None = None, gift_id: int | None = None, show_traffic_topup: bool = False, show_lte_topup: bool = False, show_main_reset: bool = False, auto_renew: bool = False, lte_label: str = "LTE") -> InlineKeyboardMarkup:
+def create_key_info_keyboard(
+    key_id: int, connection_string: str | None = None, devices_list: list | None = None,
+    gift_code: str | None = None, gift_id: int | None = None,
+    show_traffic_topup: bool = False, show_lte_topup: bool = False,
+    show_main_reset: bool = False, auto_renew: bool = False, lte_label: str = "LTE",
+    show_device_topup: bool = False,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     
     builder.button(text="➕ Продлить этот ключ", callback_data=f"extend_key_{key_id}")
+
+    if show_device_topup:
+        builder.button(text="📱 Докупить устройства", callback_data=f"device_start_{key_id}")
 
     if show_traffic_topup:
         builder.button(text="📶 Докупить ГБ", callback_data=f"traffic_gb_start_{key_id}")

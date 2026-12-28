@@ -148,6 +148,7 @@ from shop_bot.bot.user_router.onboarding import *  # noqa: F401,F403
 from shop_bot.bot.user_router.profile_gifts import *  # noqa: F401,F403
 from shop_bot.bot.user_router.traffic_topup import *  # noqa: F401,F403
 from shop_bot.bot.user_router.lte_topup import *  # noqa: F401,F403
+from shop_bot.bot.user_router.device_topup import *  # noqa: F401,F403
 from shop_bot.bot.user_router.main_reset import *  # noqa: F401,F403
 from shop_bot.bot.user_router.balance_topup import *  # noqa: F401,F403
 from shop_bot.bot.user_router.providers import *  # noqa: F401,F403

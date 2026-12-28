@@ -31,6 +31,7 @@ from . import onboarding  # noqa: F401
 from . import profile_gifts  # noqa: F401
 from . import traffic_topup  # noqa: F401
 from . import lte_topup  # noqa: F401
+from . import device_topup  # noqa: F401
 from . import main_reset  # noqa: F401
 from . import balance_topup  # noqa: F401
 from . import providers  # noqa: F401
@@ -63,6 +64,7 @@ MODULES = (
     profile_gifts,
     traffic_topup,
     lte_topup,
+    device_topup,
     main_reset,
     balance_topup,
     providers,

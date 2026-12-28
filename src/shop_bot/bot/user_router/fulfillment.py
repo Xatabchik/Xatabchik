@@ -13,7 +13,6 @@ from datetime import (
     timezone,
 )
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from shop_bot.bot import keyboards
 from shop_bot.data_manager.payment_flow_log import log_payment_stage
@@ -38,7 +37,7 @@ from shop_bot.data_manager.remnawave_repository import (
 from shop_bot.config import get_purchase_success_text
 from shop_bot.contests import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
-from shop_bot.data_manager import database, key_write_guard, referral_tiers
+from shop_bot.data_manager import database, device_quota, key_write_guard, referral_tiers
 from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 
@@ -349,6 +348,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             if not claim_processed_payment(payment_id):
                 logger.info(f"process_successful_payment: duplicate payment ignored: {payment_id}")
                 log_payment_stage("claim_duplicate", payment_id, metadata.get("yookassa_payment_id"))
+                if action == "device_topup":
+                    return database.check_transaction_exists(payment_id)
                 if action in ("new", "gift") and database.payment_fulfillment_claimed(f"refund:{payment_id}"):
                     return False
                 return True
@@ -397,7 +398,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 factory_bot_id = rw_repo.resolve_factory_bot_id(getattr(bot, "id", None))
             except Exception:
                 factory_bot_id = 0
-        if factory_bot_id > 0:
+        if factory_bot_id > 0 and action != "device_topup":
             try:
                 rw_repo.accrue_partner_commission(factory_bot_id, str(payment_id), int(user_id), float(price), payment_method, 35.0)
             except Exception:
@@ -413,8 +414,34 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
     if chat_id_to_delete and message_id_to_delete:
         try:
             await bot.delete_message(chat_id=chat_id_to_delete, message_id=message_id_to_delete)
-        except TelegramBadRequest as e:
+        except Exception as e:
             logger.warning(f"Could not delete payment message: {e}")
+
+    if action == "device_topup":
+        try:
+            total = await device_quota.apply_payment({
+                **metadata, "payment_id": payment_id, "factory_bot_id": factory_bot_id,
+            })
+        except device_quota.PendingConfirmation:
+            logger.exception("Докупка устройств ожидает сверки: %s", payment_id)
+            await _deliver_to_user(
+                bot, user_id, "Оплата получена. Проверяем лимит устройств на сервере. Не оплачивайте повторно.",
+            )
+            return False
+        except Exception as exc:
+            logger.exception("Не удалось увеличить квоту устройств: %s", payment_id)
+            await _abort_topup_fulfillment(
+                bot, payment_id=payment_id, user_id=user_id, price=price, payment_method=payment_method,
+                action_label=action, reason=str(exc), keep_claim=True,
+            )
+            return False
+        await _deliver_to_user(
+            bot, user_id,
+            f"✅ Лимит устройств увеличен: {total - int(metadata['devices'])} → {total}.\n"
+            f"Дополнительные места действуют до {device_quota.display_expiry(int(metadata['expires_at']))}.\n"
+            "Срок подписки и трафик не изменились.",
+        )
+        return True
 
     if action == "traffic_gb_topup":
         key_id_tg = _to_int(metadata.get('key_id'), 0)
@@ -1049,6 +1076,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             if action == "new":
                 result = await rw_repo.create_numbered_key_on_host(user_id, **options)
             else:
+                if action == "extend" and key_id and hwid_device_limit:
+                    options["renewal_key_id"] = key_id
                 result = await remnawave_api.create_or_update_key_on_host(
                     email=candidate_email, create_only=action == "gift", raise_on_error=True, **options,
                 )

@@ -16,6 +16,7 @@ __all__ = (
     "parse_plan_id_from_key",
     "resolve_plan_for_key",
     "get_plans_analytics",
+    "_read_plans",
     "create_plan",
     "set_plan_active",
     "get_plan_by_id",
@@ -96,7 +97,7 @@ def get_plans_analytics(limit: int = 10) -> list[dict]:
             # Действия, которые НЕ являются покупкой/продлением тарифа и не должны
             # попадать в статистику "популярные тарифы" (пополнения баланса, докупки
             # трафика/LTE, сброс трафика и т.п.).
-            _NON_PLAN_ACTIONS = {"top_up", "traffic_gb_topup", "lte_gb_topup", "main_traffic_reset", "referral_payout"}
+            _NON_PLAN_ACTIONS = {"top_up", "traffic_gb_topup", "lte_gb_topup", "device_topup", "main_traffic_reset", "referral_payout"}
             for meta_str, amount, user_id in cursor.fetchall() or []:
                 try:
                     meta = json.loads(meta_str) if meta_str else {}
@@ -129,7 +130,11 @@ def get_plans_analytics(limit: int = 10) -> list[dict]:
         logging.error(f"Failed to get plans analytics: {e}")
     return result
 
-def create_plan(host_name: str, plan_name: str, months: int | None, price: float, duration_days: int | None = None, traffic_limit_bytes: int | None = None, hwid_device_limit: int | None = None, lte_limit_bytes: int | None = None, main_reset_price_rub: float | None = None):
+def create_plan(host_name: str, plan_name: str, months: int | None, price: float,
+                duration_days: int | None = None, traffic_limit_bytes: int | None = None,
+                hwid_device_limit: int | None = None, lte_limit_bytes: int | None = None,
+                main_reset_price_rub: float | None = None, *,
+                device_package_mode: str = "inherit", device_max_total: int | None = None):
     try:
         host_name = normalize_host_name(host_name)
         # Если лимит трафика явно не указан (None) — по умолчанию считаем его равным 0 (без лимита),
@@ -144,8 +149,13 @@ def create_plan(host_name: str, plan_name: str, months: int | None, price: float
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO plans (host_name, plan_name, months, duration_days, price, traffic_limit_bytes, traffic_limit_strategy, hwid_device_limit, lte_limit_bytes, main_reset_price_rub) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (host_name, plan_name, months, duration_days, price, traffic_limit_bytes, traffic_limit_strategy, hwid_device_limit, lte_limit_bytes or 0, main_reset_price_rub or 0)
+                """INSERT INTO plans (host_name, plan_name, months, duration_days, price, traffic_limit_bytes,
+                   traffic_limit_strategy, hwid_device_limit, lte_limit_bytes, main_reset_price_rub,
+                   device_package_mode, device_max_total)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (host_name, plan_name, months, duration_days, price, traffic_limit_bytes, traffic_limit_strategy,
+                 hwid_device_limit, lte_limit_bytes or 0, main_reset_price_rub or 0,
+                 device_package_mode, device_max_total)
             )
             conn.commit()
             logging.info(f"Created new plan '{plan_name}' for host '{host_name}'.")
@@ -168,14 +178,32 @@ def set_plan_active(plan_id: int, is_active: bool) -> bool:
         logging.error(f"Failed to set plan active status for id {plan_id}: {e}")
         return False
 
+def _read_plans(suffix: str, params: tuple = ()) -> list[dict]:
+    """Все потребители получают эффективный HWID, редактор — ещё и исходное значение."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(f"""
+            SELECT plans.*, h.hwid_default_limit AS host_hwid_default_limit
+            FROM ({_PLANS_WITH_HOST_LTE_SQL}) AS plans
+            LEFT JOIN xui_hosts h ON h.host_name = TRIM(plans.host_name)
+            {suffix}
+        """, params)
+        result = []
+        for row in rows:
+            plan = dict(row)
+            plan["raw_hwid_device_limit"] = plan["hwid_device_limit"]
+            # Только NULL наследует базу. Явный ноль — безлимит даже при лимите хоста.
+            plan["inherit_hwid_limit"] = plan["hwid_device_limit"] is None
+            if plan["inherit_hwid_limit"]:
+                plan["hwid_device_limit"] = plan["host_hwid_default_limit"]
+            result.append(plan)
+        return result
+
+
 def get_plan_by_id(plan_id: int) -> dict | None:
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute(f"{_PLANS_WITH_HOST_LTE_SQL} WHERE plans.plan_id = ?", (plan_id,))
-            plan = cursor.fetchone()
-            return dict(plan) if plan else None
+        plans = _read_plans("WHERE plans.plan_id = ?", (plan_id,))
+        return plans[0] if plans else None
     except sqlite3.Error as e:
         logging.error(f"Failed to get plan by id '{plan_id}': {e}")
         return None
@@ -184,17 +212,10 @@ def get_plan_by_id(plan_id: int) -> dict | None:
 def get_all_plans() -> list[dict]:
     """Все тарифы (для админки промокодов и валидации applicable_plan_ids)."""
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute(
-                f"""
-                {_PLANS_WITH_HOST_LTE_SQL}
-                ORDER BY TRIM(plans.host_name), plans.sort_order,
-                         COALESCE(plans.duration_days, plans.months * 30, plans.months, 0), plans.plan_id
-                """
-            )
-            return [dict(plan) for plan in cursor.fetchall()]
+        return _read_plans(
+            "ORDER BY TRIM(plans.host_name), plans.sort_order, "
+            "COALESCE(plans.duration_days, plans.months * 30, plans.months, 0), plans.plan_id"
+        )
     except sqlite3.Error as e:
         logging.error("Failed to list all plans: %s", e)
         return []
@@ -371,13 +392,18 @@ def delete_plan(plan_id: int) -> None:
             # plan_id = 0 — sentinel пакетов хоста; удаление «тарифа 0» не должно их задеть.
             if int(plan_id) > 0:
                 cursor.execute("DELETE FROM traffic_packages WHERE plan_id = ?", (plan_id,))
+                cursor.execute("DELETE FROM device_packages WHERE plan_id = ?", (plan_id,))
             cursor.execute("DELETE FROM plans WHERE plan_id = ?", (plan_id,))
             conn.commit()
             logging.info(f"Deleted plan with id {plan_id}.")
     except sqlite3.Error as e:
         logging.error(f"Failed to delete plan with id {plan_id}: {e}")
 
-def update_plan(plan_id: int, plan_name: str, months: int | None, price: float, *, duration_days: Any = _UNSET, traffic_limit_bytes: Any = _UNSET, hwid_device_limit: Any = _UNSET, lte_limit_bytes: Any = _UNSET, main_reset_price_rub: Any = _UNSET) -> bool:
+def update_plan(plan_id: int, plan_name: str, months: int | None, price: float, *,
+                duration_days: Any = _UNSET, traffic_limit_bytes: Any = _UNSET,
+                hwid_device_limit: Any = _UNSET, lte_limit_bytes: Any = _UNSET,
+                main_reset_price_rub: Any = _UNSET,
+                device_package_mode: Any = _UNSET, device_max_total: Any = _UNSET) -> bool:
     try:
         fields: dict[str, Any] = {
             "plan_name": plan_name,
@@ -394,6 +420,10 @@ def update_plan(plan_id: int, plan_name: str, months: int | None, price: float, 
                 fields["traffic_limit_strategy"] = None
         if hwid_device_limit is not _UNSET:
             fields["hwid_device_limit"] = hwid_device_limit
+        if device_package_mode is not _UNSET:
+            fields["device_package_mode"] = device_package_mode
+        if device_max_total is not _UNSET:
+            fields["device_max_total"] = device_max_total
         if lte_limit_bytes is not _UNSET:
             fields["lte_limit_bytes"] = lte_limit_bytes
         if main_reset_price_rub is not _UNSET:

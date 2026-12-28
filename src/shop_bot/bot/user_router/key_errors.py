@@ -179,6 +179,7 @@ async def _abort_topup_fulfillment(
     payment_method: str | None,
     action_label: str,
     reason: str,
+    keep_claim: bool = False,
 ) -> bool:
     """Компенсирующая транзакция при сбое применения оплаченной докупки трафика.
 
@@ -193,11 +194,13 @@ async def _abort_topup_fulfillment(
 
     Возвращает True, если refund реально зачислен (первичный вызов).
     """
-    try:
-        rw_repo.unclaim_processed_payment(payment_id)
-        rw_repo.reset_pending_transaction(payment_id)
-    except Exception:
-        pass
+    # После компенсации за устройства повторный вебхук не должен выдать их бесплатно.
+    if not keep_claim:
+        try:
+            rw_repo.unclaim_processed_payment(payment_id)
+            rw_repo.reset_pending_transaction(payment_id)
+        except Exception:
+            pass
 
     did_refund = False
     if price and float(price) > 0:

@@ -737,7 +737,7 @@ setTimeout(() => window.dispatchEvent(new Event('appReady')), 200);
 // Leftover #152: универсальная модалка и копирование —
 // data-action-modal, data-copy-action (текст из соседнего .font-mono,
 // не из data-*). SSR-карточки ключей — data-key-action renew/auto-renew/
-// lte-topup; планы — .plan-btn. data-tx-action — в transactions.js,
+// lte-topup, device-topup; планы — .plan-btn. data-tx-action — в transactions.js,
 // data-gifts-page / data-profile-keys-page / data-gift-action — в keys-page.js.
 document.addEventListener('click', (event) => {
     const topupBtn = event.target.closest('[data-topup-action]');
@@ -802,11 +802,10 @@ document.addEventListener('click', (event) => {
             const methods = window._paymentMethodsVisible || [];
             const picked = methods[idx];
             if (picked) confirmMethod(picked.id, picked.name, picked.icon);
-        } else if (paymentAction === 'pick-lte') {
+        } else if (paymentAction === 'pick-package') {
             const idx = parseInt(paymentBtn.getAttribute('data-payment-index') || '', 10);
-            const st = window._ltePackageState || {};
-            const pkg = (st.packages || [])[idx];
-            if (pkg) pickLtePackage(pkg, st.keyId, st.lteLabel);
+            const pkg = packageState?.packages?.[idx];
+            if (pkg) pickTopupPackage(pkg, packageState);
         }
         return;
     }
@@ -935,6 +934,8 @@ document.addEventListener('click', (event) => {
         toggleKeyAutoRenew(keyId, btn.getAttribute('data-auto-renew') === 'true', btn);
     } else if (action === 'lte-topup' && keyId) {
         openLteTopup(keyId);
+    } else if (action === 'device-topup' && keyId) {
+        openDeviceTopup(keyId);
     } else if (action === 'personal' && keyId) {
         togglePersonalKey(keyId, btn.getAttribute('data-personal') === 'true', btn);
     }
@@ -1769,12 +1770,38 @@ function getSubscriptionEndDate(months, durationDays = "0", isExtend = false) {
     return d.getDate() + ' ' + monthNames[d.getMonth()] + ' ' + d.getFullYear();
 }
 
-async function openLteTopup(keyId) {
+let packageState = null;
+
+function openLteTopup(keyId) {
+    return openPackageTopup(keyId, 'lte_gb_topup');
+}
+
+function openDeviceTopup(keyId) {
+    return openPackageTopup(keyId, 'device_topup');
+}
+
+function devicePackageLabel(pkg) {
+    const n = Number(pkg.devices);
+    const form = new Intl.PluralRules('ru').select(n);
+    return `+${n} ${form === 'one' ? 'устройство' : form === 'few' ? 'устройства' : 'устройств'}`;
+}
+
+function devicePackagePrice(pkg) {
+    return Number(pkg.price).toFixed(2).replace('.', ',') + ' ₽';
+}
+
+async function openPackageTopup(keyId, action) {
+    const devices = action === 'device_topup';
+    const state = { keyId, action };
+    packageState = state;
     const modal = document.getElementById('payment-modal');
     const backdrop = document.getElementById('payment-backdrop');
     const card = document.getElementById('payment-card');
     const list = document.getElementById('lte-packages-list');
     const info = document.getElementById('lte-packages-info');
+    const icon = devices ? 'devices' : 'bolt';
+    document.getElementById('package-icon').textContent = icon;
+    document.getElementById('package-title').textContent = devices ? 'Докупить устройства' : 'Докупка LTE';
     if (list) list.innerHTML = '<div class="text-center text-gray-500 py-4 text-xs">Загрузка...</div>';
     if (info) info.textContent = '';
 
@@ -1787,48 +1814,50 @@ async function openLteTopup(keyId) {
     changePaymentStep('lte-packages');
 
     try {
-        const resp = await window.apiFetch('/api/lte-packages?key_id=' + encodeURIComponent(keyId));
+        const endpoint = devices ? '/api/device-packages' : '/api/lte-packages';
+        const resp = await window.apiFetch(endpoint + '?key_id=' + encodeURIComponent(keyId));
         const data = await resp.json();
+        if (packageState !== state) return;
         if (!data.ok) {
             if (list) list.innerHTML = `<div class="text-center text-red-400 py-4 text-xs font-bold">${escapeHtmlAttr(data.error || 'Недоступно')}</div>`;
             return;
         }
-        const lteLabel = (data.lte_label || 'LTE').toString();
-        if (info) info.textContent = data.lte_info ? ('Сейчас: ' + data.lte_info) : ('💰 ' + lteLabel);
+        state.lteLabel = data.lte_label || 'LTE';
+        if (info) info.textContent = devices
+            ? `Текущий лимит: ${data.total}. Цена рассчитана до окончания действия ключа. Лимит LTE не изменится. Пакет не продлевается автоматически.`
+            : (data.lte_info ? ('Сейчас: ' + data.lte_info) : ('💰 ' + state.lteLabel));
         if (!data.packages?.length) {
             if (list) list.innerHTML = '<div class="text-center text-gray-500 py-4 text-xs">Пакеты не настроены</div>';
             return;
         }
-        window._ltePackageState = { packages: data.packages, keyId: parseInt(keyId, 10), lteLabel };
+        state.packages = data.packages;
         list.innerHTML = data.packages.map((p, idx) => `
-            <button type="button" data-payment-action="pick-lte" data-payment-index="${idx}"
-                class="w-full p-3 flex items-center gap-3 bg-[#141414] hover:bg-[#1A1A1A] active:scale-[0.99] transition-all rounded-xl border border-white/[0.04] hover:border-amber-500/30 group">
+            <button type="button" data-payment-action="pick-package" data-payment-index="${idx}"
+                class="w-full p-3 flex shrink-0 items-center gap-3 bg-[#141414] hover:bg-[#1A1A1A] active:scale-[0.99] transition-all rounded-xl border border-white/[0.04] hover:border-amber-500/30 group">
                 <div class="w-8 h-8 rounded-lg flex items-center justify-center bg-amber-500/10 border border-amber-500/20 text-amber-300">
-                    <span class="material-symbols-rounded text-sm">bolt</span>
+                    <span class="material-symbols-rounded text-sm">${icon}</span>
                 </div>
                 <div class="text-left flex-1">
-                    <div class="text-[12px] font-bold text-gray-200 group-hover:text-white">💰 ${p.size_txt} ГБ ${lteLabel.replace(/[<>&]/g, '')}</div>
-                    <div class="text-[9px] text-gray-600 font-bold uppercase tracking-[0.12em]">premium-ноды</div>
+                    <div class="text-[12px] font-bold text-gray-200 group-hover:text-white">${devices ? devicePackageLabel(p) : escapeHtmlAttr(`💰 ${p.size_txt} ГБ ${state.lteLabel}`)}</div>
+                    <div class="text-[10px] text-gray-400">${devices ? escapeHtmlAttr(`До ${p.until} · ${p.days} дн.`) : 'premium-ноды'}</div>
                 </div>
-                <div class="text-[13px] font-bold text-amber-300">${Number(p.price).toFixed(0)} ₽</div>
+                <div class="text-[13px] font-bold text-amber-300">${devices ? devicePackagePrice(p) : Number(p.price).toFixed(0) + ' ₽'}</div>
             </button>
         `).join('');
     } catch (e) {
-        if (list) list.innerHTML = '<div class="text-center text-red-400 py-4 text-xs font-bold">Ошибка соединения</div>';
+        if (packageState === state && list) list.innerHTML = '<div class="text-center text-red-400 py-4 text-xs font-bold">Ошибка соединения</div>';
     }
 }
 
-async function pickLtePackage(pkg, keyId, lteLabel) {
-    const label = (lteLabel || 'LTE').toString();
-    await openPaymentModal(null, null, 'lte_gb_topup', keyId, pkg.price, '💰 ' + pkg.size_txt + ' ГБ ' + label, 1, 0, '0', '0');
-    if (currentPaymentData) {
-        currentPaymentData.packageId = pkg.package_id;
-        currentPaymentData.sizeTxt = pkg.size_txt;
-    }
+function pickTopupPackage(pkg, { action, keyId, lteLabel }) {
+    const label = action === 'device_topup' ? devicePackageLabel(pkg) : `💰 ${pkg.size_txt} ГБ ${lteLabel}`;
+    return openPaymentModal(null, null, action, keyId, pkg.price, label, 1, 0, '0', '0', pkg);
 }
 
-async function openPaymentModal(planId, hostName, action, keyId, price, planName, tierDeviceCount = 1, tierPrice = 0, planMonths = "0", durationDays = "0") {
-    currentPaymentData = { planId, hostName, action, keyId, price, planName, tierDeviceCount, tierPrice, planMonths, durationDays, promoCode: null };
+async function openPaymentModal(planId, hostName, action, keyId, price, planName, tierDeviceCount = 1, tierPrice = 0, planMonths = "0", durationDays = "0", pkg = null) {
+    // У всех докупок planId=null. Не возобновляем счёт за другой ключ, пакет или срок.
+    const packageKey = pkg && JSON.stringify([action, keyId, pkg.package_id, price, pkg.devices, pkg.expires_at]);
+    currentPaymentData = { planId, hostName, action, keyId, price, planName, tierDeviceCount, tierPrice, planMonths, durationDays, pkg, packageKey, promoCode: null };
     selectedMethod = null;
     activePaymentUrl = null;
 
@@ -1867,15 +1896,18 @@ async function openPaymentModal(planId, hostName, action, keyId, price, planName
     const months = planMonths || "0";
     const planDays = durationDays || "0";
     const isExtend = action === 'extend';
-    const isLte = action === 'lte_gb_topup';
+    const isDevice = action === 'device_topup';
     const endDate = getSubscriptionEndDate(months, planDays, isExtend);
     const promoWrap = document.getElementById('confirm-promo-wrap');
-    if (promoWrap) promoWrap.classList.toggle('hidden', isLte);
+    if (promoWrap) promoWrap.classList.toggle('hidden', !!pkg);
+    const planLabel = document.getElementById('confirm-plan-label');
+    if (planLabel) planLabel.textContent = pkg ? 'Докупка' : 'Тариф';
 
-    if (elName) elName.textContent = isLte ? (planName || 'Докупка LTE') : ('Подписка до ' + endDate);
+    if (elName) elName.textContent = pkg ? planName : ('Подписка до ' + endDate);
     if (elDetails) {
-        elDetails.textContent = isLte
-            ? '💰 premium-ноды'
+        elDetails.textContent = isDevice
+            ? `${devicePackagePrice(pkg)} до ${pkg.until} (${pkg.days} дн.). Без автопродления. LTE не изменится.`
+            : pkg ? '💰 premium-ноды'
             : ('Срок: ' + formatPlanDuration(months, planDays) + ' (' + getPlanDays(months, planDays) + ' дн.)');
     }
     if (elIcon) { elIcon.textContent = 'add_card'; elIcon.classList.remove('text-primary'); elIcon.classList.add('text-gray-500'); }
@@ -2005,7 +2037,7 @@ function confirmMethod(id, name, icon) {
         btn.className = 'w-full bg-white text-black py-3 rounded-xl font-bold text-[11px] uppercase tracking-[0.12em] shadow-[0_4px_20px_rgba(255,255,255,0.12)] hover:shadow-[0_6px_25px_rgba(255,255,255,0.18)] active:scale-[0.98] transition-all flex items-center justify-center gap-2';
         btn.innerHTML = `
             <span class="material-symbols-rounded text-base">bolt</span>
-            <span>Оплатить ${(currentPaymentData?.price || 0)} ₽</span>
+            <span>Оплатить ${currentPaymentData?.action === 'device_topup' ? devicePackagePrice(currentPaymentData.pkg) : (currentPaymentData?.price || 0) + ' ₽'}</span>
         `;
     }
 
@@ -2021,16 +2053,20 @@ async function processPayment() {
 
     try {
         const userId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id || RENDERED_USER_ID;
-        const isLte = currentPaymentData.action === 'lte_gb_topup';
-        const response = await fetch(isLte ? '/api/create-lte-topup-payment' : '/api/create-payment', {
+        const { action, pkg, keyId, packageKey } = currentPaymentData;
+        const isDevice = action === 'device_topup';
+        const endpoint = isDevice ? '/api/create-device-topup-payment'
+            : action === 'lte_gb_topup' ? '/api/create-lte-topup-payment' : '/api/create-payment';
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(isLte ? {
+            body: JSON.stringify(pkg ? {
                 token: window.getAuthToken() || '',
                 init_data: window.getTgInitData(),
                 payment_method: selectedMethod.id,
-                key_id: parseInt(currentPaymentData.keyId, 10),
-                package_id: parseInt(currentPaymentData.packageId, 10)
+                key_id: parseInt(keyId, 10),
+                package_id: parseInt(pkg.package_id, 10),
+                ...(isDevice ? { price: pkg.price, devices: pkg.devices, until: pkg.until, expires_at: pkg.expires_at } : {})
             } : {
                 user_id: userId,
                 token: window.getAuthToken() || '',
@@ -2054,6 +2090,7 @@ async function processPayment() {
                 activePaymentUrl = result.payment_url;
                 localStorage.setItem('pendingPayment', JSON.stringify({
                     planId: currentPaymentData.planId,
+                    packageKey,
                     paymentUrl: activePaymentUrl,
                     paymentId: result.payment_id,
                     methodName: selectedMethod.name,
@@ -2081,7 +2118,7 @@ async function processPayment() {
 
                 activePaymentId = result.payment_id;
                 _preparePlategaVerify(selectedMethod.id, activePaymentId);
-                startStatusPolling(activePaymentId);
+                startOrderPolling(activePaymentId);
             } else if (selectedMethod.id === 'pay_stars' && result.ok) {
                 if (result.payment_url) {
                     window.location.href = result.payment_url;
@@ -2095,6 +2132,17 @@ async function processPayment() {
             }
         } else {
             showNotification(result.error || 'Ошибка', 'error');
+            if (isDevice && result.requote) {
+                await openDeviceTopup(keyId);
+                return;
+            }
+            if (isDevice && result.unconfirmed) {
+                methodsCache = null;
+                closePaymentModal();
+                await refreshAppData();
+                if (typeof window.refreshSiteHomeOverview === 'function') await window.refreshSiteHomeOverview();
+                return;
+            }
             btn.innerHTML = originalContent;
             btn.disabled = false;
         }
@@ -2108,6 +2156,27 @@ async function processPayment() {
 function _isPlategaMethodId(methodId) {
     const id = String(methodId || '').toLowerCase();
     return id === 'pay_platega' || id === 'pay_platega_crypto';
+}
+
+function markDevicePaymentProcessing() {
+    const title = document.getElementById('waiting-title');
+    if (title) title.textContent = 'Оплата получена';
+    const desc = document.getElementById('waiting-desc');
+    if (desc) {
+        desc.removeAttribute('data-payment-action');
+        desc.textContent = 'Проверяем увеличение лимита устройств. Повторно платить не нужно.';
+    }
+    const link = document.getElementById('redirect-pay-btn');
+    if (link) link.classList.add('hidden');
+}
+
+function startOrderPolling(paymentId) {
+    const title = document.getElementById('waiting-title');
+    if (title) title.textContent = 'Ожидаем оплату';
+    const link = document.getElementById('redirect-pay-btn');
+    if (link) link.classList.remove('hidden');
+    const devices = currentPaymentData?.action === 'device_topup';
+    startStatusPolling(paymentId, null, devices ? markDevicePaymentProcessing : null);
 }
 
 function _setVerifyPlategaButtonVisible(show) {
@@ -2155,6 +2224,13 @@ async function verifyPlategaPayment(opts) {
             return;
         }
         if (data.status === 'confirmed') {
+            // У Platega подтверждение оплаты может предшествовать выдаче.
+            // Для устройств ждём подтверждения услуги в /api/check-payment.
+            if (currentPaymentData?.action === 'device_topup') {
+                if (_paymentPollStopped) startOrderPolling(pid);
+                markDevicePaymentProcessing();
+                return;
+            }
             _stopStatusPolling();
             window._plategaAutoVerifyFor = null;
             _setVerifyPlategaButtonVisible(false);
@@ -2640,8 +2716,13 @@ async function showSuccessScreen(data) {
     }
     const wasGift = (result && result.action === 'gift')
         || (!result && currentPaymentData && currentPaymentData.action === 'gift');
+    const wasDevice = (result?.action || currentPaymentData?.action) === 'device_topup';
 
-    if (wasGift) {
+    if (wasDevice) {
+        _setSuccessText('Лимит устройств увеличен', 'Новый лимит и срок докупки указаны в карточке ключа.');
+        _setSuccessKeyCardVisible(false);
+        methodsCache = null;
+    } else if (wasGift) {
         if (result) {
             _renderSuccessGift(result, paymentId);
         } else {
@@ -2661,6 +2742,7 @@ async function showSuccessScreen(data) {
 
     // Обновляем UI без перезагрузки страницы
     await refreshAppData();
+    if (wasDevice && typeof window.refreshSiteHomeOverview === 'function') await window.refreshSiteHomeOverview();
     if (wasGift && typeof loadUserGifts === 'function') {
         try { await loadUserGifts(); } catch (e) { console.error(e); }
     }
@@ -2734,7 +2816,8 @@ function restorePendingPayment() {
             return false;
         }
 
-        if (String(data.planId) === String(currentPaymentData.planId)) {
+        if (String(data.planId) === String(currentPaymentData.planId)
+            && (data.packageKey || null) === currentPaymentData.packageKey) {
             // Critical check: if no paymentId, this record is invalid for success tracking
             if (!data.paymentId) {
                 console.warn("Restored payment has no ID, cleaning up");
@@ -2755,7 +2838,7 @@ function restorePendingPayment() {
 
             changePaymentStep('waiting');
             _preparePlategaVerify(data.methodId, data.paymentId);
-            startStatusPolling(data.paymentId);
+            startOrderPolling(data.paymentId);
             return true;
         }
     } catch (e) { console.error(e); }
@@ -2818,7 +2901,9 @@ function cancelPayment() {
     localStorage.removeItem('pendingPayment');
     activePaymentUrl = null;
     methodsCache = null;
-    if (currentPaymentData) {
+    if (currentPaymentData?.pkg) {
+        openPackageTopup(currentPaymentData.keyId, currentPaymentData.action);
+    } else if (currentPaymentData) {
         openPaymentModal(
             currentPaymentData.planId,
             currentPaymentData.hostName,
@@ -4708,6 +4793,15 @@ async function syncKeysLiveState(force) {
                 if (!k || typeof k !== 'object') return;
                 _applyAutoRenewState(k.key_id, k.auto_renew === true);
                 _applyKeyHwidInfo(k.key_id, k.hwid_info);
+                const id = parseInt(k.key_id, 10);
+                document.querySelectorAll(`[data-key-action="device-topup"][data-key-id="${id}"]`).forEach((btn) => {
+                    btn.classList.toggle('hidden', !k.show_device_topup);
+                });
+                document.querySelectorAll(`[data-key-device-extra="${id}"]`).forEach((el) => {
+                    el.textContent = k.device_extra_info || '';
+                    el.classList.toggle('hidden', !k.device_extra_info);
+                    _remeasureExpandedKeyCard(el);
+                });
             });
         } catch (e) {
             console.error('Keys live state error:', e);

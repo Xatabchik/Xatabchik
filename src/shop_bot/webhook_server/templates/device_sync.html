@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Лимиты устройств · {{ host_name }}{% endblock %}
+{% block content %}
+<div class="page-header mb-3">
+  <a href="{{ url_for('settings_page', tab='hosts') }}" class="text-secondary">← К настройкам хостов</a>
+  <h1 class="page-title mt-2">Лимиты устройств · {{ host_name }}</h1>
+</div>
+<div class="card">
+  <div class="card-body">
+    <p>Здесь только действующие ключи с лимитом от хоста. Пробные, подарочные, ожидающие сверки и ключи с собственным лимитом тарифа пропускаются.</p>
+    <p class="text-secondary mb-0">Новый лимит включает оплаченные места. Срок, трафик и список зарегистрированных устройств не меняются.</p>
+  </div>
+  {% if rows %}
+  {% set changes = rows | selectattr('token', 'defined') | list %}
+  <form method="post" action="{{ url_for('sync_host_devices', host_name=host_name, page=page) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr>
+          <th>{% if changes %}<input type="checkbox" class="form-check-input" id="select-page" aria-label="Выбрать все изменения на странице" title="Выбрать все изменения на странице">{% endif %}</th>
+          <th>Ключ</th><th>Тариф</th><th>На панели</th><th>От хоста</th><th>Докуплено</th><th>Станет</th>
+        </tr></thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <td>{% if row.token %}<input type="checkbox" name="selected" class="form-check-input" value="{{ row.token }}" aria-label="Выбрать ключ №{{ row.key_id }}">{% endif %}</td>
+            <td>#{{ row.key_id }} {{ row.email }}</td>
+            {% if row.error %}
+              <td colspan="5" class="text-warning">Не удалось проверить лимит на панели</td>
+            {% else %}
+              <td>{{ row.plan_name }}</td>
+              <td>{{ row.actual or 'Безлимит' }}</td>
+              <td>{{ row.base }}</td>
+              <td>{{ row.extra }}</td>
+              <td>{% if row.token %}<strong>{{ row.target }}</strong>{% else %}Без изменений{% endif %}</td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if changes %}
+    <div class="card-body">
+      <p class="text-warning">При замене безлимита или снижении квоты подключение новых устройств может стать недоступным.</p>
+      <label class="form-check">
+        <input type="checkbox" class="form-check-input" required name="confirm" value="1">
+        <span class="form-check-label">Подтверждаю изменение лимитов выбранных ключей на панели</span>
+      </label>
+      <button class="btn btn-primary" type="submit">Применить к выбранным ключам</button>
+    </div>
+    <script>
+      document.getElementById('select-page').addEventListener('change', function () {
+        this.form.querySelectorAll('input[name="selected"]').forEach(input => { input.checked = this.checked; });
+      });
+    </script>
+    {% endif %}
+  </form>
+  {% else %}
+  <div class="card-body text-secondary">На этой странице нет подходящих ключей.</div>
+  {% endif %}
+  <div class="card-footer d-flex align-items-center gap-3">
+    {% if page > 1 %}<a href="{{ url_for('sync_host_devices', host_name=host_name, page=page-1) }}">Назад</a>{% endif %}
+    <span>Страница {{ page }}</span>
+    {% if has_next %}<a href="{{ url_for('sync_host_devices', host_name=host_name, page=page+1) }}">Далее</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

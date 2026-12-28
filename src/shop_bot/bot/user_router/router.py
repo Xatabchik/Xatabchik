@@ -12,6 +12,7 @@ from .onboarding import register_onboarding
 from .profile_gifts import register_profile_gifts
 from .traffic_topup import register_traffic_topup
 from .lte_topup import register_lte_topup
+from .device_topup import register_device_topup
 from .main_reset import register_main_reset
 from .balance_topup import register_balance_topup
 from .providers import register_providers
@@ -40,6 +41,7 @@ def get_user_router() -> Router:
     register_profile_gifts(user_router)
     register_traffic_topup(user_router)
     register_lte_topup(user_router)
+    register_device_topup(user_router)
     register_main_reset(user_router)
     register_balance_topup(user_router)
     register_providers(user_router)

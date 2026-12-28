@@ -11,7 +11,7 @@ from aiogram import Bot
 
 from shop_bot.bot_controller import BotController
 from shop_bot.data_manager import remnawave_repository as rw_repo
-from shop_bot.data_manager import database
+from shop_bot.data_manager import database, device_quota
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import backup_manager
 from shop_bot.data_manager import auto_renew_ledger
@@ -1907,6 +1907,12 @@ async def periodic_subscription_check(bot_controller: BotController):
         try:
             await _maybe_sync_keys_with_panels()
             _early_bot = bot_controller.get_bot_instance() if bot_controller.get_status().get("is_running") else None
+            # Докупки истекают по своей оплаченной дате, независимо от продления
+            # самого ключа (в том числе автоматического) и ежемесячного сброса LTE.
+            try:
+                await device_quota.reconcile(_early_bot)
+            except Exception:
+                logger.exception("Не удалось сверить квоты устройств")
             await _maybe_enforce_dual_traffic_limits(_early_bot)
             _maybe_purge_closed_ticket_media()
             _maybe_auto_close_idle_tickets()

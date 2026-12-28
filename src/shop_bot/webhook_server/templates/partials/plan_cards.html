@@ -1,0 +1,149 @@
+{% import 'partials/device_settings.html' as devices with context %}
+
+{% macro price(value) -%}
+  {{ ('%.2f'|format(value)).removesuffix('.00') }}
+{%- endmacro %}
+
+{% macro list_plans(host, label) %}
+  <div class="hc-bar">
+    <h4>Тарифы <span class="hc-count">{{ host.plans|length }}</span></h4>
+    <button type="button" class="btn btn-primary" data-open="new"><i class="ti ti-plus"></i> Добавить тариф</button>
+  </div>
+  <div class="hc-plans">
+    {% for plan in host.plans %}
+      {% set lte = plan.effective_lte_limit_bytes / 1073741824 %}
+      <section class="hc-plan">
+        <div class="hc-bar">
+          <strong>{{ plan.plan_name }}</strong>
+          <span class="hc-status {{ 'is-active' if plan.is_active else '' }}">{{ 'Активен' if plan.is_active else 'Скрыт' }}</span>
+        </div>
+        <div class="hc-price">
+          <b>{{ price(plan.price) }} ₽</b>
+          <span>за {{ (plan.duration_days ~ ' дн.') if plan.duration_days else (plan.months ~ ' мес.') }}</span>
+        </div>
+        <dl class="hc-limits">
+          <div><dt><i class="ti ti-devices"></i> Устройства</dt><dd>{{ plan.hwid_device_limit or '∞' }} устр.{{ ' (хост)' if plan.inherit_hwid_limit else '' }}</dd></div>
+          <div><dt><i class="ti ti-arrows-transfer-down"></i> Трафик</dt><dd>{{ '%g'|format(plan.traffic_limit_bytes / 1073741824) ~ ' ГБ' if plan.traffic_limit_bytes else 'Безлимит' }}</dd></div>
+          <div><dt><i class="ti ti-bolt"></i> {{ label }}</dt><dd>{{ '%g'|format(lte) ~ ' ГБ' if lte else 'Нет' }}{{ ' (хост)' if lte and not plan.lte_limit_bytes else '' }}</dd></div>
+          {% if plan.main_reset_price_rub %}
+            <div><dt><i class="ti ti-refresh"></i> Сброс</dt><dd>{{ plan.main_reset_price_rub }} ₽</dd></div>
+          {% endif %}
+        </dl>
+        <div class="hc-buttons">
+          <button type="button" data-open="edit-{{ plan.plan_id }}" class="btn btn-outline-secondary" aria-label="Изменить тариф {{ plan.plan_name }}">
+            <i class="ti ti-pencil"></i> Изменить
+          </button>
+          <button type="button" data-open="packages-{{ plan.plan_id }}" class="btn btn-outline-secondary" aria-label="Пакеты тарифа {{ plan.plan_name }}">
+            <i class="ti ti-package"></i> Пакеты
+          </button>
+        </div>
+      </section>
+    {% else %}
+      <p class="hc-hint">Здесь пока нет тарифов. Добавьте первый тариф и укажите срок и цену.</p>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
+{% macro editor_title(plan, packages=false) %}
+  <div class="hc-bar">
+    <button type="button" data-open="plans" class="hc-link"><i class="ti ti-arrow-left"></i> К тарифам</button>
+    {% if plan %}
+      <button type="button" class="hc-link" data-open="{{ 'edit' if packages else 'packages' }}-{{ plan.plan_id }}">
+        {{ 'Условия тарифа' if packages else 'Пакеты докупки' }} <i class="ti ti-arrow-right"></i>
+      </button>
+    {% endif %}
+  </div>
+  <h3>{{ ('Пакеты · ' if packages else '') ~ plan.plan_name if plan else 'Новый тариф' }}</h3>
+{% endmacro %}
+
+{% macro editor(host, label, host_gb, plan=none) %}
+  <div class="hc-body" data-pane="{{ 'edit-' ~ plan.plan_id if plan else 'new' }}" hidden>
+    {{ editor_title(plan) }}
+    <form method="post" action="{{ url_for('update_plan_route', plan_id=plan.plan_id) if plan else url_for('add_plan_route') }}"
+          {% if not plan %}data-create-plan{% endif %}>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if not plan %}<input type="hidden" name="host_name" value="{{ host.host_name }}">{% endif %}
+      <div class="hc-fields">
+        <label>Название
+          <input type="text" class="form-control" name="plan_name" value="{{ plan.plan_name if plan else '' }}" placeholder="Например, 3 месяца" required>
+        </label>
+        {% if plan and plan.duration_days %}
+          <label>Срок, дней
+            <input type="number" min="1" class="form-control" name="duration_days" value="{{ plan.duration_days }}" required>
+          </label>
+        {% else %}
+          <label>Срок, месяцев
+            <input type="number" min="1" class="form-control" name="months" value="{{ plan.months if plan else 1 }}" required>
+          </label>
+        {% endif %}
+        <label>Цена за весь срок, ₽
+          <input type="number" min="0" step="0.01" class="form-control" name="price" value="{{ price(plan.price) if plan else '' }}" required>
+        </label>
+      </div>
+      <div class="hc-block">
+        <h4>Устройства</h4>
+        <div class="hc-fields">{{ devices.plan_fields(host, plan) }}</div>
+      </div>
+      <div class="hc-block">
+        <h4>Трафик</h4>
+        <div class="hc-fields">
+          <label>Основной лимит, ГБ
+            <input type="number" min="0" step="any" class="form-control" name="traffic_limit_gb"
+                   value="{{ plan.traffic_limit_bytes / 1073741824 if plan and plan.traffic_limit_bytes else '' }}" placeholder="0 = безлимит">
+          </label>
+          <label>{{ label }}, ГБ
+            <input type="number" min="0" step="any" class="form-control" name="lte_limit_gb"
+                   value="{{ plan.lte_limit_bytes / 1073741824 if plan and plan.lte_limit_bytes else '' }}"
+                   placeholder="{{ 'наследуется от хоста: ' ~ host_gb|round(2) ~ ' ГБ' if host_gb else 'Не задан' }}">
+          </label>
+          <label>Цена сброса, ₽
+            <input type="number" min="0" step="0.01" class="form-control" name="main_reset_price_rub"
+                   value="{{ plan.main_reset_price_rub if plan and plan.main_reset_price_rub else '' }}" placeholder="0 = выключен">
+          </label>
+        </div>
+        <p class="hc-hint">Пустое поле «{{ label }}» или 0 — лимит хоста: {{ '%g'|format(host_gb) ~ ' ГБ' if host_gb else 'не задан' }}.</p>
+      </div>
+      <div class="hc-buttons hc-save">
+        <button type="submit" class="btn btn-primary">{{ 'Сохранить тариф' if plan else 'Создать тариф' }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-open="plans" data-cancel>Отмена</button>
+      </div>
+    </form>
+    {% if plan %}
+      <div class="hc-bar hc-block">
+        <form action="{{ url_for('toggle_plan_route', plan_id=plan.plan_id) }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-outline-secondary">{{ 'Скрыть тариф' if plan.is_active else 'Показать тариф' }}</button>
+        </form>
+        <form action="{{ url_for('delete_plan_route', plan_id=plan.plan_id) }}" method="post"
+              data-confirm="Удалить тариф «{{ plan.plan_name }}» и его пакеты?" data-delete-plan>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-outline-danger"><i class="ti ti-trash"></i> Удалить тариф</button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+  {% if plan %}
+    <div class="hc-body" data-pane="packages-{{ plan.plan_id }}" hidden>
+      {{ editor_title(plan, true) }}
+      {{ devices.packages(host, plan) }}
+      <div class="hc-block">
+        <h4>Трафик · {{ 'LTE-пул' if label == 'LTE' else label }}</h4>
+        {% if plan.effective_lte_limit_bytes %}
+          {% if plan.lte_packages_source == 'host' %}
+            <p class="hc-hint">Используются пакеты хоста ({{ plan.effective_lte_packages|length }} шт.).
+              Первый собственный пакет полностью заменит список хоста для этого тарифа.</p>
+          {% elif plan.lte_packages_source == 'plan' %}
+            <p class="hc-hint">Пакеты тарифа (переопределяют хост).</p>
+          {% endif %}
+          {{ devices.package_rows(host, plan, plan.lte_traffic_packages, 'lte') }}
+        {% else %}
+          <p class="hc-hint">Сначала задайте «{{ label }}, ГБ» в условиях тарифа или на хосте.</p>
+        {% endif %}
+      </div>
+      <div class="hc-block">
+        <h4>Трафик · основной пул</h4>
+        {{ devices.package_rows(host, plan, plan.traffic_packages, 'main') }}
+      </div>
+    </div>
+  {% endif %}
+{% endmacro %}

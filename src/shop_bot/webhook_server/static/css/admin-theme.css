@@ -302,7 +302,6 @@ pre,
    ------------------------------------------------------------------------- */
 .card,
 .stat-card,
-.host-card,
 .login-container,
 .monitor-info,
 .server-item,
@@ -1587,8 +1586,6 @@ a:not(.btn):not(.nav-link):not(.dropdown-item):not(.page-link):hover {
 /* Content tiles / settings drawers / host cards */
 .content-tile,
 .settings-tile,
-.host-card,
-.plan-card,
 .module-card {
   background: var(--surface-0) !important;
   border: 1px solid var(--border-1) !important;
