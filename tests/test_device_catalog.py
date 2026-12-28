@@ -106,3 +106,15 @@ def test_reject_invalid_packages(host, devices, price):
     with pytest.raises(ValueError):
         catalog.create_package(host_name=host, devices=devices, price=price)
     assert not catalog.list_packages(host_name=host)
+
+
+def test_device_topup_is_not_a_plan_sale(temp_db):
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        for action in ("purchase", "device_topup"):
+            conn.execute(
+                "INSERT INTO transactions (payment_id, user_id, status, amount_rub, metadata) "
+                "VALUES (?, 5, 'paid', 100, ?)",
+                (action, json.dumps({"action": action, "plan_name": "M"})),
+            )
+    result, = temp_db.get_plans_analytics()
+    assert result["sales"] == 1 and result["revenue"] == 100
