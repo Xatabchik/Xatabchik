@@ -1326,6 +1326,17 @@ async def reset_user_traffic(user_uuid: str) -> bool:
     return True
 
 
+async def update_user_device_limit(host_name: str, user: dict, limit: int) -> None:
+    """Меняем только HWID: не переиздаём подписку и не трогаем пулы/сквады."""
+    identifier = _patch_identifier_for_user(user, "")
+    if not host_name or not any(identifier.values()) or limit < 0:
+        raise RemnawaveAPIError("Не определены пользователь или лимит устройств")
+    await _request_for_host(
+        host_name, "PATCH", "/api/users",
+        json_payload={**identifier, "hwidDeviceLimit": limit},
+    )
+
+
 async def update_user_traffic_limit(user_uuid: str, new_traffic_limit_bytes: int, *, host_name: str | None = None) -> bool:
     """Обновляет лимит трафика (trafficLimitBytes) пользователя в Remnawave."""
     if not user_uuid:
@@ -2621,6 +2632,7 @@ async def create_or_update_key_on_host(
     raise_on_error: bool = False,
     payment_id: str | None = None,
     create_only: bool = False,
+    renewal_key_id: int | None = None,
 ) -> dict | None:
     """Legacy совместимость: создаёт/обновляет пользователя Remnawave и возвращает данные по ключу.
 
@@ -2719,7 +2731,7 @@ async def create_or_update_key_on_host(
             and key_write_guard.get_delta_scope() == "payments"
         )
         # Дельта без замка небезопасна: срок читается и записывается одним шагом под замком.
-        use_lock = delta_on or lock_scope == "all" or (lock_scope == "payments" and bool(pid))
+        use_lock = renewal_key_id is not None or delta_on or lock_scope == "all" or (lock_scope == "payments" and bool(pid))
         write_kwargs = dict(
             host_name=host_name,
             email=email,
@@ -2747,6 +2759,10 @@ async def create_or_update_key_on_host(
         )
         try:
             with key_write_guard.track_inflight():
+                if renewal_key_id is not None and hwid_device_limit:
+                    # Считать после захвата замка: пока ждали, могла пройти докупка.
+                    from shop_bot.data_manager import device_quota
+                    write_kwargs["hwid_device_limit"] += device_quota.extra_devices(renewal_key_id)
                 return await _write_key_on_host(**write_kwargs)
         finally:
             # Синхронно: при отмене задачи await в finally снова бросил бы CancelledError.

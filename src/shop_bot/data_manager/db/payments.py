@@ -1245,6 +1245,7 @@ _TX_ACTION_LABELS = {
     "top_up": "Пополнение баланса",
     "traffic_gb_topup": "Докупка трафика",
     "lte_gb_topup": "Докупка LTE-пула",
+    "device_topup": "Докупка устройств",
     "main_traffic_reset": "Сброс основного трафика",
 }
 
