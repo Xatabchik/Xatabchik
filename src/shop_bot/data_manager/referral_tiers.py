@@ -103,6 +103,24 @@ def config():
         return _config(conn)
 
 
+def update_legacy(changes: dict[str, str], revision: int) -> bool:
+    """Устаревшие кнопки Telegram не должны менять опубликованную в панели программу."""
+    allowed = {
+        "enable_referrals", "enable_referral_days_bonus", "referral_reward_type",
+        "enable_fixed_referral_bonus", "referral_percentage", "fixed_referral_bonus_amount",
+        "referral_on_start_referrer_amount", "minimum_withdrawal", "referral_discount",
+    }
+    if not changes or not changes.keys() <= allowed:
+        raise ValueError("Неизвестная настройка классической программы.")
+    with _connection(True) as conn:
+        cfg = _config(conn)
+        if cfg["mode"] != "legacy" or cfg["revision"] != revision:
+            return False
+        values = {**changes, "referral_revision": str(revision + 1)}
+        conn.executemany("INSERT OR REPLACE INTO bot_settings(key,value) VALUES (?,?)", values.items())
+        return True
+
+
 def _validated_levels(levels, existing):
     result, seen = [], set()
     for item in levels:

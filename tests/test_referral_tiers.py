@@ -133,6 +133,20 @@ def test_override_config_validation_and_rollback(partner):
     assert partner.get_setting("minimum_withdrawal") == "345"
 
 
+def test_legacy_controls_cannot_override_newer_settings(temp_db):
+    old = tiers.config()
+    change = {"referral_percentage": "11.00"}
+    with pytest.raises(ValueError):
+        tiers.update_legacy({"referral_mode": "tiered"}, old["revision"])
+    assert tiers.update_legacy(change, old["revision"])
+    assert not tiers.update_legacy({"enable_referrals": "false"}, old["revision"])
+    with pytest.raises(ValueError):
+        tiers.save_config(old)
+    tiers.save_config({**tiers.config(), "mode": "tiered"})
+    assert not tiers.update_legacy({"enable_referrals": "false"}, tiers.config()["revision"])
+    assert tiers.config()["enabled"] and tiers.config()["percentage"] == 11
+
+
 def test_no_fixed_or_day_bonus_no_duplicate_on_balance_spend(partner):
     from shop_bot.bot.user_router.referral_bonus import grant_referrer_day_bonus_for_trial
     partner.update_setting("referral_reward_type", "fixed_start_referrer")

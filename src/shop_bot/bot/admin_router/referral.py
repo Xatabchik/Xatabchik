@@ -41,17 +41,6 @@ def _days_enabled() -> bool:
     return (get_setting("enable_referral_days_bonus") or "true").strip().lower() in {"true", "1", "on", "yes"}
 
 
-def _update_legacy(changes: dict[str, str], revision: int) -> bool:
-    """Проверить режим и версию под той же блокировкой записи, что и веб-панель."""
-    with tiers._connection(True) as conn:
-        cfg = tiers._config(conn)
-        if cfg["mode"] != "legacy" or cfg["revision"] != revision:
-            return False
-        values = {**changes, "referral_revision": str(revision + 1)}
-        conn.executemany("INSERT OR REPLACE INTO bot_settings(key,value) VALUES (?,?)", values.items())
-        return True
-
-
 def _settings_menu(cfg: dict):
     status = "🟢 включена" if cfg["enabled"] else "🔴 выключена"
     modes = {"legacy": "Классический", "percent": "Единый процент", "tiered": "По уровням"}
@@ -171,7 +160,7 @@ def register_referral(admin_router: Router) -> None:
                 "referral_reward_type": reward,
                 "enable_fixed_referral_bonus": "true" if reward == "fixed_start_referrer" else "false",
             }
-        ok = await to_thread(_update_legacy, changes, cfg["revision"])
+        ok = await to_thread(tiers.update_legacy, changes, cfg["revision"])
         await callback.answer("Обновлено" if ok else _STALE, show_alert=not ok)
         await _show_menu(callback.message, state, edit=True)
 
@@ -214,7 +203,7 @@ def register_referral(admin_router: Router) -> None:
             changes = {setting: f"{amount:.2f}"}
             if field == "start_bonus":
                 changes["enable_fixed_referral_bonus"] = "true" if amount > 0 else "false"
-            ok = await to_thread(_update_legacy, changes, revision)
+            ok = await to_thread(tiers.update_legacy, changes, revision)
             await message.answer("✅ Настройки обновлены." if ok else _STALE)
             await _show_menu(message, state)
 
