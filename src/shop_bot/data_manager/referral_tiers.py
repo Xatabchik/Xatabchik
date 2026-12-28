@@ -6,7 +6,7 @@ from contextlib import contextmanager, closing
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from . import database, referral_periods
+from . import database, referral_operations, referral_periods
 from .db.referral import credit_reward
 
 
@@ -51,6 +51,7 @@ def initialize(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS referral_settlements (
         payment_id TEXT PRIMARY KEY NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
     referral_periods.initialize(conn)
+    referral_operations.initialize(conn)
 
 
 @contextmanager
@@ -399,8 +400,10 @@ def _page(sql, user_id, page, limit):
 
 
 def history(user_id, page=1, limit=10):
-    return _page("""SELECT amount,base_amount,percentage,level_name,created_at,kind FROM referral_rewards
-        WHERE referrer_id=? ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?""", user_id, page, limit)
+    result = _page(referral_operations.HISTORY_SQL, user_id, page, limit)
+    for item in result["items"]:
+        referral_operations.describe(item)
+    return result
 
 
 def invitees(user_id, page=1, limit=10):

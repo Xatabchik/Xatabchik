@@ -740,6 +740,7 @@ def delete_user_completely(user_id: int) -> bool:
             cursor.execute("DELETE FROM referral_tier_state WHERE user_id=?", (user_id,))
             cursor.execute("DELETE FROM referral_paid_periods WHERE user_id=?", (user_id,))
             cursor.execute("DELETE FROM referral_tier_events WHERE user_id=?", (user_id,))
+            cursor.execute("DELETE FROM referral_balance_changes WHERE user_id=?", (user_id,))
             cursor.execute("UPDATE referral_rewards SET invitee_id=NULL WHERE invitee_id=?", (user_id,))
             # Обнулить ссылки на этого пользователя как реферала
             cursor.execute(

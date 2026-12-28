@@ -6,6 +6,7 @@ import logging
 import sqlite3
 
 from . import database as db
+from . import referral_operations
 from .db.gifts import _transfer_gift
 from .db.users import _register_user
 
@@ -63,6 +64,7 @@ def _credit(cur, uid, rid):
                          referral_balance_all = COALESCE(referral_balance_all, 0) + ?
         WHERE telegram_id = ?
     """, (float(amount), float(amount), rid))
+    referral_operations.record(cur, rid, "start", float(amount))
     return amount
 
 

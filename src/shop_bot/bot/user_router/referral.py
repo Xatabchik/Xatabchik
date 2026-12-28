@@ -1,8 +1,6 @@
 """Реферальная программа: статистика, реквизиты выплат и заявки на вывод.
 """
 
-import uuid
-import json
 from asyncio import to_thread
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -19,13 +17,10 @@ from aiogram import (
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from shop_bot.data_manager import referral_tiers as tiers
+from shop_bot.data_manager import referral_operations, referral_tiers as tiers
 from shop_bot.data_manager.remnawave_repository import (
-    add_to_balance,
     get_setting,
     get_balance,
-    add_to_referral_balance,
-    deduct_from_referral_balance,
     get_referral_balance,
     list_referral_payout_methods,
     add_referral_payout_method,
@@ -33,7 +28,6 @@ from shop_bot.data_manager.remnawave_repository import (
     get_referral_payout_method,
     create_referral_withdrawal_request,
     list_referral_withdrawal_requests,
-    log_transaction,
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
 
@@ -450,34 +444,12 @@ def register_referral(user_router: Router) -> None:
         if amount > current:
             await message.answer(f"На реферальном балансе недостаточно средств. Доступно: {current:.2f} ₽.")
             return
-        if not deduct_from_referral_balance(user_id, amount):
-            await message.answer("❌ Не удалось списать средства с реферального баланса. Попробуйте позже.")
-            return
-        ok = add_to_balance(user_id, amount)
+        ok = await to_thread(
+            referral_operations.transfer_to_main, user_id, amount, message.from_user.username or f"@{user_id}"
+        )
         if not ok:
-            # Откатываем списание, если зачисление не удалось
-            try:
-                add_to_referral_balance(user_id, amount)
-            except Exception:
-                logger.error(f"Не удалось откатить перевод реферального баланса для {user_id} после неудачного зачисления.")
             await message.answer("❌ Не удалось зачислить средства на основной баланс. Попробуйте позже.")
             return
-        try:
-            log_username = message.from_user.username or f"@{user_id}"
-            log_transaction(
-                username=log_username,
-                transaction_id=None,
-                payment_id=str(uuid.uuid4()),
-                user_id=user_id,
-                status='paid',
-                amount_rub=amount,
-                amount_currency=None,
-                currency_name=None,
-                payment_method='ReferralTransfer',
-                metadata=json.dumps({"action": "referral_transfer"})
-            )
-        except Exception as e:
-            logger.warning(f"Не удалось залогировать перевод реферального баланса для {user_id}: {e}")
         try:
             await state.clear()
         except Exception:
