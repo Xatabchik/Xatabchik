@@ -113,7 +113,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "Продлите активный ключ" in cabinet.text
     assert 'class="site-desk-brand"' in cabinet.text
     assert 'class="site-cabinet-top"' in cabinet.text
-    assert "Профиль, баланс и текущая подписка." in cabinet.text
+    assert "Профиль, баланс и ваш ключ." in cabinet.text
+    assert "<span>Ваш ключ</span>" in cabinet.text
+    assert "Текущая подписка" not in cabinet.text
     assert 'id="site-key-search-input"' in cabinet.text
     assert 'id="user-profile-card-container"' in cabinet.text
     assert 'id="home-balance"' in cabinet.text
@@ -236,6 +238,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="contest-page"' in mini_page.text
     assert "/static/js/site-cabinet.js" in mini_page.text
     assert "miniapp-cabinet" in mini_page.text
+    assert "<span>Ваш ключ</span>" in mini_page.text
+    assert "Текущая подписка" not in mini_page.text
     assert mini_cabinet.get("/api/site/notifications").status_code == 200
     assert mini_cabinet.get("/api/site/settings").status_code == 200
     assert mini_cabinet.get("/api/site/contest").status_code == 200

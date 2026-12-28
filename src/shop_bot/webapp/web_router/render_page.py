@@ -169,7 +169,7 @@ def _inject_website_cabinet(content: str, *, miniapp: bool = False) -> str:
         "home-page",
         """
         <section class="site-desk-heading">
-            <div><h1>Главная</h1><span>Профиль, баланс и текущая подписка.</span></div>
+            <div><h1>Главная</h1><span>Профиль, баланс и ваш ключ.</span></div>
         </section>""",
     )
     content = _inject_desk_heading(
