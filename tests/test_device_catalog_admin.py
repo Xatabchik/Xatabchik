@@ -1,6 +1,8 @@
 """Редактор устройств и учёт оплаченных мест при смене тарифа через веб-панель."""
 import json
+import re
 import sqlite3
+import time
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -121,3 +123,74 @@ def test_key_limits_include_active_extras_once_on_manual_change(admin, temp_db, 
         assert response.get_json()["ok"]
         assert write.await_args.kwargs["hwid_device_limit"] == expected
         assert admin.get(f"{path}/details").get_json()["key"]["hwid_device_limit"] == expected
+
+
+def test_sync_host_preview_and_confirm_only_selected_inherited_keys(admin, temp_db, monkeypatch):
+    from shop_bot.modules import remnawave_api as api
+    from shop_bot.data_manager import device_quota
+
+    host = "Хост A"
+    for name, limit in (("Месяц", None), ("Безлимит", 0), ("Свой", 4)):
+        temp_db.create_plan(host, name, 1, 200, hwid_device_limit=limit)
+    inherited, unlimited, own = temp_db.get_all_plans()
+    ids = {}
+    for ref, plan in enumerate((inherited, inherited, unlimited, own, inherited, inherited, inherited,
+                                inherited, inherited, inherited), start=1):
+        ids[ref] = temp_db.add_new_key(
+            5, host if ref != 9 else "Хост Б", str(ref), f"{ref}@example.org",
+            int(time.time() + (-86400 if ref == 6 else 86400)) * 1000,
+            description=json.dumps({"plan_id": plan["plan_id"]}), tag="trial" if ref == 5 else "paid",
+        )
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        for ref, status in ((2, "active"), (7, "pending")):
+            conn.execute("""
+                INSERT INTO key_device_addons (payment_id, key_id, user_id, devices, expires_at, target,
+                                                state, metadata, created_at)
+                VALUES (?, ?, 5, 1, unixepoch('now', '+1 day'), 2, ?, '{}', unixepoch())
+            """, (status, ids[ref], status))
+
+    panel = {ref: {"id": ref, "hwidDeviceLimit": 1 if ref == 8 else 0} for ref in range(1, 11)}
+
+    async def read(ref, **kw):
+        if ref == "10":
+            raise TimeoutError()
+        return panel[int(ref)]
+
+    async def write(host_name, method, path, *, json_payload):
+        assert (host_name, method, path) == (host, "PATCH", "/api/users")
+        assert set(json_payload) == {"id", "hwidDeviceLimit"}
+        panel[json_payload["id"]].update(json_payload)
+
+    monkeypatch.setattr(api, "lookup_panel_user", AsyncMock(side_effect=read))
+    monkeypatch.setattr(api, "_request_for_host", AsyncMock(side_effect=write))
+    admin.post("/admin/host-devices", data=dict(host_name=host, hwid_default_limit=1,
+                                                device_topup_enabled=1, device_max_total=3))
+    catalog.create_package(host_name=host, devices=1, price=120)
+    route = "/admin/host-devices/sync"
+    query = {"host_name": host}
+    html = admin.get(route, query_string=query).get_data(as_text=True)
+    assert "Не удалось проверить лимит" in html and "Без изменений" in html
+    assert {call.args[0] for call in api.lookup_panel_user.await_args_list} == {"1", "2", "8", "10"}
+    tokens = {int(key): token for token, key in re.findall(
+        r'name="selected"[^>]*value="([^"]+)" aria-label="Выбрать ключ №(\d+)"', html)}
+    assert set(tokens) == {ids[1], ids[2]}
+    first, second = tokens[ids[1]], tokens[ids[2]]
+    admin.post(route, query_string=query, data=dict(selected=first))
+    admin.post(route, query_string=query, data=dict(selected=first + "x", confirm=1))
+    api._request_for_host.assert_not_awaited()
+    admin.post(route, query_string=query, data=dict(selected=second, confirm=1))
+    assert panel[2]["hwidDeviceLimit"] == 2 and panel[1]["hwidDeviceLimit"] == 0
+    admin.post(route, query_string=query, data=dict(selected=[first, second], confirm=1))
+    assert panel[1]["hwidDeviceLimit"] == 1 and api._request_for_host.await_count == 2
+    assert device_quota.card(temp_db.get_key_by_id(ids[1]))["packages"][0]["devices"] == 1
+    # Ни изменение панели, ни новый лимит хоста не применяются по старому подтверждению.
+    panel[1]["hwidDeviceLimit"] = 5
+    admin.post(route, query_string=query, data=dict(selected=first, confirm=1))
+    panel[1]["hwidDeviceLimit"] = 0
+    catalog.set_host_settings(host, default_limit=3)
+    admin.post(route, query_string=query, data=dict(selected=first, confirm=1))
+    assert api._request_for_host.await_count == 2
+    with admin.session_transaction() as session:
+        session.clear()
+    assert admin.get(route, query_string=query).location.endswith("/login")
+    assert admin.post(route, query_string=query, data=dict(selected=first, confirm=1)).location.endswith("/login")

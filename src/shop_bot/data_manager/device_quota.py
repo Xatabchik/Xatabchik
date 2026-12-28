@@ -73,6 +73,19 @@ def _plan(key: dict) -> dict:
     return plan
 
 
+def _eligible(key: dict, plan: dict, now: int) -> bool:
+    return bool(
+        plan.get("is_active") and _expiry(key) > now and key.get("remnawave_user_uuid")
+        and not key.get("missing_from_server_at") and not database.key_is_unbilled_trial_or_gift(key)
+    )
+
+
+def _pending(key_id: int) -> bool:
+    with sqlite3.connect(database.DB_FILE) as conn:
+        return conn.execute("SELECT 1 FROM key_device_addons WHERE key_id=? AND state='pending'",
+                            (key_id,)).fetchone() is not None
+
+
 def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
     from shop_bot.data_manager import device_catalog
 
@@ -83,19 +96,14 @@ def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
     result = dict(base=base, extra=extra, total=total, until=display_expiry(until) if until else "", packages=[])
     if until != last:
         result["multiple_expiries"] = True
-    expiry = _expiry(key)
-    if (not base or expiry <= now or not plan.get("is_active") or not key.get("remnawave_user_uuid")
-            or key.get("missing_from_server_at") or database.key_is_unbilled_trial_or_gift(key)):
+    if not base or not _eligible(key, plan, now):
         return result
     maximum, packages = device_catalog.offers(plan)
-    if not packages:
-        return result
     # Закрываем повторную покупку ещё до списания, пока неясен результат PATCH.
     # apply_payment повторяет эту проверку под блокировкой ключа.
-    with sqlite3.connect(database.DB_FILE) as conn:
-        if conn.execute("SELECT 1 FROM key_device_addons WHERE key_id=? AND state='pending'",
-                        (key["key_id"],)).fetchone():
-            return result
+    if not packages or _pending(key["key_id"]):
+        return result
+    expiry = _expiry(key)
     # Любая неполная часть суток считается за день. Округляем только итог до копеек.
     days = (expiry - now + 86399) // 86400
     if paid_days is not None:
@@ -168,6 +176,76 @@ async def _panel(key: dict) -> dict:
     if not user or user.get("hwidDeviceLimit") is None:
         raise ValueError("Не удалось подтвердить лимит на панели")
     return user
+
+
+SYNC_PAGE_SIZE = 30
+
+
+def _sync_limits(key: dict, host_name: str) -> dict | None:
+    """Только ключи, наследующие конечный лимит. Не трогаем индивидуальные тарифы."""
+    if key.get("host_name") != host_name:
+        return None
+    plan = _plan(key)
+    now = _now()
+    base = int(plan.get("hwid_device_limit") or 0)
+    if (not plan.get("inherit_hwid_limit") or base <= 0 or not _eligible(key, plan, now)
+            or _pending(key["key_id"])):
+        return None
+    extra = _active(key["key_id"], now)[0]
+    return dict(host=host_name, key_id=key["key_id"], user_id=key["user_id"], email=key["key_email"],
+                ref=key["remnawave_user_uuid"], plan_id=plan["plan_id"], plan_name=plan["plan_name"],
+                base=base, extra=extra, target=base + extra)
+
+
+async def preview_host_limits(host_name: str, page: int) -> tuple[list[dict], bool]:
+    """Ограничиваем число запросов к панели одной страницей, без записи в ключи."""
+    from shop_bot.modules import remnawave_api
+
+    with sqlite3.connect(database.DB_FILE) as conn:
+        ids = conn.execute(
+            "SELECT key_id FROM vpn_keys WHERE host_name=? ORDER BY key_id DESC LIMIT ? OFFSET ?",
+            (host_name, SYNC_PAGE_SIZE + 1, (page - 1) * SYNC_PAGE_SIZE),
+        ).fetchall()
+
+    async def inspect(key_id):
+        key = database.get_key_by_id(key_id)
+        row = _sync_limits(key, host_name) if key else None
+        if row:
+            row["actual"] = int((await _panel(key))["hwidDeviceLimit"])
+        return row
+
+    batch = ids[:SYNC_PAGE_SIZE]
+    results = await remnawave_api.gather_limited(inspect(key_id) for key_id, in batch)
+    rows = []
+    for (key_id,), result in zip(batch, results):
+        if isinstance(result, BaseException):
+            rows.append(dict(key_id=key_id, error=True))
+        elif result:
+            rows.append(result)
+    return rows, len(ids) > SYNC_PAGE_SIZE
+
+
+async def sync_host_limits(rows: list[dict]) -> dict[str, list[int]]:
+    """Применить только подтверждённые изменения, проверив снимок под замком ключа."""
+    from shop_bot.modules import remnawave_api
+
+    async def sync(row):
+        async with _locked_key(row["key_id"]) as key:
+            panel = await _panel(key)
+            actual = int(panel["hwidDeviceLimit"])
+            current = _sync_limits(key, row["host"])
+            if not current or actual == current["target"] or {**current, "actual": actual} != row:
+                return "skipped"
+            await remnawave_api.update_user_device_limit(key["host_name"], panel, current["target"])
+            return "updated"
+
+    summary = {"updated": [], "skipped": [], "failed": []}
+    for row, result in zip(rows, await remnawave_api.gather_limited(sync(row) for row in rows)):
+        if isinstance(result, BaseException):
+            logger.warning("Ошибка синхронизации квоты ключа %s: %s", row["key_id"], result)
+            result = "failed"
+        summary[result].append(row["key_id"])
+    return summary
 
 
 def _finish(meta: dict, target: int) -> None:
