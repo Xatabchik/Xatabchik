@@ -40,7 +40,7 @@ def send(temp_db):
 
     bot = Bot(token=FAKE_BOT_TOKEN, session=AsyncMock(side_effect=record))
 
-    def dispatch(callback=None, *, text=None, uid=UID, group=False):
+    def dispatch(callback=None, *, text=None, uid=UID, group=False, edited=False):
         requests.clear()
         sender = User(id=uid, first_name="Test", is_bot=False)
         msg = Message(
@@ -53,6 +53,8 @@ def send(temp_db):
         else:
             update = Update(update_id=1, message=msg)
         asyncio.run(dp.feed_update(bot, update))
+        if edited:
+            return next(r for r in reversed(requests) if isinstance(r, EditMessageText))
         return next(r for r in reversed(requests) if isinstance(r, (EditMessageText, SendMessage, AnswerCallbackQuery)))
 
     return dispatch
@@ -144,7 +146,8 @@ def test_history_shows_confirmed_payout_and_transfer(send, temp_db):
     assert "Перевод на основной баланс" in text and "-25.00 ₽" in text
     assert f"Вывод · СБП · №{wid}" in text and "Выплачено" in text
     assert text.count("-100.00 ₽") == 1 and "79001234567" not in text
-    assert "Запросы на вывод" in send("referral_withdraw_requests").text
+    requests = send("referral_withdraw_requests", edited=True).text
+    assert "Запросы на вывод" in requests and f"№{wid}" in requests and "Выплачено" in requests
 
 
 def test_disabled_program_keeps_only_earned_funds_access(send, temp_db):
