@@ -11,6 +11,7 @@
 
 <form method="post" action="{{ url_for('referral_program_settings_route') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="referral_revision" value="{{ settings.get('referral_revision', '0') }}" />
 
   <div class="card mb-3">
     <div class="card-header"><h3 class="card-title"><i class="ti ti-gift me-2"></i>Условия программы</h3></div>

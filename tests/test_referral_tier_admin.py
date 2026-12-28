@@ -159,6 +159,29 @@ def test_ledger_and_analytics_use_moscow_days_and_handle_legacy_rewards(client, 
     assert "100.00 ₽" in page.text and "87.50 ₽" in page.text and "@partner" in page.text
 
 
+def test_legacy_panel_and_telegram_reject_each_others_stale_edits(client, temp_db):
+    from shop_bot.data_manager import referral_tiers as tiers
+
+    token = _admin(client)
+    revision = tiers.config()["revision"]
+    for path in ("/settings", f"{ROOT}/settings"):
+        assert f'name="referral_revision" value="{revision}"' in client.get(path).text
+    payload = {"csrf_token": token, "referral_revision": revision, "fixed_referral_bonus_amount": "23"}
+    assert client.post(f"{ROOT}/settings", data=payload).status_code == 302
+    assert temp_db.get_setting("fixed_referral_bonus_amount") == "23"
+    assert not tiers.update_legacy({"fixed_referral_bonus_amount": "55"}, revision)
+    assert tiers.update_legacy({"fixed_referral_bonus_amount": "45"}, revision + 1)
+    client.post(f"{ROOT}/settings", data={**payload, "minimum_withdrawal": "1"})
+    assert temp_db.get_setting("fixed_referral_bonus_amount") == "45"
+    assert temp_db.get_setting("minimum_withdrawal") != "1"
+    current = tiers.config()["revision"]
+    temp_db.update_setting("enable_referral_days_bonus", "true")
+    client.post("/settings", data={"csrf_token": token, "referral_revision": current,
+                                  "enable_referral_days_bonus": "off"})
+    assert temp_db.get_setting("enable_referral_days_bonus") == "false"
+    assert not tiers.update_legacy({"enable_referral_days_bonus": "true"}, current)
+
+
 def test_old_pages_and_settings_do_not_overwrite_tiered_mode(client, temp_db):
     from shop_bot.data_manager import referral_tiers as tiers
 
