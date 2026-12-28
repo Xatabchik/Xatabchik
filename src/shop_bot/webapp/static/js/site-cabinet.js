@@ -259,6 +259,18 @@
         return card;
     }
 
+    function contestTicket(number, winning, stubText) {
+        const ticket = document.createElement('div');
+        ticket.className = winning ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
+        const stub = document.createElement('span');
+        stub.className = 'site-contest-ticket-stub';
+        stub.textContent = stubText || 'Билет';
+        const label = document.createElement('strong');
+        label.textContent = '#' + String(number);
+        ticket.append(stub, label);
+        return ticket;
+    }
+
     function contestLine(card, text) {
         if (!text) return;
         const line = document.createElement('p');
@@ -307,15 +319,14 @@
 
         const tickets = contestCard('Мои билеты');
         const numbers = contest.tickets || [];
+        const winnerSet = new Set((contest.winners || []).map((ticket) => String(ticket)));
         if (!numbers.length) {
             contestLine(tickets, 'Билетов пока нет.');
         } else {
             const row = document.createElement('div');
             row.className = 'site-contest-tickets';
             numbers.forEach((number) => {
-                const chip = document.createElement('span');
-                chip.textContent = '#' + String(number);
-                row.append(chip);
+                row.append(contestTicket(number, winnerSet.has(String(number))));
             });
             tickets.append(row);
         }
@@ -345,9 +356,12 @@
             if (!winners.length) {
                 contestLine(results, 'Розыгрыш завершён. Билетов для выбора победителя не было.');
             } else {
+                const row = document.createElement('div');
+                row.className = 'site-contest-tickets';
                 winners.forEach((ticket, index) => {
-                    contestLine(results, String(index + 1) + '-е место — #' + String(ticket));
+                    row.append(contestTicket(ticket, true, String(index + 1) + ' место'));
                 });
+                results.append(row);
             }
             body.append(results);
         }
@@ -618,6 +632,8 @@
             actions.id = 'site-home-actions';
             purchaseBtn.before(actions);
             actions.append(purchaseBtn, renewBtn);
+            const contestTicketLink = document.getElementById('site-home-contest-ticket');
+            if (contestTicketLink) actions.append(contestTicketLink);
         }
         const homeOverview = document.getElementById('site-home-overview');
         if (homeOverview && homeMain) homeMain.append(homeOverview);

@@ -107,6 +107,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="settings-page"' in cabinet.text
     assert 'id="contest-page"' in cabinet.text
     assert 'data-site-hash="contest"' in cabinet.text
+    assert 'id="site-home-contest-ticket"' in cabinet.text
     assert 'id="gifts-page"' not in cabinet.text
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
@@ -151,6 +152,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="site-home-overview"' in cabinet.text
     cabinet_js = site.get("/static/js/site-cabinet.js")
     assert cabinet_js.status_code == 200
+    assert "site-contest-ticket" in cabinet_js.text
     assert "renderHomeOverview" in cabinet_js.text
     assert "function pickHomeKey(" in cabinet_js.text
     assert "function homeKeyCard(" in cabinet_js.text
