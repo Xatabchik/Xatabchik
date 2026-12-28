@@ -608,6 +608,9 @@ def initialize_db():
                 # Auto-renewal
                 "auto_renew_globally_enabled": "false",
                 "auto_renew_hours_before": "24",
+
+                # Hide contest buttons and pages until an admin turns them back on.
+                "contest_ui_hidden": "false",
             }
             run_migration()
             for key, value in default_settings.items():

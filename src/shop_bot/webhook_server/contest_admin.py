@@ -34,6 +34,7 @@ def register_contest_admin(app, login_required, common_data):
                 winners=winners,
                 limits=contests.TEXT_LIMITS,
                 time_input=_time_input,
+                contest_ui_hidden=contests.ui_hidden(),
                 **common_data(),
             )
         )
@@ -71,3 +72,13 @@ def register_contest_admin(app, login_required, common_data):
             else url_for("contests_page", new=1)
         )
         return redirect(target, 303)
+
+    @app.post("/contests/visibility")
+    @login_required
+    def contests_visibility():
+        contests.set_ui_hidden(request.form.get("hidden") == "1")
+        if contests.ui_hidden():
+            flash("Кнопки и страницы конкурса скрыты в кабинете и боте.", "success")
+        else:
+            flash("Кнопки и страницы конкурса снова видны в кабинете и боте.", "success")
+        return redirect(url_for("contests_page"), 303)

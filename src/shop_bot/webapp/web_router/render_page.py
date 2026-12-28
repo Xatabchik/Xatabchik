@@ -36,6 +36,7 @@ from pathlib import Path
 import asyncio
 import traceback
 from shop_bot.modules import remnawave_api
+from shop_bot import contests
 
 _WEBAPP_DIR = Path(__file__).resolve().parent.parent
 _SITE_SECTIONS = _WEBAPP_DIR / "site_templates" / "cabinet_sections.html"
@@ -105,7 +106,30 @@ def _inject_desk_heading(content: str, page_id: str, heading: str) -> str:
     return content[:insert_at] + heading + content[insert_at:]
 
 
+def _without_contest_ui(content: str) -> str:
+    start = content.find("<!-- contest-entry -->")
+    end = content.find("<!-- /contest-entry -->")
+    if start >= 0 and end > start:
+        content = content[:start] + content[end + len("<!-- /contest-entry -->"):]
+    start = content.find("<!-- contest-page -->")
+    end = content.find("<!-- /contest-page -->")
+    if start >= 0 and end > start:
+        content = content[:start] + content[end + len("<!-- /contest-page -->"):]
+    return content
+
+
 def _inject_website_cabinet(content: str) -> str:
+    contest_hidden = contests.ui_hidden()
+    site_nav = _SITE_NAV
+    if contest_hidden:
+        site_nav = site_nav.replace(
+            """        <button type="button" id="nav-contest" class="nav-tab site-desk-nav" data-site-hash="contest">
+            <span class="material-symbols-rounded text-[22px]">confirmation_number</span>
+            <span class="text-[9px] font-bold">Конкурсы</span>
+        </button>
+""",
+            "",
+        )
     content = content.replace(
         "</head>",
         '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
@@ -113,7 +137,11 @@ def _inject_website_cabinet(content: str) -> str:
     )
     content = content.replace(
         'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
-        'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
+        (
+            'class="website-cabinet contest-ui-hidden bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
+            if contest_hidden
+            else 'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
+        ),
         1,
     )
     content = content.replace(
@@ -123,10 +151,12 @@ def _inject_website_cabinet(content: str) -> str:
     )
     content = content.replace(
         "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
-        _SITE_NAV + "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
+        site_nav + "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
         1,
     )
     sections = _SITE_SECTIONS.read_text(encoding="utf-8") if _SITE_SECTIONS.is_file() else ""
+    if contest_hidden:
+        sections = _without_contest_ui(sections)
     content = content.replace("</body>", sections + "\n</body>", 1)
     content = content.replace(
         "</body>",

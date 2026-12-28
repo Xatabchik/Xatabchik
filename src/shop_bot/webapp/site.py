@@ -191,6 +191,8 @@ def site_contest(request: Request, page: int = 0):
     user = _require_authenticated_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
+    if contests.ui_hidden():
+        return {"ok": True, "contest": None, "hidden": True}
     contest, count, page, pages, tickets, winners = contests.public_state(
         int(user["telegram_id"]), page, size=4
     )

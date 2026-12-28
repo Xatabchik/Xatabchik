@@ -145,6 +145,13 @@ def _screen(state, view, requested_page=0, *, now=None):
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _hidden_screen():
+    return (
+        "<b>🎟 Конкурсы</b>\n\nСейчас конкурсов нет.",
+        InlineKeyboardMarkup(inline_keyboard=[[_button("☰ В меню", "back_to_main_menu")]]),
+    )
+
+
 def register_contest(router):
     @router.callback_query(
         F.message.chat.type == "private",
@@ -155,6 +162,16 @@ def register_contest(router):
         view, _, raw_page = suffix.partition(":")
         await callback.answer()
         if view == "noop" or not isinstance(callback.message, Message):
+            return
+        if await asyncio.to_thread(contests.ui_hidden):
+            text, keyboard = _hidden_screen()
+            try:
+                await callback.message.edit_text(
+                    text, reply_markup=keyboard, parse_mode="HTML"
+                )
+            except TelegramBadRequest as exc:
+                if "message is not modified" not in str(exc).lower():
+                    raise
             return
         requested = int(raw_page or 0)
         state = await asyncio.to_thread(
@@ -173,6 +190,9 @@ def register_contest(router):
 
     @router.message(Command("contest"), F.chat.type == "private")
     async def contest_command(message):
-        state = await asyncio.to_thread(contests.public_state, message.from_user.id)
-        text, keyboard = _screen(state, "")
+        if await asyncio.to_thread(contests.ui_hidden):
+            text, keyboard = _hidden_screen()
+        else:
+            state = await asyncio.to_thread(contests.public_state, message.from_user.id)
+            text, keyboard = _screen(state, "")
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")

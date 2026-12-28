@@ -47,6 +47,63 @@ def test_admin_creates_a_draft_with_csrf(temp_db):
         assert tuple(counts) == (0, 0)
 
 
+def test_admin_can_hide_contest_buttons_and_pages(temp_db):
+    from shop_bot.bot.keyboards import create_dynamic_main_menu_keyboard
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    temp_db.create_button_config(
+        "main_menu",
+        "contest",
+        "🎟 Конкурс",
+        callback_data="contest",
+        row_position=20,
+    )
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get("/contests")
+        assert page.status_code == 200
+        assert "Скрыть кнопки и страницы конкурса".encode() in page.data
+        token = (
+            re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
+            .group(1)
+            .decode()
+        )
+        assert client.post("/contests/visibility").status_code == 400
+        response = client.post(
+            "/contests/visibility",
+            data={"csrf_token": token, "hidden": "1"},
+        )
+        assert response.status_code == 303
+        assert contests.ui_hidden() is True
+        hidden_menu = create_dynamic_main_menu_keyboard([], False, False)
+        hidden_callbacks = [
+            button.callback_data
+            for row in hidden_menu.inline_keyboard
+            for button in row
+        ]
+        assert "contest" not in hidden_callbacks
+
+        page = client.get("/contests")
+        token = (
+            re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
+            .group(1)
+            .decode()
+        )
+        response = client.post("/contests/visibility", data={"csrf_token": token})
+        assert response.status_code == 303
+        assert contests.ui_hidden() is False
+        shown_menu = create_dynamic_main_menu_keyboard([], False, False)
+        shown_callbacks = [
+            button.callback_data
+            for row in shown_menu.inline_keyboard
+            for button in row
+        ]
+        assert "contest" in shown_callbacks
+
+
 def test_mini_app_purchase_awards_ticket_after_key_is_saved(temp_db, monkeypatch):
     from test_fulfillment_unreachable_chat import (
         _buy_with_balance,

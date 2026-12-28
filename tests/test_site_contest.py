@@ -129,6 +129,31 @@ def test_site_contest_empty_when_nothing_is_open(temp_db):
     assert site.get("/api/site/contest").json() == {"ok": True, "contest": None}
 
 
+def test_site_contest_hidden_when_admin_turns_it_off(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    _open_contest()
+    contests.set_ui_hidden(True)
+    site = _site()
+    _login(site, OWNER)
+    cabinet = site.get("/cabinet")
+    assert cabinet.status_code == 200
+    assert "contest-ui-hidden" in cabinet.text
+    assert 'id="nav-contest"' not in cabinet.text
+    assert 'id="site-home-contest-ticket"' not in cabinet.text
+    assert 'id="contest-page"' not in cabinet.text
+    assert site.get("/api/site/contest").json() == {
+        "ok": True,
+        "contest": None,
+        "hidden": True,
+    }
+    contests.set_ui_hidden(False)
+    cabinet = site.get("/cabinet")
+    assert 'id="nav-contest"' in cabinet.text
+    assert 'id="site-home-contest-ticket"' in cabinet.text
+    assert 'id="contest-page"' in cabinet.text
+    assert site.get("/api/site/contest").json()["contest"]["title"]
+
+
 def test_site_contest_marks_only_the_signed_in_winner(temp_db):
     insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
     insert_user(temp_db.DB_FILE, telegram_id=OTHER, username="contest-other")

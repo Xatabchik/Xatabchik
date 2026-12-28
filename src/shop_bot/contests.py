@@ -24,6 +24,21 @@ DEFAULTS = {
 }
 TEXT_LIMITS = {"title": 70, "description": 270, "prizes": 330, "help_text": 340}
 MONTHLY_TICKET_DAYS = 30
+UI_HIDDEN_SETTING = "contest_ui_hidden"
+
+
+def ui_hidden() -> bool:
+    value = str(database.get_setting(UI_HIDDEN_SETTING) or "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def set_ui_hidden(hidden: bool) -> None:
+    database.update_setting(UI_HIDDEN_SETTING, "true" if hidden else "false")
+
+
+def is_contest_callback(value) -> bool:
+    text = str(value or "")
+    return text == "contest" or text.startswith("contest:")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS raffle_contests (
     id INTEGER PRIMARY KEY,

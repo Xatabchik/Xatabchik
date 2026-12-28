@@ -93,6 +93,10 @@
             showSitePage('settings');
             return;
         }
+        if (hash === 'contest' && document.body.classList.contains('contest-ui-hidden')) {
+            go('');
+            return;
+        }
         if (SITE_HASHES.includes(hash)) {
             showSitePage(hash);
             return;

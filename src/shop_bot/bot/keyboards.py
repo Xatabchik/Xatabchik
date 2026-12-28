@@ -11,6 +11,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from shop_bot.data_manager.remnawave_repository import get_setting
 from shop_bot.data_manager.database import get_button_configs, resolve_plan_lte_limit_bytes
+from shop_bot import contests
 
 logger = logging.getLogger(__name__)
 
@@ -2390,6 +2391,9 @@ def create_dynamic_keyboard(
 
                 if menu_type == "main_menu" and button_id == "admin" and not is_admin:
 
+                    continue
+
+                if contests.ui_hidden() and contests.is_contest_callback(callback_data):
                     continue
 
 

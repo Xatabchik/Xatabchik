@@ -6,6 +6,21 @@
   <a class="btn btn-primary" href="{{ url_for('contests_page', new=1) }}">Новый конкурс</a>
 </header>
 
+<section class="card mb-3">
+  <div class="card-header"><h2 class="card-title">Показ в кабинете и боте</h2></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('contests_visibility') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
+        <span class="form-check-label">Скрыть кнопки и страницы конкурса</span>
+      </label>
+      <p class="text-secondary">Включайте, когда конкурс не намечается. В кабинете сайта пропадают пункт «Конкурсы» и золотой билет на главной, в боте пропадают кнопки конкурса, а команда <code>/contest</code> больше не открывает раздел. Сама страница конкурсов в админке остаётся.</p>
+      <button class="btn btn-primary" type="submit">Сохранить показ</button>
+    </form>
+  </div>
+</section>
+
 <div class="row g-3 mb-3">
   {% for label,value in [('Выдано билетов', counts[0]), ('Участников', counts[1]), ('Победителей', winners|length)] %}
   <div class="col-4"><div class="card h-100"><div class="card-body">

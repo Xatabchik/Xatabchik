@@ -158,6 +158,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "site-contest-tabs" in cabinet_js.text
     assert "site-contest-pager" in cabinet_js.text
     assert "Следующие билеты" in cabinet_js.text
+    assert "contest-ui-hidden" in cabinet_js.text
+    assert cabinet_js.text.index("hash === 'contest' && document.body.classList.contains('contest-ui-hidden')") < cabinet_js.text.index("if (SITE_HASHES.includes(hash))")
     assert "Как получить билеты" in cabinet_js.text
     assert "contestTabButton('conditions', 'Условия')" in cabinet_js.text
     assert "Не участвует" in cabinet_js.text
