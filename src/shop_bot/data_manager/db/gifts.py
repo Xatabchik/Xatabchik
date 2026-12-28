@@ -221,7 +221,6 @@ def activate_user_gift(
         if not gift:
             return False, None
         
-        gift_id = gift.get("gift_id")
         if gift.get("is_activated"):
             return False, gift  # Already activated
         
@@ -236,11 +235,21 @@ def activate_user_gift(
                 """
                 UPDATE user_gifts
                 SET is_activated = 1, activated_by_user_id = ?, activated_at = ?
-                WHERE gift_code = ? AND is_activated = 0
+                WHERE gift_code = ? AND is_activated = 0 AND key_id IS ?
                 """,
-                (int(activated_by_user_id), _now_str(), gift_code),
+                (int(activated_by_user_id), _now_str(), gift_code, gift.get("key_id")),
             )
             won_race = cur.rowcount > 0
+            if won_race and gift.get("key_id"):
+                # Привязка, номер и активация фиксируются вместе. Не подменяем
+                # email уже выданной на панели подписки локальным адресом.
+                number = _reserve_key_number(cur, activated_by_user_id)
+                cur.execute("""
+                    UPDATE vpn_keys SET user_id = ?, key_number = ?, tag = '', updated_at = ?
+                    WHERE key_id = ? AND user_id = ? AND tag = 'user_gift'
+                """, (activated_by_user_id, number, _now_str(), gift["key_id"], gift["from_user_id"]))
+                if cur.rowcount != 1:
+                    raise ValueError("Gift key missing or owner changed")
             conn.commit()
 
         if not won_race:

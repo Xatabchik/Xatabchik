@@ -1501,6 +1501,16 @@ async def sync_keys_with_panels():
             known_emails.add(email)
         known_refs.update(_key_ref_keys(key))
 
+    # Учитываем также не привязанные локально имена до удаления просроченных
+    # записей. Используем уже загруженный снимок, без новых запросов к панели.
+    database.observe_panel_key_numbers(
+        name
+        for snap in snapshots.values()
+        for user in snap["users"]
+        for name in (_panel_email(user), user.get("username"))
+        if name and name not in known_emails and f"{name}@bot.local" not in known_emails
+    )
+
     now = datetime.now(timezone.utc)
     squad_map = _squad_host_map(squads)
     for panel_key, bucket in panels.items():

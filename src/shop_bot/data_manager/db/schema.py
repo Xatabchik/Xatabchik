@@ -1229,6 +1229,37 @@ def _ensure_vpn_keys_schema(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "vpn_keys", "user_key_name", "TEXT")
 
 
+def _ensure_key_counters(cursor: sqlite3.Cursor) -> None:
+    # У активированного подарка email остаётся тем же, что в Remnawave.
+    _ensure_table_column(cursor, "vpn_keys", "key_number", "INTEGER")
+    if cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vpn_key_counters'"
+    ).fetchone():
+        return
+    # Без FK к users: удаление аккаунта не должно освобождать его номера.
+    cursor.execute("""
+        CREATE TABLE vpn_key_counters (
+            user_id INTEGER PRIMARY KEY CHECK (user_id > 0),
+            last_key_number INTEGER NOT NULL CHECK (last_key_number BETWEEN 0 AND 999999999999)
+        )
+    """)
+    # Если старые ключи удалялись, MAX по оставшимся строкам недостаточен.
+    # AUTOINCREMENT хранит верхнюю границу прежних порядковых выдач даже
+    # после удаления последнего ключа. Новые аккаунты по-прежнему начнут с 1.
+    seq = cursor.execute(
+        "SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence WHERE name='vpn_keys'"
+    ).fetchone()[0]
+    if seq > cursor.execute("SELECT COUNT(*) FROM vpn_keys").fetchone()[0]:
+        cursor.execute("""
+            INSERT INTO vpn_key_counters(user_id, last_key_number)
+            SELECT telegram_id, ? FROM users WHERE telegram_id > 0
+        """, (seq,))
+    names = cursor.connection.execute("SELECT email, key_email FROM vpn_keys")
+    _observe_key_numbers(cursor, (name for row in names for name in row))
+    history = cursor.connection.execute("SELECT lock_key FROM key_extension_applied")
+    _observe_key_numbers(cursor, (row[0].rsplit("|", 1)[-1] for row in history))
+
+
 def _migrate_gift_tags(cursor: sqlite3.Cursor) -> None:
     """Обновить старые теги 'gift' и 'GIFT' на новый стандарт 'user_gift'."""
     try:
@@ -1296,6 +1327,7 @@ def run_migration():
             _ensure_analytics_tables(cursor)
             _ensure_auth_pending_actions_table(cursor)
             _ensure_key_write_tables(cursor)
+            _ensure_key_counters(cursor)
             try:
                 cursor.execute(
                     "UPDATE plans SET traffic_limit_strategy = 'MONTH_ROLLING' "
