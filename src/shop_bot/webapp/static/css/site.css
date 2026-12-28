@@ -2553,7 +2553,6 @@ body.website-cabinet .site-contest-ticket-stub img {
     object-fit: contain;
 }
 
-body.website-cabinet .site-home-contest-ticket-copy,
 body.website-cabinet .site-contest-ticket-copy {
     display: flex;
     flex-direction: column;

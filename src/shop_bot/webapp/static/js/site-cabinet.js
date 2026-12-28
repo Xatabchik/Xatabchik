@@ -265,19 +265,6 @@
         return won.includes(String(number)) ? 'Выиграл' : 'Не участвует';
     }
 
-    function homeContestStatus(contest) {
-        if (!contest || !(contest.ticket_count || 0)) return 'Не участвует';
-        if (contest.status === 'drawn') {
-            return (contest.won_tickets || []).length ? 'Выиграл' : 'Не участвует';
-        }
-        return 'Участвует';
-    }
-
-    function setHomeContestStatus(contest) {
-        const status = document.getElementById('site-home-contest-status');
-        if (status) status.textContent = homeContestStatus(contest);
-    }
-
     function contestTicket(number, statusText, placeText) {
         const ticket = document.createElement('div');
         ticket.className = statusText === 'Выиграл' ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
@@ -409,7 +396,6 @@
             }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error('contest');
-            setHomeContestStatus(data.contest);
             renderContest(data);
         } catch (error) {
             status.textContent = 'Не удалось загрузить конкурс';
@@ -759,11 +745,9 @@
             applySiteHash();
             refreshKeyRules();
             loadNotifications();
-            loadContest(contestPage);
         });
         applySiteHash();
         loadNotifications();
-        loadContest(contestPage);
     }
 
     if (document.readyState === 'loading') {
