@@ -4671,13 +4671,17 @@ def create_webhook_app(bot_controller_instance):
                 flash(message, "danger")
                 return redirect(url_for("settings_page", tab=block or "panel"))
 
-        current_settings = get_all_settings()
+        if request.args.get("tab") == "hosts":
+            return _hosts_page()
+        return _settings_page()
+
+    def _hosts_page():
         try:
             seed_global_remnawave_from_hosts()
-            current_settings = get_all_settings()
         except Exception:
             pass
-        hosts = get_all_hosts()
+        common_data = get_common_template_data()
+        hosts = common_data["hosts"]
         try:
             remnawave_squads = get_remnawave_squads()
         except Exception:
@@ -4750,6 +4754,13 @@ def create_webhook_app(bot_controller_instance):
             except Exception:
                 host['squad_node_overlap'] = []
 
+        return render_template(
+            "hosts.html", settings=get_all_settings(),
+            remnawave_squads=remnawave_squads, **common_data,
+        )
+
+    def _settings_page():
+        current_settings = get_all_settings()
         backups = []
         try:
             from pathlib import Path
@@ -4768,7 +4779,6 @@ def create_webhook_app(bot_controller_instance):
             backups = []
 
         common_data = get_common_template_data()
-        common_data['hosts'] = hosts
         totp_qr_data_uri = ""
         totp_secret_display = ""
         totp_plain = decrypt_managed_bot_token(current_settings.get("panel_totp_secret") or "")
@@ -4793,7 +4803,6 @@ def create_webhook_app(bot_controller_instance):
             settings=current_settings,
             npd=npd_admin_context(),
             backups=backups,
-            remnawave_squads=remnawave_squads,
             totp_qr_data_uri=totp_qr_data_uri,
             totp_secret_display=totp_secret_display,
             **common_data,
