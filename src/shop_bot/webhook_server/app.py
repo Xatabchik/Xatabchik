@@ -20,7 +20,7 @@ from datetime import datetime, timezone, timedelta
 from functools import wraps
 from math import ceil
 from flask import Flask, request, render_template, redirect, url_for, flash, session, current_app, jsonify, send_file, Response, abort
-from flask_wtf.csrf import CSRFProtect, generate_csrf
+from flask_wtf.csrf import CSRFError, CSRFProtect, generate_csrf
 import secrets
 import urllib.error
 import urllib.parse
@@ -360,131 +360,205 @@ def _send_bot_message_now(user_id: int, text: str) -> bool:
 
 
 
-ALL_SETTINGS_KEYS = [
-    "panel_login",
-    "panel_password",
-    "panel_totp_enabled",
-    "panel_totp_secret",
-    "about_text",
-    "terms_url",
-    "privacy_url",
-    "support_user",
-    "support_text",
-    "channel_url",
-    "channel_link",
-    "chat_link",
-    "telegram_bot_token",
-    "telegram_bot_username",
-    "admin_telegram_id",
-    "auto_start_main_bot",
-    "auto_start_support_bot",
-    "yookassa_shop_id",
-    "yookassa_secret_key",
-    "sbp_enabled",
-    "receipt_email",
-    "cryptobot_token",
-    "heleket_merchant_id",
-    "heleket_api_key",
-    "platega_base_url",
-    "platega_merchant_id",
-    "platega_secret",
-    "platega_active_methods",
-    "rollypay_api_key",
-    "rollypay_terminal_id",
-    "rollypay_signing_secret",
-    "rollypay_payment_method",
-    "domain",
-    "ton_wallet_address",
-    "tonapi_key",
-    "force_subscription",
-    "trial_enabled",
-    "trial_duration_days",
-    "trial_traffic_limit_gb",
-    "trial_device_limit",
-    "trial_default_host",
-    "support_forum_chat_id",
-    "ticket_auto_close_days",
-    "support_bot_token",
-    "support_bot_username",
-    "panel_brand_title",
-    "main_menu_text",
-    "main_menu_promo_text",
-    "howto_intro_text",
-    "howto_android_text",
-    "howto_ios_text",
-    "howto_windows_text",
-    "howto_linux_text",
-    "btn_trial_text",
-    "btn_profile_text",
-    "btn_my_keys_text",
-    "btn_buy_key_text",
-    "btn_topup_text",
-    "btn_referral_text",
-    "referral_share_text",
-    "gift_share_text",
-    "btn_support_text",
-    "btn_about_text",
-    "btn_howto_text",
-    "btn_admin_text",
-    "btn_back_to_menu_text",
-    "backup_interval_days",
-    "monitoring_enabled",
-    "monitoring_interval_sec",
-    "monitoring_cpu_threshold",
-    "monitoring_mem_threshold",
-    "monitoring_disk_threshold",
-    "monitoring_alert_cooldown_sec",
-    "yoomoney_enabled",
-    "yoomoney_wallet",
-    "yoomoney_secret",
+# Only directly writable settings belong here. The TOTP secret is generated
+# server-side and the logo URL is derived from the uploaded file.
+SETTINGS_BLOCKS = {
+    "panel": ("panel_login", "panel_password"),
+    "totp": ("panel_totp_enabled",),
+    "backups": ("backup_interval_days",),
+    "email": ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from_email", "smtp_use_tls"),
+    "monitoring": (
+        "monitoring_enabled", "monitoring_interval_sec", "monitoring_cpu_threshold",
+        "monitoring_mem_threshold", "monitoring_disk_threshold", "monitoring_alert_cooldown_sec",
+    ),
+    "bot": ("telegram_bot_token", "telegram_bot_username", "admin_telegram_id", "auto_start_main_bot"),
+    "support-bot": (
+        "support_bot_token", "support_bot_username", "support_forum_chat_id",
+        "ticket_auto_close_days", "auto_start_support_bot",
+    ),
+    "referrals": ("enable_referral_days_bonus",),
+    "trial": (
+        "trial_enabled", "trial_duration_days", "trial_traffic_limit_gb",
+        "trial_device_limit", "trial_default_host",
+    ),
+    "franchise": (
+        "franchise_enabled", "franchise_menu_button_visible",
+        "franchise_commission_percent", "franchise_min_withdraw_rub",
+    ),
+    "auto-renew": ("auto_renew_globally_enabled", "auto_renew_hours_before"),
+    "checkout": ("payment_email_prompt_enabled", "payment_label_balance"),
+    "yookassa": (
+        "payment_label_yookassa_card", "payment_label_yookassa_sbp", "receipt_email",
+        "yookassa_shop_id", "yookassa_secret_key", "sbp_enabled",
+    ),
+    "cryptobot": ("payment_label_cryptobot", "cryptobot_token"),
+    "heleket": ("payment_label_heleket", "heleket_merchant_id", "heleket_api_key", "domain"),
+    "platega": (
+        "payment_label_platega", "platega_base_url", "platega_merchant_id",
+        "platega_secret", "platega_active_methods",
+    ),
+    "rollypay": (
+        "payment_label_rollypay", "rollypay_terminal_id", "rollypay_api_key",
+        "rollypay_signing_secret", "rollypay_payment_method",
+    ),
+    "tonconnect": ("payment_label_tonconnect", "ton_wallet_address", "tonapi_key"),
+    "stars": ("payment_label_stars", "stars_enabled", "stars_per_rub"),
+    "yoomoney": (
+        "payment_label_yoomoney", "yoomoney_enabled", "yoomoney_wallet", "yoomoney_secret",
+        "yoomoney_api_token", "yoomoney_client_id", "yoomoney_client_secret", "yoomoney_redirect_uri",
+    ),
+    "webapp": ("webapp_enabled", "webapp_title"),
+    "domains": ("webapp_domain", "webapp_port", "site_origin", "webapp_ssl_email"),
+    "content": (
+        "about_text", "support_text", "main_menu_text", "howto_intro_text",
+        "referral_share_text", "gift_share_text", "main_menu_promo_text",
+    ),
+    "instructions": ("howto_android_text", "howto_ios_text", "howto_windows_text", "howto_linux_text"),
+    "buttons": (
+        "btn_trial_text", "btn_profile_text", "btn_my_keys_text", "btn_buy_key_text",
+        "btn_topup_text", "btn_referral_text", "btn_support_text", "btn_about_text",
+        "btn_howto_text", "btn_admin_text", "btn_back_to_menu_text",
+        "key_info_show_connect_device", "key_info_show_howto",
+    ),
+    "links": (
+        "terms_url", "privacy_url", "support_user", "channel_url",
+        "force_subscription", "channel_link", "chat_link",
+    ),
+}
 
-    "payment_label_balance",
-    "payment_label_yookassa_card",
-    "payment_label_yookassa_sbp",
-    "payment_label_platega",
-    "payment_label_rollypay",
-    "payment_label_cryptobot",
-    "payment_label_heleket",
-    "payment_label_tonconnect",
-    "payment_label_stars",
-    "payment_label_yoomoney",
+# Older clients can still submit individual known fields without a block.
+ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), {
+    "panel_brand_title", "webapp_logo", "webapp_icon",
+    "remnawave_base_url", "remnawave_api_token", "remnawave_subscription_url",
+})
+SETTINGS_CHECKBOXES = {
+    "panel_totp_enabled", "enable_referral_days_bonus", "force_subscription",
+    "key_info_show_connect_device", "key_info_show_howto", "payment_email_prompt_enabled",
+    "auto_start_main_bot", "auto_start_support_bot", "monitoring_enabled", "sbp_enabled",
+    "stars_enabled", "trial_enabled", "yoomoney_enabled", "franchise_enabled",
+    "franchise_menu_button_visible", "webapp_enabled", "auto_renew_globally_enabled", "smtp_use_tls",
+}
+PRESERVE_IF_BLANK = SECRET_SETTING_KEYS | {
+    "panel_password", "smtp_password", "telegram_bot_token", "support_bot_token",
+    "platega_secret", "yoomoney_secret", "yoomoney_client_secret", "yoomoney_api_token",
+}
 
-    "stars_per_rub",
-    "stars_enabled",
-    "yoomoney_api_token",
-    "yoomoney_client_id",
-    "yoomoney_client_secret",
-    "yoomoney_redirect_uri",
-    "key_info_show_connect_device",
-    "key_info_show_howto",
-    "payment_email_prompt_enabled",
-    "enable_referral_days_bonus",
-    "franchise_enabled",
-    "franchise_menu_button_visible",
-    "franchise_commission_percent",
-    "franchise_min_withdraw_rub",
 
-    "auto_renew_globally_enabled",
-    "auto_renew_hours_before",
+def _settings_json_request() -> bool:
+    return (
+        request.endpoint == "settings_page" and request.method == "POST"
+        and request.accept_mimetypes.best == "application/json"
+    )
 
-    "webapp_enabled",
-    "webapp_domain",
-    "webapp_port",
-    "webapp_ssl_email",
-    "webapp_title",
-    "webapp_logo",
-    "webapp_icon",
-    "site_origin",
-    "smtp_host",
-    "smtp_port",
-    "smtp_user",
-    "smtp_password",
-    "smtp_from_email",
-    "smtp_use_tls",
-    "remnawave_base_url",
-    "remnawave_api_token",
-    "remnawave_subscription_url",
-]
+
+def _submitted_settings(block: str | None) -> dict[str, str]:
+    fields = ALL_SETTINGS_KEYS if block is None else SETTINGS_BLOCKS[block]
+    changes = {}
+    for key in fields:
+        if key in SETTINGS_CHECKBOXES:
+            # Only a complete block guarantees that an absent box is unchecked.
+            if block is not None or key in request.form:
+                values = request.form.getlist(key)
+                changes[key] = "true" if values and _setting_flag_enabled(values[-1]) else "false"
+        elif key in request.form:
+            value = request.form[key]
+            if key in PRESERVE_IF_BLANK and not value.strip():
+                continue
+            changes[key] = value.strip() if key in SECRET_SETTING_KEYS else value
+    return changes
+
+
+def _prepare_totp(changes: dict[str, str]) -> tuple[str, int]:
+    enabled = _setting_flag_enabled(get_setting("panel_totp_enabled"))
+    confirm = request.form.get("panel_totp_confirm", "").strip()
+    # On the second submission the QR has been shown, but the checkbox
+    # still reflects the disabled state until verification succeeds.
+    if changes["panel_totp_enabled"] == "false" and (enabled or not confirm):
+        return "TOTP выключен.", 200
+
+    secret = decrypt_managed_bot_token(get_setting("panel_totp_secret") or "")
+    if not secret:
+        changes["panel_totp_secret"] = encrypt_managed_bot_token(pyotp.random_base32())
+    elif enabled:
+        return "Настройки сохранены.", 200
+    elif confirm:
+        if not pyotp.TOTP(secret).verify(confirm, valid_window=1):
+            return "Неверный код TOTP. Введите текущий код из приложения.", 400
+        changes["panel_totp_enabled"] = "true"
+        return "TOTP включён. Дальше для входа нужен код из приложения.", 200
+
+    changes["panel_totp_enabled"] = "false"
+    return (
+        "Отсканируйте QR в приложении на телефоне (или введите секрет вручную) "
+        "и сохраните настройки с кодом из приложения — тогда TOTP включится.",
+        200,
+    )
+
+
+def _save_settings_block(block: str | None):
+    from werkzeug.utils import secure_filename
+
+    def respond(message, status=200, **extra):
+        if _settings_json_request():
+            if block == "totp":
+                extra["reload"] = True
+            return jsonify(ok=status == 200, message=message, **extra), status
+        flash(message, "success" if status == 200 else "warning")
+        tab = block if block in SETTINGS_BLOCKS else request.form.get("next_hash", "").strip().lstrip("#")
+        return redirect(url_for("settings_page", tab=tab or "panel"))
+
+    if block is not None and (block not in SETTINGS_BLOCKS or len(request.form.getlist("settings_block")) != 1):
+        return respond("Неизвестный раздел настроек.", 400)
+
+    changes = _submitted_settings(block)
+    message = "Настройки сохранены."
+    extra = {}
+    if "ticket_auto_close_days" in changes:
+        days, error = validate_ticket_auto_close_days(changes["ticket_auto_close_days"])
+        if error:
+            return respond(error, 400)
+        changes["ticket_auto_close_days"] = str(days)
+
+    if "panel_password" in changes:
+        password = changes["panel_password"].encode("utf-8")
+        if len(password) > 72:
+            return respond("Пароль панели не должен превышать 72 байта.", 400)
+        changes["panel_password"] = bcrypt.hashpw(password, bcrypt.gensalt()).decode("utf-8")
+
+    if "panel_totp_enabled" in changes:
+        message, status = _prepare_totp(changes)
+        if status != 200:
+            return respond(message, status)
+
+    logo = request.files.get("webapp_logo_file") if block in (None, "webapp") else None
+    if logo and logo.filename:
+        ext = os.path.splitext(secure_filename(logo.filename))[1].lower()
+        if ext not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            return respond("Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.", 400)
+        uploads = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "uploads")
+        os.makedirs(uploads, exist_ok=True)
+        filename = f"webapp_logo{ext}"
+        logo.save(os.path.join(uploads, filename))
+        changes["webapp_logo"] = f"/uploads/{filename}?v={int(time.time())}"
+
+    bonus = changes.pop("enable_referral_days_bonus", None)
+    if bonus is not None:
+        revision = request.form.get("referral_revision", type=int)
+        if bonus != get_setting("enable_referral_days_bonus"):
+            if not referral_tiers.update_legacy({"enable_referral_days_bonus": bonus}, revision):
+                return respond("Настройка бонуса не сохранена: условия программы изменились.", 409)
+            extra["revision"] = revision + 1
+        else:
+            extra["revision"] = int(get_setting("referral_revision") or 0)
+
+    for key, value in changes.items():
+        update_setting(key, value)
+        # update_setting logs SQLite failures rather than raising them.
+        if get_setting(key) != value:
+            return respond("Не удалось сохранить настройки. Повторите попытку.", 500)
+    if "franchise_enabled" in changes:
+        _apply_franchise_runtime(franchise_settings())
+    return respond(message, **extra)
 
 
 # === Franchise settings management (module level) ===
@@ -715,6 +789,11 @@ def create_webhook_app(bot_controller_instance):
     csrf = CSRFProtect()
     csrf.init_app(flask_app)
 
+    @flask_app.errorhandler(CSRFError)
+    def csrf_error(error):
+        if _settings_json_request():
+            return jsonify(ok=False, message="Обновите страницу и повторите сохранение."), 400
+        return error
 
     def _handle_promo_after_payment(metadata: dict) -> None:
         try:
@@ -854,6 +933,8 @@ def create_webhook_app(bot_controller_instance):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if session.get('logged_in') is not True:
+                if _settings_json_request():
+                    return jsonify(ok=False, message="Войдите в панель заново."), 401
                 return redirect(url_for('login_page'))
             return f(*args, **kwargs)
         return decorated_function
@@ -4579,128 +4660,16 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def settings_page():
         if request.method == 'POST':
-
-            webapp_logo_file = request.files.get('webapp_logo_file')
-            if webapp_logo_file and webapp_logo_file.filename:
-                try:
-                    from werkzeug.utils import secure_filename
-                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
-                    orig_name = secure_filename(webapp_logo_file.filename)
-                    ext = os.path.splitext(orig_name)[1].lower()
-                    if ext not in allowed_ext:
-                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.', 'danger')
-                    else:
-                        uploads_dir = os.path.join(
-                            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            'webapp', 'uploads'
-                        )
-                        os.makedirs(uploads_dir, exist_ok=True)
-                        dest_filename = f"webapp_logo{ext}"
-                        dest_path = os.path.join(uploads_dir, dest_filename)
-                        webapp_logo_file.save(dest_path)
-                        version = int(datetime.now().timestamp())
-                        update_setting('webapp_logo', f"/uploads/{dest_filename}?v={version}")
-                except Exception as e:
-                    logger.error(f"Не удалось сохранить логотип Webapp: {e}", exc_info=True)
-                    flash('Не удалось сохранить загруженный логотип.', 'danger')
-
-            if 'panel_password' in request.form and request.form.get('panel_password'):
-                try:
-                    raw_pass = request.form.get('panel_password') or ''
-                    new_hash = bcrypt.hashpw(raw_pass.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                    update_setting('panel_password', new_hash)
-                except Exception as e:
-                    logger.error(f"Не удалось обновить пароль панели: {e}", exc_info=True)
-
-
-            
-            checkbox_keys = [
-                "enable_referral_days_bonus",
-                "force_subscription",
-                "key_info_show_connect_device",
-                "key_info_show_howto",
-                "payment_email_prompt_enabled",
-                "auto_start_main_bot",
-                "auto_start_support_bot",
-                "monitoring_enabled",
-                "sbp_enabled",
-                "stars_enabled",
-                "trial_enabled",
-                "yoomoney_enabled",
-                "franchise_enabled",
-                "franchise_menu_button_visible",
-                "webapp_enabled",
-                "auto_renew_globally_enabled",
-                "smtp_use_tls",
-            ]
-            for checkbox_key in checkbox_keys:
-                values = request.form.getlist(checkbox_key) or ['off']
-                raw = values[-1]
-                value = 'true' if str(raw).lower() in ('on','true','1','yes') else 'false'
-                if checkbox_key == "enable_referral_days_bonus":
-                    if checkbox_key in request.form and value != get_setting(checkbox_key):
-                        revision = request.form.get("referral_revision", type=int)
-                        if not referral_tiers.update_legacy({checkbox_key: value}, revision):
-                            flash("Настройка бонуса не сохранена: условия программы изменились.", "warning")
-                    continue
-                update_setting(checkbox_key, value)
-
+            block = request.form.get("settings_block")
             try:
-                _apply_franchise_runtime(franchise_settings())
-            except Exception as e:
-                logger.warning(f"Не удалось применить франшизу после сохранения настроек: {e}")
-
-            for key in ALL_SETTINGS_KEYS:
-                if key in checkbox_keys or key == 'panel_password' or key == 'panel_totp_enabled':
-                    continue
-                if key == 'smtp_password' and not (request.form.get(key) or '').strip():
-                    # Пустое поле пароля SMTP при сохранении не должно затирать уже сохранённый пароль.
-                    continue
-                if key == 'remnawave_api_token' and not (request.form.get(key) or '').strip():
-                    continue
-                if key == 'panel_totp_secret':
-                    continue
-                if key in SECRET_SETTING_KEYS and not (request.form.get(key) or '').strip():
-                    continue
-                if key in request.form:
-                    if key == "ticket_auto_close_days":
-                        days, err = validate_ticket_auto_close_days(request.form.get(key))
-                        if err:
-                            flash(err, "warning")
-                            continue
-                        update_setting(key, str(days))
-                        continue
-                    update_setting(key, request.form.get(key))
-
-            want_totp = False
-            totp_box = request.form.getlist('panel_totp_enabled') or ['off']
-            want_totp = str(totp_box[-1]).lower() in ('on', 'true', '1', 'yes')
-            was_totp = str(get_setting('panel_totp_enabled') or '').lower() in ('1', 'true', 'yes', 'on')
-            totp_secret = decrypt_managed_bot_token(get_setting('panel_totp_secret') or '')
-            if want_totp:
-                if not totp_secret:
-                    totp_secret = pyotp.random_base32()
-                    update_setting('panel_totp_secret', encrypt_managed_bot_token(totp_secret))
-                confirm = (request.form.get('panel_totp_confirm') or '').strip()
-                if was_totp:
-                    update_setting('panel_totp_enabled', 'true')
-                elif totp_secret and pyotp.TOTP(totp_secret).verify(confirm, valid_window=1):
-                    update_setting('panel_totp_enabled', 'true')
-                    flash('TOTP включён. Дальше для входа нужен код из приложения.', 'success')
-                else:
-                    update_setting('panel_totp_enabled', 'false')
-                    flash(
-                        'Отсканируйте QR в приложении на телефоне (или введите секрет вручную) '
-                        'и сохраните настройки с кодом из приложения — тогда TOTP включится.',
-                        'warning',
-                    )
-            else:
-                update_setting('panel_totp_enabled', 'false')
-
-            flash('Настройки сохранены.', 'success')
-            next_hash = (request.form.get('next_hash') or '').strip() or '#panel'
-            next_tab = (next_hash[1:] if next_hash.startswith('#') else next_hash) or 'panel'
-            return redirect(url_for('settings_page', tab=next_tab))
+                return _save_settings_block(block)
+            except Exception:
+                logger.exception("Не удалось сохранить настройки панели.")
+                message = "Не удалось сохранить настройки. Повторите попытку."
+                if _settings_json_request():
+                    return jsonify(ok=False, message=message), 500
+                flash(message, "danger")
+                return redirect(url_for("settings_page", tab=block or "panel"))
 
         current_settings = get_all_settings()
         try:

@@ -1,0 +1,182 @@
+"""Independent admin settings forms, including legacy unscoped submissions."""
+from io import BytesIO
+from unittest.mock import Mock
+
+import bcrypt
+import pyotp
+import pytest
+
+
+AJAX = {"Accept": "application/json"}
+
+
+@pytest.fixture
+def client(temp_db):
+    from shop_bot.webhook_server import app
+
+    bot = Mock()
+    bot.get_status.return_value = {"is_running": False}
+    bot.get_loop.return_value = None
+    server = app.create_webhook_app(bot)
+    server.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    client = server.test_client()
+    with client.session_transaction() as session:
+        session["logged_in"] = True
+    return client
+
+
+def test_block_ignores_foreign_inputs_and_only_resets_its_own_boxes(client, temp_db, monkeypatch):
+    from shop_bot.webhook_server import app
+
+    apply_runtime = Mock()
+    monkeypatch.setattr(app, "_apply_franchise_runtime", apply_runtime)
+    for key in ("panel_totp_enabled", "auto_start_support_bot", "auto_start_main_bot", "franchise_enabled"):
+        temp_db.update_setting(key, "true")
+    before = temp_db.get_all_settings()
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": "bot", "telegram_bot_username": "NewBot",
+        "auto_start_support_bot": "off", "panel_totp_enabled": "off", "panel_password": "ignored",
+        "franchise_enabled": "off", "ticket_auto_close_days": "1.5",
+        "webapp_logo_file": (BytesIO(b"wrong block"), "test.txt"),
+    })
+    assert response.status_code == 200
+    assert response.json == {"ok": True, "message": "Настройки сохранены."}
+    assert temp_db.get_all_settings() == {
+        **before, "auto_start_main_bot": "false", "telegram_bot_username": "NewBot",
+    }
+    apply_runtime.assert_not_called()
+    with client.session_transaction() as session:
+        assert not session.get("_flashes")
+
+    client.post("/settings", data={"settings_block": "franchise", "franchise_enabled": ["off", "true"]})
+    apply_runtime.assert_called_once_with(True)
+
+
+def test_legacy_partial_form_preserves_missing_checkboxes_and_totp(client, temp_db):
+    for key in ("smtp_use_tls", "panel_totp_enabled", "trial_enabled", "webapp_enabled"):
+        temp_db.update_setting(key, "true")
+    before = temp_db.get_all_settings()
+    response = client.post("/settings", data={"smtp_host": "mail.test", "next_hash": "#email"})
+    assert response.location == "/settings?tab=email"
+    assert temp_db.get_all_settings() == {**before, "smtp_host": "mail.test"}
+
+
+@pytest.mark.parametrize("block", ["", "missing", ["panel", "email"]])
+def test_bad_block_never_falls_back_to_unscoped_write(client, temp_db, block):
+    before = temp_db.get_all_settings()
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": block, "panel_login": "ignored", "smtp_use_tls": "on",
+    })
+    assert response.status_code == 400
+    assert not response.json["ok"] and response.json["message"]
+    assert temp_db.get_all_settings() == before
+
+
+def test_blank_secrets_are_preserved_and_panel_password_is_hashed(client, temp_db):
+    secrets = {
+        "panel": ["panel_password"],
+        "bot": ["telegram_bot_token"],
+        "support-bot": ["support_bot_token"],
+        "email": ["smtp_password"],
+        "platega": ["platega_secret"],
+        "yoomoney": ["yoomoney_secret", "yoomoney_client_secret", "yoomoney_api_token"],
+        "rollypay": ["rollypay_api_key", "rollypay_signing_secret"],
+    }
+    for block, keys in secrets.items():
+        for key in keys:
+            temp_db.update_setting(key, "kept")
+        response = client.post("/settings", headers=AJAX, data={
+            "settings_block": block, **dict.fromkeys(keys, "   "),
+        })
+        assert response.json["ok"]
+        assert all(temp_db.get_setting(key) == "kept" for key in keys)
+    response = client.post("/settings", data={
+        "settings_block": "panel", "panel_password": "new", "next_hash": "#email",
+    })
+    assert response.location == "/settings?tab=panel"
+    assert bcrypt.checkpw(b"new", temp_db.get_setting("panel_password").encode())
+
+
+def test_validation_errors_do_not_partially_save_blocks(client, temp_db):
+    temp_db.update_setting("auto_start_support_bot", "true")
+    temp_db.update_setting("webapp_enabled", "true")
+    before = temp_db.get_all_settings()
+    for data, phrase in [
+        ({"settings_block": "support-bot", "ticket_auto_close_days": "1.5", "support_bot_username": "new"},
+         "целое число"),
+        ({"settings_block": "webapp", "webapp_logo_file": (BytesIO(b"invalid"), "logo.txt")}, "формат"),
+    ]:
+        response = client.post("/settings", headers=AJAX, data=data)
+        assert response.status_code == 400
+        assert not response.json["ok"] and phrase in response.json["message"]
+    assert temp_db.get_all_settings() == before
+
+
+def test_logo_and_domain_settings_are_separate(client, temp_db, tmp_path, monkeypatch):
+    from shop_bot.webhook_server import app
+
+    monkeypatch.setattr(app, "__file__", str(tmp_path / "webhook_server" / "app.py"))
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": "webapp", "webapp_logo_file": (BytesIO(b"image"), "test.png"),
+        "webapp_title": "Shop", "webapp_enabled": "on",
+    })
+    assert response.json["ok"]
+    assert (tmp_path / "webapp/uploads/webapp_logo.png").read_bytes() == b"image"
+    response = client.post("/settings", data={
+        "settings_block": "domains", "webapp_ssl_email": "test@example.org",
+        "webapp_title": "ignored", "webapp_logo": "ignored", "next_hash": "#webapp",
+    })
+    assert response.location == "/settings?tab=domains"
+    assert temp_db.get_setting("webapp_ssl_email") == "test@example.org"
+    assert temp_db.get_setting("webapp_title") == "Shop"
+    assert temp_db.get_setting("webapp_enabled") == "true"
+    assert temp_db.get_setting("webapp_logo").startswith("/uploads/webapp_logo.png?v=")
+
+
+def test_totp_setup_verification_after_reload_and_disable(client, temp_db):
+    def submit(**fields):
+        response = client.post("/settings", headers=AJAX, data={"settings_block": "totp", **fields})
+        assert response.json["reload"] is True and response.json["message"]
+        return response
+
+    response = submit(panel_totp_enabled=["false", "true"], panel_totp_secret="ignored")
+    assert response.json["ok"] and "QR" in response.json["message"]
+    secret = temp_db.decrypt_managed_bot_token(temp_db.get_setting("panel_totp_secret"))
+    assert secret and secret not in response.text and secret != "ignored"
+    assert temp_db.get_setting("panel_totp_enabled") == "false"
+    response = submit(panel_totp_confirm="invalid")
+    assert response.status_code == 400 and not response.json["ok"]
+    assert temp_db.get_setting("panel_totp_enabled") == "false"
+    assert submit(panel_totp_enabled="false", panel_totp_confirm=pyotp.TOTP(secret).now()).json["ok"]
+    assert temp_db.get_setting("panel_totp_enabled") == "true"
+    assert submit().json["ok"]
+    assert temp_db.get_setting("panel_totp_enabled") == "false"
+
+
+def test_referrals_return_revision_for_next_edit_and_reject_stale_changes(client, temp_db):
+    temp_db.update_setting("enable_referral_days_bonus", "true")
+    revision = int(temp_db.get_setting("referral_revision") or 0)
+    data = {"settings_block": "referrals", "referral_revision": revision}
+    response = client.post("/settings", headers=AJAX, data=data)
+    assert response.json["ok"] and response.json["revision"] == revision + 1
+    assert temp_db.get_setting("enable_referral_days_bonus") == "false"
+    data["enable_referral_days_bonus"] = ["off", "on"]
+    stale = client.post("/settings", headers=AJAX, data=data)
+    assert stale.status_code == 409 and not stale.json["ok"] and stale.json["message"]
+    assert temp_db.get_setting("enable_referral_days_bonus") == "false"
+    data["referral_revision"] = response.json["revision"]
+    updated = client.post("/settings", headers=AJAX, data=data)
+    assert updated.json["revision"] == revision + 2
+    assert temp_db.get_setting("enable_referral_days_bonus") == "true"
+
+
+def test_fetch_reports_auth_and_csrf_errors_as_json(client):
+    data = {"settings_block": "panel", "panel_login": "ignored"}
+    client.application.config["WTF_CSRF_ENABLED"] = True
+    response = client.post("/settings", headers=AJAX, data=data)
+    assert response.status_code == 400 and not response.json["ok"]
+    client.application.config["WTF_CSRF_ENABLED"] = False
+    with client.session_transaction() as session:
+        session.clear()
+    response = client.post("/settings", headers=AJAX, data=data)
+    assert response.status_code == 401 and not response.json["ok"]
