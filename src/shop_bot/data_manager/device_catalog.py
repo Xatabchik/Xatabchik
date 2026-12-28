@@ -10,13 +10,15 @@ def init_schema(cursor: sqlite3.Cursor) -> None:
         ("xui_hosts", "hwid_default_limit", "INTEGER"),
         ("xui_hosts", "device_topup_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ("xui_hosts", "device_max_total", "INTEGER NOT NULL DEFAULT 0"),
-        # NULL и 0 на старых тарифах означают безлимит, а не наследование.
-        ("plans", "inherit_hwid_limit", "INTEGER NOT NULL DEFAULT 0"),
         ("plans", "device_package_mode", "TEXT NOT NULL DEFAULT 'inherit' "
          "CHECK(device_package_mode IN ('inherit', 'own', 'disabled'))"),
         ("plans", "device_max_total", "INTEGER CHECK(device_max_total > 0)"),
     ):
         database._ensure_table_column(cursor, table, column, definition)
+    # В первой версии редактора источник задавался отдельным переключателем.
+    # Переносим только явно выбранное наследование, не меняя собственные 0 и числа.
+    if any(row[1] == "inherit_hwid_limit" for row in cursor.execute("PRAGMA table_info(plans)")):
+        cursor.execute("UPDATE plans SET hwid_device_limit=NULL, inherit_hwid_limit=0 WHERE inherit_hwid_limit=1")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS device_packages (
             package_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,7 +140,7 @@ def offers(plan: dict) -> tuple[int, list[dict]]:
             )
             WHERE p.plan_id = ? AND h.device_topup_enabled = 1
               AND p.device_package_mode != 'disabled'
-              AND (CASE WHEN p.inherit_hwid_limit THEN h.hwid_default_limit ELSE p.hwid_device_limit END) > 0
+              AND COALESCE(p.hwid_device_limit, h.hwid_default_limit) > 0
             ORDER BY d.devices, d.package_id
         """, (plan["plan_id"],)).fetchall()
     if not rows or not rows[0]["maximum"]:

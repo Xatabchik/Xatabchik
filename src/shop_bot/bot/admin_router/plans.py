@@ -112,13 +112,13 @@ def _format_devices(plan: dict) -> str:
         return "—"
 
 
-def _parse_device_limit(text: str | None) -> tuple[int | None, bool]:
+def _parse_device_limit(text: str | None) -> int | None:
     raw = (text or "").strip().lower()
     if raw == "хост":
-        return None, True
+        return None
     if not raw.isdecimal() or not 0 <= int(raw) <= 1000:
         raise ValueError("Введите число от 0 до 1000 или слово «хост».")
-    return int(raw) or None, False
+    return int(raw)
 
 
 def _format_plans_for_host(host_name: str) -> str:
@@ -1206,7 +1206,7 @@ def register_plans(admin_router: Router) -> None:
         if not is_admin(message.from_user.id):
             return
         try:
-            limit, inherit = _parse_device_limit(message.text)
+            limit = _parse_device_limit(message.text)
         except ValueError as exc:
             await message.answer(f"❌ {exc}", reply_markup=keyboards.create_admin_plan_edit_flow_keyboard())
             return
@@ -1228,7 +1228,6 @@ def register_plans(admin_router: Router) -> None:
             plan.get('months'),
             float(plan.get('price') or 0),
             hwid_device_limit=limit,
-            inherit_hwid_limit=inherit,
         )
         if not ok:
             await message.answer("❌ Не удалось сохранить изменения.", reply_markup=keyboards.create_admin_cancel_keyboard())
@@ -1444,12 +1443,12 @@ def register_plans(admin_router: Router) -> None:
         if not is_admin(message.from_user.id):
             return
         try:
-            limit, inherit = _parse_device_limit(message.text)
+            limit = _parse_device_limit(message.text)
         except ValueError as exc:
             await message.answer(f"❌ {exc}", reply_markup=keyboards.create_admin_plans_flow_keyboard())
             return
 
-        await state.update_data(new_plan_hwid_device_limit=limit, new_plan_inherit_hwid_limit=inherit)
+        await state.update_data(new_plan_hwid_device_limit=limit)
         await state.set_state(AdminPlans.waiting_for_price)
         await message.answer(
             "💰 Теперь введите цену тарифа (например: 199 или 199.99):",
@@ -1496,7 +1495,6 @@ def register_plans(admin_router: Router) -> None:
                 price=float(price),
                 traffic_limit_bytes=traffic_limit_bytes,
                 hwid_device_limit=hwid_device_limit,
-                inherit_hwid_limit=bool(data.get("new_plan_inherit_hwid_limit")),
             )
         except Exception as e:
             logger.error(f"Admin plans: failed to create plan for host '{host_name}': {e}")
@@ -1510,7 +1508,6 @@ def register_plans(admin_router: Router) -> None:
             new_plan_days=None,
             new_plan_traffic_limit_bytes=None,
             new_plan_hwid_device_limit=None,
-            new_plan_inherit_hwid_limit=None,
         )
         await state.set_state(AdminPlans.host_menu)
         await message.answer("✅ Тариф добавлен.")

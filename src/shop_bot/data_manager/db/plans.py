@@ -133,7 +133,7 @@ def get_plans_analytics(limit: int = 10) -> list[dict]:
 def create_plan(host_name: str, plan_name: str, months: int | None, price: float,
                 duration_days: int | None = None, traffic_limit_bytes: int | None = None,
                 hwid_device_limit: int | None = None, lte_limit_bytes: int | None = None,
-                main_reset_price_rub: float | None = None, *, inherit_hwid_limit: bool = False,
+                main_reset_price_rub: float | None = None, *,
                 device_package_mode: str = "inherit", device_max_total: int | None = None):
     try:
         host_name = normalize_host_name(host_name)
@@ -151,11 +151,11 @@ def create_plan(host_name: str, plan_name: str, months: int | None, price: float
             cursor.execute(
                 """INSERT INTO plans (host_name, plan_name, months, duration_days, price, traffic_limit_bytes,
                    traffic_limit_strategy, hwid_device_limit, lte_limit_bytes, main_reset_price_rub,
-                   inherit_hwid_limit, device_package_mode, device_max_total)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   device_package_mode, device_max_total)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (host_name, plan_name, months, duration_days, price, traffic_limit_bytes, traffic_limit_strategy,
                  hwid_device_limit, lte_limit_bytes or 0, main_reset_price_rub or 0,
-                 int(inherit_hwid_limit), device_package_mode, device_max_total)
+                 device_package_mode, device_max_total)
             )
             conn.commit()
             logging.info(f"Created new plan '{plan_name}' for host '{host_name}'.")
@@ -192,6 +192,8 @@ def _read_plans(suffix: str, params: tuple = ()) -> list[dict]:
         for row in rows:
             plan = dict(row)
             plan["raw_hwid_device_limit"] = plan["hwid_device_limit"]
+            # Только NULL наследует базу. Явный ноль — безлимит даже при лимите хоста.
+            plan["inherit_hwid_limit"] = plan["hwid_device_limit"] is None
             if plan["inherit_hwid_limit"]:
                 plan["hwid_device_limit"] = plan["host_hwid_default_limit"]
             result.append(plan)
@@ -400,7 +402,7 @@ def delete_plan(plan_id: int) -> None:
 def update_plan(plan_id: int, plan_name: str, months: int | None, price: float, *,
                 duration_days: Any = _UNSET, traffic_limit_bytes: Any = _UNSET,
                 hwid_device_limit: Any = _UNSET, lte_limit_bytes: Any = _UNSET,
-                main_reset_price_rub: Any = _UNSET, inherit_hwid_limit: Any = _UNSET,
+                main_reset_price_rub: Any = _UNSET,
                 device_package_mode: Any = _UNSET, device_max_total: Any = _UNSET) -> bool:
     try:
         fields: dict[str, Any] = {
@@ -418,10 +420,6 @@ def update_plan(plan_id: int, plan_name: str, months: int | None, price: float, 
                 fields["traffic_limit_strategy"] = None
         if hwid_device_limit is not _UNSET:
             fields["hwid_device_limit"] = hwid_device_limit
-            # Редактор бота задаёт собственный лимит, включая явный безлимит.
-            fields["inherit_hwid_limit"] = 0
-        if inherit_hwid_limit is not _UNSET:
-            fields["inherit_hwid_limit"] = int(inherit_hwid_limit)
         if device_package_mode is not _UNSET:
             fields["device_package_mode"] = device_package_mode
         if device_max_total is not _UNSET:

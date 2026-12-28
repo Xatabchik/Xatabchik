@@ -14,26 +14,27 @@ def host(temp_db):
     return "Москва"
 
 
-def test_legacy_limits_stay_unlimited_after_migration(temp_db, host):
+def test_only_empty_limits_and_explicit_inheritance_use_host_after_migration(temp_db, host):
     with sqlite3.connect(temp_db.DB_FILE) as conn:
-        conn.execute("ALTER TABLE plans DROP COLUMN inherit_hwid_limit")
+        conn.execute("ALTER TABLE plans ADD COLUMN inherit_hwid_limit INTEGER NOT NULL DEFAULT 0")
         for value in (None, 0, 2):
             conn.execute(
                 "INSERT INTO plans (host_name, plan_name, price, hwid_device_limit) VALUES (?, ?, 100, ?)",
                 (host, str(value), value),
             )
+        conn.execute("INSERT INTO plans (host_name, plan_name, price, hwid_device_limit, inherit_hwid_limit) "
+                     "VALUES (?, 'old', 100, 8, 1)", (host,))
     temp_db.run_migration()
     temp_db.run_migration()
     catalog.create_package(host_name=host, devices=2, price=50)
     plans = temp_db.get_all_plans()
-    assert [p["hwid_device_limit"] for p in plans] == [None, 0, 2]
-    assert all(not p["inherit_hwid_limit"] for p in plans)
-    assert [catalog.offers(p)[0] for p in plans] == [0, 0, 10]
+    assert [p["hwid_device_limit"] for p in plans] == [3, 0, 2, 3]
+    assert [p["inherit_hwid_limit"] for p in plans] == [True, False, False, True]
+    assert [catalog.offers(p)[0] for p in plans] == [10, 0, 10, 10]
 
 
 def test_every_reader_exposes_effective_base_and_raw_limit(temp_db, host):
-    temp_db.create_plan(host, "M", 1, 100, hwid_device_limit=1, inherit_hwid_limit=True,
-                        device_package_mode="disabled")
+    temp_db.create_plan(host, "M", 1, 100, device_package_mode="disabled")
     pid = temp_db.get_all_plans()[0]["plan_id"]
     for plan in (
         temp_db.get_plan_by_id(pid),
@@ -45,16 +46,17 @@ def test_every_reader_exposes_effective_base_and_raw_limit(temp_db, host):
         temp_db.resolve_plan_for_key({"host_name": host}),
     ):
         assert plan["hwid_device_limit"] == 3
-        assert plan["raw_hwid_device_limit"] == 1
+        assert plan["raw_hwid_device_limit"] is None
         assert catalog.offers(plan) == (0, [])
 
     assert catalog.set_host_settings(host, default_limit=5)
     assert temp_db.update_plan(pid, "Новое имя", 1, 200)
     assert temp_db.get_plan_by_id(pid)["hwid_device_limit"] == 5
-    # Установка явного безлимита через старый API (редактор бота) отменяет наследование.
-    assert temp_db.update_plan(pid, "M", 1, 200, hwid_device_limit=None)
-    assert temp_db.get_plan_by_id(pid)["hwid_device_limit"] is None
+    assert temp_db.update_plan(pid, "M", 1, 200, hwid_device_limit=0)
+    assert temp_db.get_plan_by_id(pid)["hwid_device_limit"] == 0
     assert not temp_db.get_plan_by_id(pid)["inherit_hwid_limit"]
+    assert temp_db.update_plan(pid, "M", 1, 200, hwid_device_limit=None)
+    assert temp_db.get_plan_by_id(pid)["hwid_device_limit"] == 5
 
 
 def test_modes_maximum_and_active_packages(temp_db, host):
@@ -82,7 +84,7 @@ def test_modes_maximum_and_active_packages(temp_db, host):
 
 
 def test_rename_and_delete_do_not_orphan_packages(temp_db, host):
-    temp_db.create_plan(host, "M", 1, 100, inherit_hwid_limit=True)
+    temp_db.create_plan(host, "M", 1, 100)
     plan = temp_db.get_all_plans()[0]
     common = catalog.create_package(host_name=host, devices=1, price=50)
     catalog.create_package(plan_id=plan["plan_id"], devices=2, price=90)

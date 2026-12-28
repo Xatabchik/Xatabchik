@@ -23,7 +23,7 @@ def subscription(temp_db, monkeypatch):
     db.create_host(HOST, "https://panel.example", "", "", 0)
     db.set_host_lte_default_limit_bytes(HOST, 10 * 1024**3)
     device_catalog.set_host_settings(HOST, default_limit=1, enabled=True, max_total=3)
-    db.create_plan(HOST, "Месяц", 1, 150, inherit_hwid_limit=True)
+    db.create_plan(HOST, "Месяц", 1, 150)
     plan_id = db.get_plans_for_host(HOST)[0]["plan_id"]
     package = device_catalog.create_package(host_name=HOST, devices=2, price=240)
     key_id = db.add_new_key(

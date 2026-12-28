@@ -13,10 +13,9 @@ def plan_fields(form) -> dict:
     if "hwid_device_limit" in form:
         raw = form["hwid_device_limit"].strip()
         fields["hwid_device_limit"] = device_catalog.device_count(raw) if raw else None
-    if "inherit_hwid_limit" in form:
-        if form["inherit_hwid_limit"] not in ("0", "1"):
-            raise ValueError("Выберите источник базового лимита.")
-        fields["inherit_hwid_limit"] = form["inherit_hwid_limit"] == "1"
+    # Форма, открытая до обновления, могла передать ещё и неактивное поле лимита.
+    if form.get("inherit_hwid_limit") == "1":
+        fields["hwid_device_limit"] = None
     if "device_package_mode" in form:
         mode = form["device_package_mode"]
         if mode not in ("inherit", "own", "disabled"):

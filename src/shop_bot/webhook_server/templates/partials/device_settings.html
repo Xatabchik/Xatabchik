@@ -1,19 +1,11 @@
 {% macro plan_fields(host, plan=none) %}
 <div>
   <label>Базовый лимит устройств
-    <select name="inherit_hwid_limit" class="form-select pill">
-      <option value="0">Свой лимит</option>
-      <option value="1" {% if plan and plan.inherit_hwid_limit %}selected{% endif %}>От хоста: {{ host.hwid_default_limit or 'без лимита' }}</option>
-    </select>
-  </label>
-</div>
-<div>
-  <label>Свой лимит устройств
     <input type="number" min="0" class="form-control pill" name="hwid_device_limit"
            value="{{ plan.raw_hwid_device_limit if plan and plan.raw_hwid_device_limit is not none else '' }}"
-           placeholder="0 = без лимита" />
+           placeholder="От хоста: {{ host.hwid_default_limit or 'без лимита' }}" />
   </label>
-  <small class="text-secondary">При наследовании не применяется.</small>
+  <small class="text-secondary">Пусто — от хоста, 0 — безлимит, число больше 0 — свой лимит.</small>
 </div>
 <div>
   <label>Докупка устройств
@@ -95,7 +87,7 @@
     <span class="rw-drawer-caret" aria-hidden="true"></span>
   </summary>
   <div class="rw-drawer-body">
-    <p class="text-secondary small">Базовый лимит действует только для тарифов с настройкой «От хоста». Максимум включает базу и все докупленные места. Выключение докупки не отменяет оплаченные места.</p>
+    <p class="text-secondary small">Тарифы с пустым лимитом наследуют базовый лимит хоста. Максимум включает базу и все докупленные места. Выключение докупки не отменяет оплаченные места.</p>
     <form action="{{ url_for('update_host_devices') }}" method="post" class="form-inline">
       {{ package_scope(host, none, none) }}
       <label>Базовый лимит устройств
