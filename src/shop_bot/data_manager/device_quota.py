@@ -48,10 +48,10 @@ def _display(ts: int) -> str:
     return datetime.fromtimestamp(ts, MSK).strftime("%d.%m.%Y %H:%M МСК")
 
 
-def _active(key_id: int, now: int) -> tuple[int, int | None]:
+def _active(key_id: int, now: int) -> tuple[int, int | None, int | None]:
     with sqlite3.connect(database.DB_FILE) as conn:
         return conn.execute(
-            "SELECT COALESCE(SUM(devices),0), MIN(expires_at) FROM key_device_addons "
+            "SELECT COALESCE(SUM(devices),0), MIN(expires_at), MAX(expires_at) FROM key_device_addons "
             "WHERE key_id=? AND state='active' AND expires_at>?", (key_id, now),
         ).fetchone()
 
@@ -78,9 +78,11 @@ def _options(key: dict, now: int, paid_days: int | None = None) -> dict:
 
     plan = _plan(key)
     base = max(0, int(plan.get("hwid_device_limit") or 0))
-    extra, until = _active(int(key["key_id"]), now)
+    extra, until, last = _active(int(key["key_id"]), now)
     total = base + extra if base else 0
     result = dict(base=base, extra=extra, total=total, until=_display(until) if until else "", packages=[])
+    if until != last:
+        result["multiple_expiries"] = True
     expiry = _expiry(key)
     if (not base or expiry <= now or not plan.get("is_active") or not key.get("remnawave_user_uuid")
             or key.get("missing_from_server_at") or database.key_is_unbilled_trial_or_gift(key)):

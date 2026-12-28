@@ -163,3 +163,41 @@ def test_two_concurrent_purchases_cannot_exceed_max(subscription):
     assert db.get_balance(101) == 120 and panel["hwidDeviceLimit"] == 3
     with sqlite3.connect(db.DB_FILE) as conn:
         assert conn.execute("SELECT count(*) FROM key_device_addons").fetchone()[0] == 1
+
+
+def test_new_addon_after_renewal_keeps_separate_expiry(subscription, monkeypatch):
+    db, key, package, panel = subscription
+    device_catalog.set_host_settings(HOST, default_limit=1, enabled=True, max_total=5)
+    first = device_quota.quote(101, key, package)
+    assert _pay(first)
+    db.update_key_fields(key, expire_at_ms=(NOW + 45 * DAY) * 1000)
+    second = device_quota.quote(101, key, package)
+    assert second["price"] == 360
+    assert _pay(dict(second, payment_id="later"))
+    row = db.get_key_by_id(key)
+    card = device_quota.card(row)
+    assert card["multiple_expiries"] and card["until"] == first["until"]
+    assert card["total"] == panel["hwidDeviceLimit"] == 5
+    monkeypatch.setattr(device_quota, "_now", lambda: NOW + 15 * DAY)
+    asyncio.run(device_quota.reconcile())
+    assert panel["hwidDeviceLimit"] == 3
+    assert device_quota.card(row)["until"] == second["until"]
+
+
+def test_cabinet_checkout_through_real_fulfillment(subscription, app_client, monkeypatch):
+    from conftest import issue_auth_token
+    from shop_bot.bot.user_router import fulfillment
+
+    db, key, package, panel = subscription
+    monkeypatch.setattr(fulfillment, "_deliver_to_user", AsyncMock())
+    db.add_to_balance(101, 200)
+    token = issue_auth_token(101)
+    packages = app_client.get("/api/device-packages", params={"key_id": key},
+                              headers={"Authorization": "Bearer " + token}).json()["packages"]
+    payload = dict(packages[0], key_id=key, token=token, payment_method="pay_balance")
+    result = app_client.post("/api/create-device-topup-payment", json=payload).json()
+    assert result["paid"] and db.check_transaction_exists(result["payment_id"])
+    assert db.get_balance(101) == 80
+    assert panel["hwidDeviceLimit"] == 3
+    assert not app_client.post("/api/create-device-topup-payment", json=payload).json()["ok"]
+    assert db.get_balance(101) == 80
