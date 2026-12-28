@@ -8,6 +8,17 @@ import pytest
 from shop_bot.data_manager import device_catalog as catalog
 
 
+def test_bot_plan_editor_distinguishes_inherited_and_unlimited(temp_db):
+    from shop_bot.bot.admin_router.plans import _format_devices, _parse_device_limit
+
+    assert _parse_device_limit(" Хост ") == (None, True)
+    assert _parse_device_limit("0") == (None, False)
+    assert _parse_device_limit("100") == (100, False)
+    assert _format_devices(dict(hwid_device_limit=3, inherit_hwid_limit=1)) == "3 (от хоста)"
+    with pytest.raises(ValueError):
+        _parse_device_limit("1.5")
+
+
 @pytest.fixture
 def admin(temp_db):
     # backup_manager иначе пытается создать /app/project/backups при импорте.
