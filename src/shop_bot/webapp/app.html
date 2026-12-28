@@ -14,28 +14,20 @@
     <link rel="icon" type="image/x-icon" href="{{ webapp_icon }}">
     <title>Информация о подписке VPN</title>
     <script>
-        window.setAuthToken = function (token) {
-            localStorage.setItem('auth_token', token);
-            document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
+        // Сессия хранится в HttpOnly cookie. Старый токен из localStorage больше не нужен.
+        localStorage.removeItem('auth_token');
+
+        window.setAuthToken = function () {
+            localStorage.removeItem('auth_token');
         };
 
         window.getAuthToken = function () {
-            let token = localStorage.getItem('auth_token');
-            if (!token) {
-                const match = document.cookie.match(new RegExp('(^| )auth_token=([^;]+)'));
-                if (match) {
-                    token = decodeURIComponent(match[2]);
-                    localStorage.setItem('auth_token', token);
-                }
-            } else {
-                document.cookie = "auth_token=" + encodeURIComponent(token) + "; max-age=31536000; path=/; SameSite=Lax";
-            }
-            return token;
+            return /(?:^|; )auth_present=1(?:;|$)/.test(document.cookie || '') ? '1' : '';
         };
 
         window.removeAuthToken = function () {
             localStorage.removeItem('auth_token');
-            document.cookie = "auth_token=; max-age=0; path=/; SameSite=Lax";
+            document.cookie = "auth_present=; max-age=0; path=/; SameSite=Lax";
         };
 
         // Подписанные Telegram-данные текущей сессии Mini App. Пустая строка при
@@ -49,7 +41,7 @@
         window.authHeaders = function (extra) {
             const headers = extra ? Object.assign({}, extra) : {};
             const token = window.getAuthToken();
-            if (token) {
+            if (token && token !== '1') {
                 headers['Authorization'] = 'Bearer ' + token;
             }
             return headers;
@@ -71,12 +63,8 @@
             const url = new URL(window.location.href);
             let changed = false;
             if (url.searchParams.has('token')) {
-                const token = url.searchParams.get('token');
-                if (token) window.setAuthToken(token);
                 url.searchParams.delete('token');
                 changed = true;
-            } else {
-                window.getAuthToken(); // Refresh cookie age if token exists
             }
             if (url.searchParams.has('pending_token')) {
                 window._pendingActionToken = url.searchParams.get('pending_token');
@@ -111,6 +99,17 @@
         * {
             touch-action: pan-x pan-y;
             -webkit-tap-highlight-color: transparent;
+        }
+
+        #finance-spent-card {
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            gap: 4px;
+        }
+
+        #finance-spent-card > :last-child {
+            margin-top: auto;
         }
 
         #home-page,
@@ -205,6 +204,27 @@
 
         .rotate-icon.expanded {
             transform: rotate(180deg);
+        }
+
+        .link-action-btn {
+            box-sizing: border-box;
+            width: 36px;
+            height: 36px;
+            min-width: 36px;
+            min-height: 36px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            line-height: 1;
+            font-size: 10px;
+            font-weight: 700;
+        }
+
+        .link-action-btn .material-symbols-rounded {
+            font-size: 18px;
+            line-height: 1;
         }
 
         .pb-safe {
@@ -399,8 +419,7 @@
                 </button>
             </div>
             <div class="flex items-center justify-center gap-2.5 whitespace-nowrap">
-                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden
-                    }} />
+                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden }} />
                 <h1 class="text-xl font-bold tracking-wide uppercase leading-none">{{ panel_brand_title }}</h1>
             </div>
             <div class="flex-1 flex items-center"></div>
@@ -512,8 +531,7 @@
                 </button>
             </div>
             <div class="flex items-center justify-center gap-2.5 whitespace-nowrap">
-                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden
-                    }} />
+                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden }} />
                 <h1 class="text-xl font-bold tracking-wide uppercase leading-none">{{ panel_brand_title }}</h1>
             </div>
             <div class="flex-1 flex items-center"></div>
@@ -616,8 +634,7 @@
                 </button>
             </div>
             <div class="flex items-center justify-center gap-2.5 whitespace-nowrap">
-                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden
-                    }} />
+                <img src="{{ webapp_logo }}" class="w-8 h-8 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden }} />
                 <h1 class="text-xl font-bold tracking-wide uppercase leading-none">{{ panel_brand_title }}</h1>
             </div>
             <div class="flex-1 flex items-center"></div>
@@ -673,26 +690,32 @@
             <div class="flex-1"></div>
         </header>
         <main class="flex flex-col gap-4">
-            <div class="bg-gradient-to-br from-blue-500/10 to-primary/5 border border-blue-500/20 rounded-3xl p-5 shadow-2xl relative overflow-hidden">
-                <div class="absolute -top-4 -right-4 opacity-10 rotate-12">
-                    <span class="material-symbols-rounded text-5xl">wallet</span>
+            <div id="finance-summary" class="grid grid-cols-1 gap-3">
+                <div id="finance-balance-card" class="bg-gradient-to-br from-blue-500/10 to-primary/5 border border-blue-500/20 rounded-3xl p-5 shadow-2xl relative overflow-hidden flex flex-col">
+                    <div class="absolute -top-4 -right-4 opacity-10 rotate-12">
+                        <span class="material-symbols-rounded text-5xl">wallet</span>
+                    </div>
+                    <div class="relative z-10 flex flex-col gap-1">
+                        <div class="text-[10px] text-gray-400 uppercase font-bold tracking-widest">Ваш баланс</div>
+                        <div id="finance-balance" data-balance-display class="text-3xl font-black text-white">—</div>
+                        <div class="text-[10px] text-gray-500 mt-1">Для оплаты подписки и других услуг</div>
+                    </div>
+                    <button id="topup-finance-btn" type="button"
+                        class="relative z-10 mt-4 self-start bg-white dark:bg-gray-200 text-gray-900 dark:text-black py-2.5 px-4 rounded-xl font-bold text-sm shadow-md hover:scale-[1.02] active:scale-[0.98] transition-transform flex items-center justify-center gap-1.5">
+                        <span class="material-symbols-rounded text-lg">add</span>
+                        <span>Пополнить</span>
+                    </button>
                 </div>
-                <div class="relative z-10 flex flex-col gap-1">
-                    <div class="text-[10px] text-gray-400 uppercase font-bold tracking-widest">Ваш баланс</div>
-                    <div id="finance-balance" data-balance-display class="text-3xl font-black text-white">—</div>
-                    <div class="text-[10px] text-gray-500 mt-1">Для оплаты подписки и других услуг</div>
+                <div id="finance-spent-card" class="bg-white/5 border border-white/10 rounded-3xl p-5 flex flex-col gap-1">
+                    <div class="text-[10px] text-gray-400 uppercase font-bold tracking-widest">Всего потрачено</div>
+                    <div id="finance-spent" class="text-3xl font-black text-white">—</div>
+                    <div class="text-[10px] text-gray-500 mt-auto">Оплаты и пополнения</div>
                 </div>
             </div>
-            <button id="topup-finance-btn" type="button"
-                class="w-full bg-white dark:bg-gray-200 text-gray-900 dark:text-black py-3.5 px-4 rounded-xl font-bold text-sm shadow-md hover:scale-[1.02] active:scale-[0.98] transition-transform flex items-center justify-center gap-2 group relative overflow-hidden">
-                <div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700"></div>
-                <span class="material-symbols-rounded text-lg">add_card</span>
-                <span>Пополнить баланс</span>
-            </button>
 
-            <div class="flex flex-col gap-3">
+            <div id="finance-history" class="bg-white/5 border border-white/10 rounded-3xl p-4 flex flex-col gap-3">
                 <div class="flex items-center justify-between px-1">
-                    <div class="text-[10px] text-gray-500 uppercase font-bold tracking-widest">История транзакций</div>
+                    <div class="text-sm font-bold text-white">История</div>
                     <button type="button" id="finance-tx-all-btn" class="text-[9px] text-primary font-bold hover:text-primary/70 transition-colors">Все →</button>
                 </div>
                 <div id="finance-transactions-preview" class="flex flex-col gap-2">
@@ -759,8 +782,7 @@
                 </button>
             </div>
             <div class="flex items-center justify-center gap-2 min-w-0 flex-shrink-0 whitespace-nowrap">
-                <img src="{{ webapp_logo }}" class="w-7 h-7 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden
-                    }} />
+                <img src="{{ webapp_logo }}" class="w-7 h-7 rounded-full object-cover flex-shrink-0 bg-black/30 border border-white/10" alt="LOGO" {{ logo_hidden }} />
                 <h1 id="support-header-title" class="text-lg font-bold tracking-wide uppercase leading-none truncate">
                     Служба заботы</h1>
             </div>

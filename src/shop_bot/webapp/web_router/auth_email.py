@@ -28,6 +28,33 @@ import uuid
 import asyncio
 
 
+def _password_reset_record(email_lower: str) -> dict | None:
+    from shop_bot.data_manager import database
+
+    # Источник истины — база: сайт и Mini App работают в разных процессах.
+    stored = database.load_password_reset(email_lower)
+    if not stored:
+        PASSWORD_RESET_TOKENS.pop(email_lower, None)
+        return None
+    record = {
+        "code_hash": stored.get("code_hash"),
+        "expires": float(stored.get("expires_at") or 0),
+        "attempts": int(stored.get("attempts") or 0),
+    }
+    PASSWORD_RESET_TOKENS[email_lower] = record
+    return record
+
+
+def _note_password_reset_failure(email_lower: str, record: dict) -> None:
+    from shop_bot.data_manager import database
+
+    record["attempts"] = database.bump_password_reset_attempt(email_lower)
+    PASSWORD_RESET_TOKENS[email_lower] = record
+    if record["attempts"] >= 5:
+        PASSWORD_RESET_TOKENS.pop(email_lower, None)
+        database.delete_password_reset(email_lower)
+
+
 async def _issue_email_verification_code(user_id: int, email: str) -> tuple[bool, str | None]:
     """Сгенерировать, сохранить и отправить новый код подтверждения email.
 
@@ -37,7 +64,6 @@ async def _issue_email_verification_code(user_id: int, email: str) -> tuple[bool
     с паузами при сетевых сбоях) выполняется в отдельном потоке через
     `asyncio.to_thread`, чтобы не блокировать event loop на время ожидания/повторов.
     """
-    import random
     from shop_bot.data_manager import database
     from shop_bot.modules.email_sender import send_activation_code, is_smtp_configured
 
@@ -45,7 +71,8 @@ async def _issue_email_verification_code(user_id: int, email: str) -> tuple[bool
         logger.error("Попытка отправить код активации email, но SMTP не настроен в админ-панели.")
         return False, "Отправка писем временно недоступна. Попробуйте позже или обратитесь в поддержку."
 
-    code = f"{random.randint(0, 999999):06d}"
+    import secrets
+    code = f"{secrets.randbelow(1000000):06d}"
     if not database.set_email_verification_code(user_id, code, ttl_seconds=EMAIL_CODE_TTL_SECONDS):
         return False, "Ошибка базы данных"
 
@@ -112,7 +139,7 @@ async def api_email_verify(request: Request, req: EmailVerifyRequest):
 
     token = str(uuid.uuid4())
     database.update_user_auth_token(user['telegram_id'], token)
-    return {"ok": True, "token": token}
+    return _auth_json(request, {"ok": True, "token": token}, token)
 
 
 @app.post("/api/auth/email/resend")
@@ -162,7 +189,7 @@ async def api_email_login(request: Request, req: EmailAuthRequest):
 
     token = str(uuid.uuid4())
     database.update_user_auth_token(user['telegram_id'], token)
-    return {"ok": True, "token": token}
+    return _auth_json(request, {"ok": True, "token": token}, token)
 
 
 @app.post("/api/auth/email/reset/request")
@@ -178,14 +205,17 @@ async def api_email_reset_request(request: Request, req: PasswordResetRequest):
     if not user or database.is_email_only_user(user.get("telegram_id")):
         return {"ok": True}
 
-    import random
+    import secrets
     import time
     email_lower = req.email.lower().strip()
-    code = str(random.randint(100000, 999999))
-    PASSWORD_RESET_TOKENS[email_lower] = {
+    code = str(100000 + secrets.randbelow(900000))
+    record = {
         "code_hash": _hash_password_reset_code(email_lower, code),
         "expires": time.time() + PASSWORD_RESET_TTL_SECONDS,
+        "attempts": 0,
     }
+    PASSWORD_RESET_TOKENS[email_lower] = record
+    database.save_password_reset(email_lower, record["code_hash"], record["expires"])
     
     try:
         success = await _send_telegram_message(
@@ -194,10 +224,12 @@ async def api_email_reset_request(request: Request, req: PasswordResetRequest):
         )
         if not success:
             PASSWORD_RESET_TOKENS.pop(email_lower, None)
+            database.delete_password_reset(email_lower)
             return {"ok": True}
     except Exception as e:
         logger.error(f"Failed to call _send_telegram_message: {e}")
         PASSWORD_RESET_TOKENS.pop(email_lower, None)
+        database.delete_password_reset(email_lower)
         return {"ok": True}
 
     return {"ok": True}
@@ -211,16 +243,12 @@ async def api_email_reset_check(request: Request, req: PasswordResetCheckRequest
     if limited:
         return limited
     email_lower = req.email.lower().strip()
-    if email_lower not in PASSWORD_RESET_TOKENS:
-        return {"ok": False, "error": "Код не запрашивался или истёк"}
-        
-    token_data = PASSWORD_RESET_TOKENS[email_lower]
-    if time.time() > token_data["expires"]:
-        return {"ok": False, "error": "Код устарел"}
-        
+    token_data = _password_reset_record(email_lower)
+    if not token_data or time.time() > token_data["expires"] or int(token_data.get("attempts") or 0) >= 5:
+        return {"ok": False, "error": "Неверный или устаревший код"}
     if not _password_reset_code_matches(email_lower, req.code, token_data.get("code_hash")):
-        return {"ok": False, "error": "Неверный код"}
-        
+        _note_password_reset_failure(email_lower, token_data)
+        return {"ok": False, "error": "Неверный или устаревший код"}
     return {"ok": True}
 
 
@@ -232,26 +260,65 @@ async def api_email_reset_verify(request: Request, req: PasswordResetVerifyReque
     if limited:
         return limited
     email_lower = req.email.lower().strip()
-    if email_lower not in PASSWORD_RESET_TOKENS:
-        return {"ok": False, "error": "Код не запрашивался или истёк"}
-        
-    token_data = PASSWORD_RESET_TOKENS[email_lower]
-    if time.time() > token_data["expires"]:
-        del PASSWORD_RESET_TOKENS[email_lower]
-        return {"ok": False, "error": "Код устарел"}
-        
+    token_data = _password_reset_record(email_lower)
+    if not token_data or time.time() > token_data["expires"] or int(token_data.get("attempts") or 0) >= 5:
+        PASSWORD_RESET_TOKENS.pop(email_lower, None)
+        return {"ok": False, "error": "Неверный или устаревший код"}
     if not _password_reset_code_matches(email_lower, req.code, token_data.get("code_hash")):
-        return {"ok": False, "error": "Неверный код"}
-        
+        _note_password_reset_failure(email_lower, token_data)
+        return {"ok": False, "error": "Неверный или устаревший код"}
+
     from shop_bot.data_manager import database
     pw_err = _validate_password(req.new_password)
     if pw_err:
         return {"ok": False, "error": pw_err}
     if not database.update_user_password(req.email, req.new_password):
         return {"ok": False, "error": "Ошибка базы данных"}
-        
-    del PASSWORD_RESET_TOKENS[email_lower]
-    return {"ok": True}
+
+    user = database.get_user_by_email(req.email)
+    if user:
+        database.update_user_auth_token(user["telegram_id"], str(uuid.uuid4()))
+    PASSWORD_RESET_TOKENS.pop(email_lower, None)
+    database.delete_password_reset(email_lower)
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"ok": True})
+    _clear_webapp_auth_cookie(response, request)
+    return response
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(request: Request):
+    from shop_bot.data_manager import database
+    from fastapi.responses import JSONResponse
+    import uuid as uuid_mod
+
+    user = _resolve_user_from_request_token({}, request)
+    if user:
+        database.update_user_auth_token(int(user["telegram_id"]), str(uuid_mod.uuid4()))
+    response = JSONResponse({"ok": True})
+    _clear_webapp_auth_cookie(response, request)
+    return response
+
+
+@app.post("/api/auth/adopt")
+async def api_auth_adopt(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    token = data.get("token") if isinstance(data, dict) else None
+    token = token.strip() if isinstance(token, str) else ""
+    if not token:
+        auth = request.headers.get("Authorization") or ""
+        if auth.startswith("Bearer "):
+            token = auth.split(" ", 1)[1].strip()
+    user = None
+    if token:
+        from shop_bot.data_manager import database
+        user = database.get_user_by_auth_token(token)
+    if not user or user.get("is_banned"):
+        return {"ok": False, "error": "Unauthorized"}
+    return _auth_json(request, {"ok": True}, token)
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы
@@ -267,4 +334,6 @@ __all__ = [
     "api_email_reset_request",
     "api_email_reset_check",
     "api_email_reset_verify",
+    "api_auth_logout",
+    "api_auth_adopt",
 ]

@@ -181,7 +181,7 @@ def test_tabs_split_ordinary_unactivated_and_self_activated(temp_db, monkeypatch
     assert "Обычный ключ" not in html
     assert "Активированный подарок" not in html
 
-    status = client.get("/api/user-status", params={"token": token})
+    status = client.get("/api/user-status", headers={"Authorization": f"Bearer {token}"})
     names = [k.get("name") for k in status.json().get("keys") or []]
     assert "Обычный ключ" in names
     assert "Активированный подарок" in names

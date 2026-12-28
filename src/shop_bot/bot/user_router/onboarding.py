@@ -71,6 +71,24 @@ def register_onboarding(user_router: Router) -> None:
                 await message.answer("⚠️ Не удалось выполнить вход. Попробуйте ещё раз.")
             return
 
+        if command.args and command.args.startswith('sync_'):
+            sync_code = command.args[5:]
+            try:
+                from shop_bot.data_manager import database
+                email_user_id = database.consume_webapp_sync_code(sync_code)
+                if not email_user_id:
+                    await message.answer("⚠️ Ссылка для привязки устарела. Откройте кабинет и запросите её снова.")
+                    return
+                result = database.link_telegram_to_email_user(email_user_id, user_id, username)
+                if result is True:
+                    await message.answer("✅ Telegram привязан к аккаунту. Вернитесь в кабинет.")
+                else:
+                    await message.answer(f"⚠️ {result}")
+            except Exception:
+                logger.warning("Не удалось обработать sync_ deep-link", exc_info=True)
+                await message.answer("⚠️ Не удалось привязать Telegram. Попробуйте ещё раз.")
+            return
+
         # Обрабатываем активацию подарка
         if command.args and command.args.startswith('gift_'):
             gift_code = command.args[5:]  # Убираем "gift_"
@@ -170,6 +188,10 @@ def register_onboarding(user_router: Router) -> None:
 
         if not channel_url and (not terms_url or not privacy_url):
             set_terms_agreed(user_id)
+            await message.answer(
+                "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                reply_markup=keyboards.main_reply_keyboard,
+            )
             await show_main_menu(message)
             return
 
@@ -179,6 +201,10 @@ def register_onboarding(user_router: Router) -> None:
 
         if not show_welcome_screen:
             set_terms_agreed(user_id)
+            await message.answer(
+                "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                reply_markup=keyboards.main_reply_keyboard,
+            )
             await show_main_menu(message)
             return
 
@@ -295,6 +321,10 @@ def register_onboarding(user_router: Router) -> None:
                 if not channel_url and (not terms_url or not privacy_url):
                     set_terms_agreed(user_id)
                     # Переходим прямо в главное меню
+                    await message.answer(
+                        "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                        reply_markup=keyboards.main_reply_keyboard,
+                    )
                     await show_main_menu(message)
                 else:
                     # Показываем экран приветствия с согласием
@@ -303,6 +333,10 @@ def register_onboarding(user_router: Router) -> None:
                     
                     if not show_welcome_screen:
                         set_terms_agreed(user_id)
+                        await message.answer(
+                            "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                            reply_markup=keyboards.main_reply_keyboard,
+                        )
                         await show_main_menu(message)
                     else:
                         welcome_parts = ["<b>Добро пожаловать!</b>\n"]
@@ -378,6 +412,10 @@ def register_onboarding(user_router: Router) -> None:
 
                 if not channel_url and (not terms_url or not privacy_url):
                     set_terms_agreed(user_id)
+                    await callback.message.answer(
+                        "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                        reply_markup=keyboards.main_reply_keyboard,
+                    )
                     # Редактируем или отправляем главное меню
                     try:
                         await show_main_menu(callback.message, edit_message=True)
@@ -390,6 +428,10 @@ def register_onboarding(user_router: Router) -> None:
                     
                     if not show_welcome_screen:
                         set_terms_agreed(user_id)
+                        await callback.message.answer(
+                            "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                            reply_markup=keyboards.main_reply_keyboard,
+                        )
                         try:
                             await show_main_menu(callback.message, edit_message=True)
                         except Exception:

@@ -81,7 +81,7 @@ class PasswordResetVerifyRequest(BaseModel):
 
 
 class SyncTgRequest(BaseModel):
-    token: str
+    token: str | None = None
     init_data: str
 
 
@@ -136,6 +136,13 @@ class RenameKeyRequest(BaseModel):
     token: str | None = None
 
 
+class PersonalKeyRequest(BaseModel):
+    user_id: int | None = None  # ignored; identity from token only
+    key_id: int
+    personal: bool
+    token: str | None = None
+
+
 class DeleteAllDevicesRequest(BaseModel):
     user_id: int | None = None  # ignored; identity from token only
     key_id: int
@@ -163,6 +170,12 @@ class CheckPaymentRequest(BaseModel):
 class PaymentQrRequest(BaseModel):
     payment_id: str
     kind: str
+    token: str | None = None
+    init_data: str | None = None
+
+
+class LinkQrRequest(BaseModel):
+    url: str
     token: str | None = None
     init_data: str | None = None
 
@@ -235,11 +248,13 @@ __all__ = [
     "CreateLteTopUpPaymentRequest",
     "ApplyPromoRequest",
     "RenameKeyRequest",
+    "PersonalKeyRequest",
     "DeleteAllDevicesRequest",
     "SearchKeysRequest",
     "KeysLiveStateRequest",
     "CheckPaymentRequest",
     "PaymentQrRequest",
+    "LinkQrRequest",
     "VerifyPlategaPaymentRequest",
     "KeyActionRequest",
     "DeleteDeviceRequest",

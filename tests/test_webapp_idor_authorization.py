@@ -100,7 +100,7 @@ def test_user_status_requires_token_and_scopes_to_token_owner(temp_db):
     client = _client()
     assert client.get(f"/api/user-status?user_id={other_id}").status_code == 401
 
-    resp = client.get(f"/api/user-status?token={token}")
+    resp = client.get("/api/user-status", headers={"Authorization": f"Bearer {token}"})
     data = resp.json()
     assert data.get("ok") is True
     assert data.get("balance") == 77.0
@@ -114,7 +114,7 @@ def test_user_transactions_requires_token(temp_db):
     client = _client()
 
     assert client.get("/api/user/transactions?user_id=91020").status_code == 401
-    resp = client.get(f"/api/user/transactions?token={token}")
+    resp = client.get("/api/user/transactions", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     assert resp.json().get("ok") is True
 

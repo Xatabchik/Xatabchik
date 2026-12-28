@@ -26,17 +26,21 @@ def _esc_gift(value) -> str:
 
 
 def _gift_link_row_html(label: str, link: str, share_text: str) -> str:
-    """Одна строка со ссылкой активации подарка: текст ссылки + копировать + поделиться."""
+    """Одна строка со ссылкой активации подарка: текст ссылки + копировать + QR + поделиться."""
+    safe_link = _esc_gift(link)
     return f"""
     <div class="flex flex-col gap-1 min-w-0">
         <div class="text-[9px] text-gray-500 font-bold uppercase tracking-wider px-0.5">{_esc_gift(label)}</div>
         <div class="flex items-center gap-2 min-w-0">
-            <div class="flex-1 min-w-0 bg-black/30 rounded-lg px-3 py-1.5 text-[10px] text-gray-300 font-mono truncate">{_esc_gift(link)}</div>
-            <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-1.5 hover:bg-primary/30 active:scale-95 transition-all">
+            <div class="flex-1 min-w-0 bg-black/30 rounded-lg px-3 py-1.5 text-[10px] text-gray-300 font-mono truncate">{safe_link}</div>
+            <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                 <span class="material-symbols-rounded text-sm">content_copy</span>
             </button>
+            <button type="button" data-qr-action="link" data-url="{safe_link}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                QR
+            </button>
             <a href="https://t.me/share/url?url={quote(link, safe='')}&text={quote(share_text, safe='')}" target="_blank"
-               class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-1.5 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+               class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                 <span class="material-symbols-rounded text-sm">send</span>
             </a>
         </div>
@@ -77,8 +81,8 @@ def _get_gift_fallback_card_html(g: dict, badge_html: str, action_block_html: st
     """Карточка подарка на случай, если связанный VPN-ключ не найден (например,
     ещё не успел создаться) — но со всеми теми же полями/кнопками, что и у
     полной карточки, чтобы подарок был полноценно управляемым в любом случае."""
-    host_name = g.get("host_name") or "Подарок"
-    created_at = (g.get("created_at") or "")[:10]
+    host_name = _esc_gift(g.get("host_name") or "Подарок")
+    created_at = _esc_gift((g.get("created_at") or "")[:10])
     return f"""
         <div class="glass-card border border-white/10 rounded-2xl p-3 flex flex-col gap-2 mb-3">
             <div class="flex items-center justify-between">
@@ -114,6 +118,8 @@ def _gift_activation_links(gift_code: str, *, absolute: bool = False) -> tuple[s
     webapp_domain = (get_setting("webapp_domain") or "").strip().rstrip("/")
     if absolute and webapp_domain and not webapp_domain.lower().startswith(("http://", "https://")):
         webapp_domain = f"https://{webapp_domain}"
+    from shop_bot.webapp.site_settings import public_base_url
+    webapp_domain = public_base_url(webapp_domain)
     webapp_link = f"{webapp_domain}/gift/{gift_code}" if webapp_domain else ""
     telegram_link = f"https://t.me/{bot_username}?start=gift_{gift_code}" if bot_username else ""
     return webapp_link, telegram_link
@@ -249,7 +255,7 @@ def _activate_gift_for_user(user_id: int, gift_code: str) -> dict:
         return {"ok": True, "status": "activated", "message": "Подарок успешно активирован! Ключ добавлен в ваш профиль."}
     except Exception as e:
         logger.error(f"Gift activate error for user {user_id}, gift {gift_code}: {e}")
-        return {"ok": False, "status": "error", "message": str(e)}
+        return {"ok": False, "status": "error", "message": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/gift/activate")
@@ -268,7 +274,7 @@ async def api_gift_activate(req: GiftActivateRequest, request: Request):
         return {"ok": True, "message": result["message"]}
     except Exception as e:
         logger.error(f"Gift activate error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

@@ -24,7 +24,7 @@ import os
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-app = FastAPI()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -33,6 +33,10 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 async def _webapp_no_cache_middleware(request, call_next):
     response = await call_next(request)
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if request.url.scheme == "https" or forwarded == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     path = request.url.path
     if path.startswith("/static/"):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -66,6 +70,14 @@ async def _webapp_no_cache_middleware(request, call_next):
         if "content-security-policy" not in response.headers:
             # Имя из _core через _link_namespace(), не значением: на импорте не нужно.
             response.headers["Content-Security-Policy"] = _WEBAPP_PAGE_CSP
+        cookie_token = request.cookies.get("auth_token")
+        if cookie_token:
+            try:
+                user = _resolve_user_from_request_token({}, request)
+            except Exception:
+                user = None
+            if user and not user.get("is_banned"):
+                _set_webapp_auth_cookie(response, cookie_token, request)
     return response
 
 

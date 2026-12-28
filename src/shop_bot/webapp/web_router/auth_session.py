@@ -12,7 +12,10 @@ import shop_bot.data_manager.remnawave_repository as rw_repo
 from urllib.parse import urlencode
 
 _AUTH_COOKIE_NAME = "auth_token"
-_AUTH_COOKIE_MAX_AGE = 31536000
+_AUTH_PRESENT_COOKIE = "auth_present"
+_AUTH_LOGIN_COOKIE = "auth_login"
+_AUTH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
+_AUTH_LOGIN_MAX_AGE = 10 * 60
 
 
 def _resolve_user_from_request_token(data: dict, request: Request) -> dict | None:
@@ -20,21 +23,25 @@ def _resolve_user_from_request_token(data: dict, request: Request) -> dict | Non
     if token and token.startswith("Bearer "):
         token = token.split(" ", 1)[1]
 
-    if not token:
-        token = request.cookies.get("auth_token")
-
-    if not token:
+    cookie_token = request.cookies.get("auth_token")
+    candidates = []
+    if token:
+        candidates.append(token)
+    if cookie_token and cookie_token not in candidates:
+        candidates.append(cookie_token)
+    if not candidates:
         return None
 
-    uid = TEMP_AUTH_TOKENS.get(token)
-    if uid:
-        return get_user(uid)
-    try:
-        u = rw_repo.get_user_by_auth_token(token)
-        if u:
-            return u
-    except Exception:
-        pass
+    for candidate in candidates:
+        uid = TEMP_AUTH_TOKENS.get(candidate)
+        if uid:
+            return get_user(uid)
+        try:
+            user = rw_repo.get_user_by_auth_token(candidate)
+            if user:
+                return user
+        except Exception:
+            pass
     return None
 
 
@@ -101,16 +108,62 @@ def _root_url_without_auth_token(request: Request) -> str:
     return "/?" + urlencode(pairs)
 
 
-def _set_webapp_auth_cookie(response, token: str) -> None:
-    """Тот же auth_token cookie, что ставит JS: path=/, SameSite=Lax, не HttpOnly."""
+def _request_is_https(request: Request | None) -> bool:
+    if request is None:
+        return False
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if forwarded:
+        return forwarded == "https"
+    return request.url.scheme == "https"
+
+
+def _set_webapp_auth_cookie(response, token: str, request: Request | None = None) -> None:
+    """Сессия только в HttpOnly cookie. JS видит лишь флаг auth_present."""
+    secure = _request_is_https(request)
     response.set_cookie(
         key=_AUTH_COOKIE_NAME,
         value=token,
         max_age=_AUTH_COOKIE_MAX_AGE,
         path="/",
-        httponly=False,
+        httponly=True,
+        secure=secure,
         samesite="lax",
     )
+    response.set_cookie(
+        key=_AUTH_PRESENT_COOKIE,
+        value="1",
+        max_age=_AUTH_COOKIE_MAX_AGE,
+        path="/",
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+    )
+
+
+def _clear_webapp_auth_cookie(response, request: Request | None = None) -> None:
+    secure = _request_is_https(request)
+    for name in (_AUTH_COOKIE_NAME, _AUTH_PRESENT_COOKIE, _AUTH_LOGIN_COOKIE):
+        response.delete_cookie(name, path="/", secure=secure, samesite="lax", httponly=(name != _AUTH_PRESENT_COOKIE))
+
+
+def _set_login_binder_cookie(response, binder: str, request: Request | None = None) -> None:
+    response.set_cookie(
+        key=_AUTH_LOGIN_COOKIE,
+        value=binder,
+        max_age=_AUTH_LOGIN_MAX_AGE,
+        path="/",
+        httponly=True,
+        secure=_request_is_https(request),
+        samesite="lax",
+    )
+
+
+def _auth_json(request: Request, payload: dict, token: str, status_code: int = 200):
+    from fastapi.responses import JSONResponse
+
+    response = JSONResponse(payload, status_code=status_code)
+    _set_webapp_auth_cookie(response, token, request)
+    return response
 
 
 def _legacy_auth_token_redirect(request: Request, token: str | None):
@@ -125,7 +178,7 @@ def _legacy_auth_token_redirect(request: Request, token: str | None):
     except Exception:
         user = None
     if user:
-        _set_webapp_auth_cookie(response, token)
+        _set_webapp_auth_cookie(response, token, request)
     return response
 
 
@@ -138,5 +191,11 @@ __all__ = [
     "_resolve_authenticated_user",
     "_unauthorized",
     "_require_authenticated_user",
+    "_set_webapp_auth_cookie",
+    "_clear_webapp_auth_cookie",
+    "_set_login_binder_cookie",
+    "_auth_json",
+    "_request_is_https",
     "_legacy_auth_token_redirect",
+    "_AUTH_LOGIN_COOKIE",
 ]

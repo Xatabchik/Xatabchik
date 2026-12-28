@@ -47,6 +47,7 @@ def test_copy_key_stays_on_data_key_action_delegation():
     assert 'onclick="copyKey' not in html
     assert 'onclick="copyKey' not in keys
     assert 'data-key-action="copy-key"' in keys
+    assert 'data-qr-action="link"' in keys
     assert "closest('[data-key-action]')" in js
     assert "action === 'copy-key'" in js
     assert "copyKey(btn, url)" in js

@@ -553,7 +553,7 @@ def test_webapp_shows_host_packages_for_inheriting_plan(temp_db):
     key_id = _seed_key(database, host_name, plan_ids[2], 97001)
     token = issue_auth_token(97001)
 
-    data = _webapp_client().get("/api/lte-packages", params={"key_id": key_id, "token": token}).json()
+    data = _webapp_client().get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {token}"}).json()
     assert data["ok"] is True, data
     assert [p["size_gb"] for p in data["packages"]] == [float(s) for s, _ in GRID]
     # Лимит унаследован от хоста: 0 ГБ / 100 ГБ.
@@ -568,11 +568,11 @@ def test_webapp_override_hides_host_packages_and_all_disabled_hides_topup(temp_d
     token = issue_auth_token(97002)
     client = _webapp_client()
 
-    data = client.get("/api/lte-packages", params={"key_id": key_id, "token": token}).json()
+    data = client.get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {token}"}).json()
     assert [p["size_gb"] for p in data["packages"]] == [7.0]
 
     database.update_traffic_package(own, is_active=False)
-    data = client.get("/api/lte-packages", params={"key_id": key_id, "token": token}).json()
+    data = client.get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {token}"}).json()
     assert data["ok"] is False
 
 

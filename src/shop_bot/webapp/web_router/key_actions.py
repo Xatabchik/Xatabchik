@@ -15,6 +15,7 @@ from shop_bot.webapp.web_router._core import limiter
 from shop_bot.webapp.web_router.models import (
     DeleteAllDevicesRequest,
     KeysLiveStateRequest,
+    PersonalKeyRequest,
     RenameKeyRequest,
     SearchKeysRequest,
 )
@@ -27,10 +28,9 @@ KEYS_LIVE_STATE_RATE_LIMIT = "20/minute"
 
 
 @app.get("/api/user-status")
-async def api_user_status(request: Request, token: str | None = None):
+async def api_user_status(request: Request):
     try:
-        # Prefer query token; also accept Authorization header via helper.
-        user = _require_authenticated_user(request, token=token)
+        user = _require_authenticated_user(request)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -42,10 +42,32 @@ async def api_user_status(request: Request, token: str | None = None):
             await _enrich_keys_live(keys)
             formatted_keys = [_process_key_data(k) for k in keys]
         
-        return {"ok": True, "keys": formatted_keys, "balance": float(user.get("balance") or 0.0)}
+        return {
+            "ok": True,
+            "keys": formatted_keys,
+            "balance": float(user.get("balance") or 0.0),
+            "total_spent": float(user.get("total_spent") or 0.0),
+        }
     except Exception as e:
         logger.error(f"User status error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
+
+
+@app.post("/api/key/personal")
+async def api_key_personal(req: PersonalKeyRequest, request: Request):
+    try:
+        user = _resolve_user_from_request_token({"token": req.token}, request)
+        if not user or user.get("is_banned"):
+            return {"ok": False, "error": "Access denied"}
+        from shop_bot.data_manager.remnawave_repository import set_key_personal
+
+        ok, error = set_key_personal(int(user["telegram_id"]), req.key_id, bool(req.personal))
+        if ok:
+            return {"ok": True, "personal": bool(req.personal)}
+        return {"ok": False, "error": error or "Не удалось сохранить отметку"}
+    except Exception as e:
+        logger.error(f"Error updating personal key: {e}")
+        return {"ok": False, "error": "Не удалось сохранить отметку"}
 
 
 @app.post("/api/key/rename")
@@ -71,7 +93,7 @@ async def api_key_rename(req: RenameKeyRequest, request: Request):
         return {"ok": False, "error": "Не удалось обновить название"}
     except Exception as e:
         logger.error(f"Error renaming key: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/key/devices/delete-all")
@@ -116,7 +138,7 @@ async def api_key_devices_delete_all(req: DeleteAllDevicesRequest, request: Requ
         return {"ok": True, "deleted": deleted, "total": len(devices)}
     except Exception as e:
         logger.error(f"Error deleting all devices: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.get("/api/user/transactions")
@@ -124,10 +146,9 @@ async def api_user_transactions(
     request: Request,
     page: int = 1,
     per_page: int = 10,
-    token: str | None = None,
 ):
     try:
-        user = _require_authenticated_user(request, token=token)
+        user = _require_authenticated_user(request)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -171,7 +192,7 @@ async def api_user_transactions(
         }
     except Exception as e:
         logger.error(f"Error fetching transactions: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/keys/search")
@@ -195,11 +216,21 @@ async def api_keys_search(req: SearchKeysRequest, request: Request):
         # Reuse the same card renderer as the main "Мои ключи" list so search
         # results get full parity: same buttons, same data-* event wiring.
         html = _get_profile_keys_html(found_keys) if found_keys else ""
+        items = []
+        for key in found_keys:
+            data = _process_key_data(key)
+            items.append({
+                "name": data.get("user_key_name") or data.get("name") or "Подписка",
+                "host_name": data.get("host_name") or "",
+                "expire_date_str": data.get("expire_date_str") or "",
+                "remaining_str": data.get("remaining_str") or "",
+                "status_text": data.get("status_text") or "",
+            })
 
-        return {"ok": True, "html": html, "total": len(found_keys)}
+        return {"ok": True, "html": html, "items": items, "total": len(found_keys)}
     except Exception as e:
         logger.error(f"Error searching keys: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/keys/live-state")

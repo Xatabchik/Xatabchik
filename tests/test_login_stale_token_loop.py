@@ -20,10 +20,8 @@ def test_stale_auth_token_cookie_gets_login_page(app_client):
     assert "check-token" in resp.text, "ожидалась страница входа"
 
 
-def test_login_page_redirects_with_saved_token_only_once_per_window():
+def test_login_page_adopts_legacy_token_without_storing_session_secret():
     html = LOGIN_HTML.read_text(encoding="utf-8")
-    guard = html.index("login_redirect_at")
-    redirect = html.index('window.location.href = appendPendingToken("/");', guard)
-    remove = html.index("removeAuthToken();", redirect)
-    assert guard < redirect < remove
-    assert "Date.now() - lastTry > 15000" in html
+    assert "localStorage.setItem('auth_token'" not in html
+    assert "/api/auth/adopt" in html
+    assert "login_redirect_at" not in html

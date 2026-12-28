@@ -16,6 +16,7 @@ from shop_bot.webapp.web_router.models import CreatePaymentRequest, PaymentMetho
 
 from fastapi import Request
 from shop_bot.data_manager.remnawave_repository import get_setting
+from shop_bot.webapp.site_settings import payment_return_url
 import uuid
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -387,7 +388,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
             price_str = f"{final_price:.2f}"
             payload = {
                 "amount": {"value": price_str, "currency": "RUB"},
-                "confirmation": {"type": "redirect", "return_url": f"https://t.me/{get_setting('telegram_bot_username')}"},
+                "confirmation": {"type": "redirect", "return_url": payment_return_url(f"https://t.me/{get_setting('telegram_bot_username')}", "keys")},
                 "capture": True, "description": comment, "metadata": meta
             }
             receipt = _yookassa_receipt(f"Подписка на {_duration_label(months, duration_days)}", price_str)
@@ -409,7 +410,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                 return {"ok": True, "payment_url": pay_url, "payment_id": pid, "message": "Счёт создан"}
             except Exception as e:
                 logger.error(f"YooKassa error: {e}")
-                return {"ok": False, "error": f"Ошибка YooKassa: {e}"}
+                return {"ok": False, "error": "Ошибка YooKassa. Попробуйте позже"}
 
         # --- Platega ---
         elif method_id == "pay_platega":
@@ -429,7 +430,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
             desc = f"Order {pid}"
             try:
                 platega = _platega_api() or PlategaAPI(mid, key)
-                url, txid = await platega.create_payment(float(final_price), desc, pid, f"https://t.me/{get_setting('telegram_bot_username')}", f"https://t.me/{get_setting('telegram_bot_username')}", 2)
+                site_return = payment_return_url(f"https://t.me/{get_setting('telegram_bot_username')}", "keys")
+                url, txid = await platega.create_payment(float(final_price), desc, pid, site_return, site_return, 2)
                 if url:
                     _store_platega_transaction_id(pid, user_id, float(final_price), meta, txid)
                     kb = create_payment_keyboard(url)
@@ -437,7 +439,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                     return {"ok": True, "payment_url": url, "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка получения ссылки Platega"}
             except Exception as e:
-                return {"ok": False, "error": f"Ошибка Platega: {e}"}
+                logger.error(f"Platega error: {e}")
+                return {"ok": False, "error": "Ошибка Platega. Попробуйте позже"}
 
         # --- RollyPay ---
         elif method_id == "pay_rollypay":
@@ -455,7 +458,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
             if pending_err:
                 return pending_err
             comment = get_transaction_comment({"id": user_id, "username": user.get("username")}, action_name, months, host_name)
-            return_url = f"https://t.me/{get_setting('telegram_bot_username')}"
+            return_url = payment_return_url(f"https://t.me/{get_setting('telegram_bot_username')}", "keys")
             try:
                 rollypay = _rollypay_api()
                 if not rollypay:
@@ -493,7 +496,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
             desc = f"Order {pid}"
             try:
                 platega = _platega_api() or PlategaAPI(mid, key)
-                url, txid = await platega.create_payment(float(final_price), desc, pid, f"https://t.me/{get_setting('telegram_bot_username')}", f"https://t.me/{get_setting('telegram_bot_username')}", 13)
+                site_return = payment_return_url(f"https://t.me/{get_setting('telegram_bot_username')}", "keys")
+                url, txid = await platega.create_payment(float(final_price), desc, pid, site_return, site_return, 13)
                 if url:
                     _store_platega_transaction_id(pid, user_id, float(final_price), meta, txid)
                     kb = create_payment_keyboard(url)
@@ -501,7 +505,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                     return {"ok": True, "payment_url": url, "payment_id": pid, "message": "Счёт создан"}
                 return {"ok": False, "error": "Ошибка получения ссылки Platega Crypto"}
             except Exception as e:
-                 return {"ok": False, "error": f"Ошибка Platega Crypto: {e}"}
+                 logger.error(f"Platega Crypto error: {e}")
+                 return {"ok": False, "error": "Ошибка Platega Crypto. Попробуйте позже"}
 
          # --- CryptoBot ---
         elif method_id == "pay_cryptobot":
@@ -530,7 +535,8 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                      return {"ok": True, "payment_url": res[0], "payment_id": pid, "message": "Счёт создан"}
                  return {"ok": False, "error": "Ошибка API CryptoBot"}
              except Exception as e:
-                 return {"ok": False, "error": f"Ошибка CryptoBot: {e}"}
+                 logger.error(f"CryptoBot error: {e}")
+                 return {"ok": False, "error": "Ошибка CryptoBot. Попробуйте позже"}
              
         # --- Heleket ---
         elif method_id == "pay_heleket":
@@ -552,7 +558,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
                     currency="RUB", 
                     description=f"Payment for {host_name}",
                     order_id=pid,
-                    return_url=f"https://t.me/{get_setting('telegram_bot_username')}",
+                    return_url=payment_return_url(f"https://t.me/{get_setting('telegram_bot_username')}", "keys"),
                     user_id=user_id,
                     email=user.get('email', 'no-email')
                 )
@@ -567,7 +573,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
 
             except Exception as e:
                 logger.error(f"Heleket error: {e}")
-                return {"ok": False, "error": f"Ошибка Heleket: {e}"}
+                return {"ok": False, "error": "Ошибка Heleket. Попробуйте позже"}
                 
         # --- YooMoney ---
         elif method_id == "pay_yoomoney":
@@ -747,7 +753,7 @@ async def api_create_payment(req: CreatePaymentRequest, request: Request):
         return {"ok": False, "error": "Метод не поддерживается"}
     except Exception as e:
         logger.error(f"API Create Payment Error: {e}")
-        return {"ok": False, "error": str(e), "details": traceback.format_exc()}
+        return {"ok": False, "error": "Не удалось создать платёж"}
 
 
 def _rollback_internal_payment(

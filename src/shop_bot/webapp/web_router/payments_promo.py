@@ -64,7 +64,7 @@ async def api_apply_promo(req: ApplyPromoRequest, request: Request):
         }
     except Exception as e:
         logger.error(f"API apply-promo error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

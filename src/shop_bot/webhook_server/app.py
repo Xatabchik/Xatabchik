@@ -76,6 +76,7 @@ from shop_bot.data_manager.remnawave_repository import (
 
     get_all_ssh_targets, get_ssh_target, create_ssh_target, update_ssh_target_fields, delete_ssh_target,
     get_user,
+    telegram_phone_link,
     get_admin_stats,
 )
 from shop_bot.data_manager.database import (
@@ -137,7 +138,8 @@ from shop_bot.data_manager.database import (
     create_broadcast_campaign, get_broadcast_campaigns, get_broadcast_campaign,
     update_broadcast_campaign, toggle_broadcast_campaign, delete_broadcast_campaign,
     get_pending_broadcast_recipients, record_broadcast_sends, mark_broadcast_run,
-    get_broadcast_stats,
+    get_broadcast_stats, broadcast_audience_label, normalize_broadcast_targeting,
+    broadcast_campaign_finished,
 )
 from shop_bot.data_manager.database import (
     list_referral_payout_methods, list_referral_withdrawal_requests,
@@ -316,6 +318,46 @@ def _dispatch_bot_notification(user_id: int, text: str) -> None:
     threading.Thread(target=_worker, name="shopbot-user-notification", daemon=True).start()
 
 
+def _send_bot_message_now(user_id: int, text: str) -> bool:
+    """Синхронно отправить сообщение пользователю бота и вернуть успех."""
+    loop = None
+    try:
+        loop = _bot_controller.get_loop()
+    except Exception:
+        loop = None
+
+    live_bot = None
+    try:
+        live_bot = _bot_controller.get_bot_instance() if _bot_controller else None
+    except Exception:
+        live_bot = None
+
+    async def _send(bot_instance):
+        await bot_instance.send_message(int(user_id), text, parse_mode="HTML")
+
+    if live_bot and loop and getattr(loop, "is_running", lambda: False)():
+        future = asyncio.run_coroutine_threadsafe(_send(live_bot), loop)
+        future.result(timeout=20)
+        return True
+
+    token = (get_setting("telegram_bot_token") or "").strip()
+    if not token:
+        return False
+
+    async def _run():
+        bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            await _send(bot)
+        finally:
+            try:
+                await bot.close()
+            except Exception:
+                pass
+
+    asyncio.run(_run())
+    return True
+
+
 
 ALL_SETTINGS_KEYS = [
     "panel_login",
@@ -440,6 +482,7 @@ ALL_SETTINGS_KEYS = [
     "webapp_title",
     "webapp_logo",
     "webapp_icon",
+    "site_origin",
     "smtp_host",
     "smtp_port",
     "smtp_user",
@@ -1713,11 +1756,30 @@ def create_webhook_app(bot_controller_instance):
         campaigns = get_broadcast_campaigns()
         for c in campaigns:
             c['stats'] = get_broadcast_stats(c['id'])
+            c['audience_label'] = broadcast_audience_label(c)
+            try:
+                c['selected_hosts'] = json.loads(c.get('filter_hosts') or '[]')
+            except (TypeError, ValueError):
+                c['selected_hosts'] = []
+            try:
+                c['selected_plans'] = [int(item) for item in json.loads(c.get('filter_plans') or '[]')]
+            except (TypeError, ValueError):
+                c['selected_plans'] = []
+        hosts = []
+        for host in get_all_hosts() or []:
+            host_name = str(host.get('host_name') or '').strip()
+            if not host_name:
+                continue
+            hosts.append({
+                'host_name': host_name,
+                'plans': get_plans_for_host(host_name) or [],
+            })
         common_data = get_common_template_data()
         return render_template(
             'analytics/broadcasts.html',
             active_tab='broadcasts',
             campaigns=campaigns,
+            broadcast_hosts=hosts,
             **common_data,
         )
 
@@ -1727,7 +1789,6 @@ def create_webhook_app(bot_controller_instance):
         name = (request.form.get('name') or '').strip()
         text_html = (request.form.get('text_html') or '').strip()
         interval_hours = request.form.get('interval_hours', '72')
-        target_segment = request.form.get('target_segment', 'inactive')
         if not name or not text_html:
             flash('Заполните название и текст рассылки.', 'danger')
             return redirect(url_for('analytics_broadcasts_page'))
@@ -1735,7 +1796,29 @@ def create_webhook_app(bot_controller_instance):
             interval_hours = max(1, int(interval_hours))
         except (ValueError, TypeError):
             interval_hours = 72
-        cid = create_broadcast_campaign(name, text_html, interval_hours, target_segment)
+        try:
+            targeting = normalize_broadcast_targeting(
+                request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''),
+                spend_amount=request.form.get('spend_amount', ''),
+                filter_hosts=request.form.getlist('filter_hosts'),
+                filter_plans=request.form.getlist('filter_plans'),
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('analytics_broadcasts_page'))
+        cid = create_broadcast_campaign(
+            name,
+            text_html,
+            interval_hours,
+            targeting['target_segment'],
+            spend_compare=targeting['spend_compare'],
+            spend_amount=targeting['spend_amount'],
+            filter_hosts=targeting['filter_hosts'],
+            filter_plans=targeting['filter_plans'],
+            no_repeat=bool(targeting['no_repeat']),
+        )
         if cid:
             flash(f'Рассылка «{name}» создана.', 'success')
         else:
@@ -1755,7 +1838,30 @@ def create_webhook_app(bot_controller_instance):
             interval_hours = max(1, int(interval_hours))
         except (ValueError, TypeError):
             interval_hours = 72
-        ok = update_broadcast_campaign(campaign_id, name=name, text_html=text_html, interval_hours=interval_hours)
+        try:
+            targeting = normalize_broadcast_targeting(
+                request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''),
+                spend_amount=request.form.get('spend_amount', ''),
+                filter_hosts=request.form.getlist('filter_hosts'),
+                filter_plans=request.form.getlist('filter_plans'),
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('analytics_broadcasts_page'))
+        ok = update_broadcast_campaign(
+            campaign_id,
+            name=name,
+            text_html=text_html,
+            interval_hours=interval_hours,
+            target_segment=targeting['target_segment'],
+            spend_compare=targeting['spend_compare'],
+            spend_amount=targeting['spend_amount'],
+            filter_hosts=targeting['filter_hosts'],
+            filter_plans=targeting['filter_plans'],
+            no_repeat=bool(targeting['no_repeat']),
+        )
         flash('Рассылка обновлена.' if ok else 'Ошибка при обновлении.', 'success' if ok else 'danger')
         return redirect(url_for('analytics_broadcasts_page'))
 
@@ -1782,24 +1888,53 @@ def create_webhook_app(bot_controller_instance):
         if not c:
             flash('Рассылка не найдена.', 'danger')
             return redirect(url_for('analytics_broadcasts_page'))
+        if broadcast_campaign_finished(c):
+            flash('Эта разовая рассылка уже завершена и повторно не отправляется.', 'warning')
+            return redirect(url_for('analytics_broadcasts_page'))
         interval_hours = int(c.get('interval_hours') or 72)
         recipients = get_pending_broadcast_recipients(campaign_id, interval_hours)
         mark_broadcast_run(campaign_id)
         if not recipients:
-            flash('Нет пользователей для отправки (все уже получили или нет неактивных).', 'warning')
+            flash('Нет пользователей для отправки: никто не подходит под условия или все уже получили сообщение.', 'warning')
             return redirect(url_for('analytics_broadcasts_page'))
+        from shop_bot.broadcast_delivery import (
+            can_receive_telegram,
+            html_to_plain,
+            send_broadcast_email,
+            store_broadcast_notification,
+            user_email,
+        )
+
         text = c.get('text_html') or ''
-        sent = 0
+        email_body = html_to_plain(text)
+        email_subject = str(c.get('name') or '').strip() or 'Рассылка'
+        sent_ids = []
         failed = 0
+        emailed = 0
         for uid in recipients:
-            try:
-                _dispatch_bot_notification(int(uid), text)
-                sent += 1
-            except Exception:
+            user = get_user(int(uid)) or {'telegram_id': int(uid)}
+            bot_ok = False
+            email_ok = False
+            if can_receive_telegram(user):
+                try:
+                    bot_ok = _send_bot_message_now(int(uid), text)
+                except Exception:
+                    bot_ok = False
+            if user_email(user):
+                email_ok = send_broadcast_email(user, email_subject, email_body)
+                if email_ok:
+                    emailed += 1
+            cabinet_ok = store_broadcast_notification(int(uid), email_subject, email_body)
+            if bot_ok or email_ok or cabinet_ok:
+                sent_ids.append(int(uid))
+            else:
                 failed += 1
-        if sent:
-            record_broadcast_sends(campaign_id, recipients)
-        flash(f'Отправлено: {sent}, не доставлено: {failed}.', 'success' if sent else 'warning')
+        if sent_ids:
+            record_broadcast_sends(campaign_id, sent_ids)
+        flash(
+            f'Отправлено: {len(sent_ids)}, не доставлено: {failed}, на почту: {emailed}.',
+            'success' if sent_ids else 'warning',
+        )
         return redirect(url_for('analytics_broadcasts_page'))
 
     # ─── Webapp auto-setup ────────────────────────────────────────────────────
@@ -2689,9 +2824,57 @@ def create_webhook_app(bot_controller_instance):
                 "keys_count": keys_count,
                 "active_keys_count": active_keys_count,
                 "transactions_count": transactions_count,
+                "phone": str(user.get("phone") or "").strip(),
+                "auth_email": str(user.get("auth_email") or "").strip(),
+                "telegram_phone_url": telegram_phone_link(user_id, user.get("phone")),
             },
             "referrals": refs,
         })
+
+    @flask_app.route('/users/<int:user_id>/message', methods=['POST'])
+    @login_required
+    def send_user_message_route(user_id: int):
+        user = get_user(user_id)
+        if not user:
+            return jsonify({"ok": False, "message": "Пользователь не найден."}), 404
+        text = str(request.form.get("text") or "").strip()
+        if not text:
+            return jsonify({"ok": False, "message": "Введите сообщение."}), 400
+        if len(text) > 3500:
+            return jsonify({"ok": False, "message": "Сообщение слишком длинное."}), 400
+
+        from shop_bot.data_manager.database import is_email_only_user
+        from shop_bot.modules.email_sender import send_plain_email
+
+        bot_text = (
+            "✉️ <b>Сообщение от администратора</b>\n\n"
+            f"{html_escape.escape(text)}"
+        )
+        bot_sent = False
+        email_sent = False
+        if not is_email_only_user(user_id):
+            try:
+                bot_sent = _send_bot_message_now(user_id, bot_text)
+            except Exception as exc:
+                if not telegram_reachability.handle_send_exception(user_id, exc):
+                    logger.warning("Не удалось отправить сообщение пользователю %s: %s", user_id, exc)
+        email = str(user.get("auth_email") or "").strip()
+        if email:
+            email_sent = send_plain_email(
+                email,
+                "Сообщение от администратора",
+                text,
+            )
+        if bot_sent or email_sent:
+            parts = []
+            if bot_sent:
+                parts.append("бот")
+            if email_sent:
+                parts.append("почта")
+            return jsonify({"ok": True, "message": "Сообщение отправлено: " + ", ".join(parts)})
+        if email and not email_sent and is_email_only_user(user_id):
+            return jsonify({"ok": False, "message": "Не удалось отправить письмо."}), 502
+        return jsonify({"ok": False, "message": "Не удалось отправить сообщение."}), 502
 
     @flask_app.route('/users/<int:user_id>/balance/adjust', methods=['POST'])
     @login_required
@@ -4635,11 +4818,11 @@ def create_webhook_app(bot_controller_instance):
             if webapp_logo_file and webapp_logo_file.filename:
                 try:
                     from werkzeug.utils import secure_filename
-                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'}
+                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
                     orig_name = secure_filename(webapp_logo_file.filename)
                     ext = os.path.splitext(orig_name)[1].lower()
                     if ext not in allowed_ext:
-                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif, svg.', 'danger')
+                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.', 'danger')
                     else:
                         uploads_dir = os.path.join(
                             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -4873,9 +5056,11 @@ def create_webhook_app(bot_controller_instance):
                 totp_qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
             except Exception as e:
                 logger.warning(f"Не удалось сгенерировать QR для TOTP панели: {e}")
+        from shop_bot.webhook_server.npd_admin import npd_admin_context
         return render_template(
             'settings.html',
             settings=current_settings,
+            npd=npd_admin_context(),
             ssh_targets=ssh_targets,
             backups=backups,
             remnawave_squads=remnawave_squads,
@@ -7685,6 +7870,12 @@ def create_webhook_app(bot_controller_instance):
         """Button constructor page"""
         template_data = get_common_template_data()
         return render_template('button_constructor.html', **template_data)
+
+    from shop_bot.webhook_server.npd_admin import register_npd_admin
+    from shop_bot.webhook_server.contest_admin import register_contest_admin
+
+    register_npd_admin(flask_app, login_required)
+    register_contest_admin(flask_app, login_required, get_common_template_data)
 
     return flask_app
 

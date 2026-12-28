@@ -116,7 +116,23 @@ def initialize_db():
                 CREATE TABLE IF NOT EXISTS webapp_auth_requests (
                     token TEXT PRIMARY KEY,
                     user_id INTEGER,
+                    binder_hash TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_sync_codes (
+                    code TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_password_resets (
+                    email TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    attempts INTEGER DEFAULT 0
                 )
             ''')
             cursor.execute('''
@@ -608,6 +624,9 @@ def initialize_db():
                 # Auto-renewal
                 "auto_renew_globally_enabled": "false",
                 "auto_renew_hours_before": "24",
+
+                # Hide contest buttons and pages until an admin turns them back on.
+                "contest_ui_hidden": "false",
             }
             run_migration()
             for key, value in default_settings.items():
@@ -666,6 +685,7 @@ def _ensure_users_columns(cursor: sqlite3.Cursor) -> None:
         "is_unreachable": "BOOLEAN DEFAULT 0",
         "unreachable_reason": "TEXT",
         "unreachable_since": "TIMESTAMP",
+        "phone": "TEXT",
     }
     for column, definition in mapping.items():
         _ensure_table_column(cursor, "users", column, definition)
@@ -682,6 +702,7 @@ def _ensure_email_verification_columns(cursor: sqlite3.Cursor) -> None:
         "email_code_hash": "TEXT",
         "email_code_expires_at": "TIMESTAMP",
         "email_code_last_sent_at": "TIMESTAMP",
+        "email_code_attempts": "INTEGER DEFAULT 0",
         # Новый email, ожидающий подтверждения кода при смене почты из профиля
         # (текущий auth_email остаётся действующим, пока код не подтверждён).
         "pending_email": "TEXT",
@@ -1237,6 +1258,22 @@ def run_migration():
             cursor.execute("PRAGMA foreign_keys = OFF")
             _ensure_users_columns(cursor)
             _ensure_email_verification_columns(cursor)
+            _ensure_table_column(cursor, "webapp_auth_requests", "binder_hash", "TEXT")
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_sync_codes (
+                    code TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS webapp_password_resets (
+                    email TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    attempts INTEGER DEFAULT 0
+                )
+            ''')
             _ensure_hosts_columns(cursor)
             _ensure_plans_columns(cursor)
             _ensure_support_tickets_columns(cursor)
@@ -1289,6 +1326,11 @@ def run_migration():
                 pass
             # Auto-renewal column
             _ensure_table_column(cursor, "vpn_keys", "auto_renew", "INTEGER DEFAULT 0")
+            _ensure_table_column(cursor, "vpn_keys", "is_personal", "INTEGER DEFAULT 0")
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_vpn_keys_personal "
+                "ON vpn_keys(user_id) WHERE is_personal = 1"
+            )
             cursor.execute("PRAGMA foreign_keys = ON")
             conn.commit()
     except sqlite3.Error as e:
@@ -1578,6 +1620,29 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
         """
     )
     _ensure_index(cursor, "idx_broadcast_sends_cuid_time", "broadcast_sends", "campaign_id, user_id, sent_at")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_compare", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_amount", "REAL")
+    _ensure_table_column(cursor, "broadcast_campaigns", "filter_hosts", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "filter_plans", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "no_repeat", "INTEGER DEFAULT 0")
+    _ensure_table_column(cursor, "broadcast_campaigns", "target_mode", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "plan_ids", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_min_rub", "REAL")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
+    _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cabinet_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    _ensure_index(cursor, "idx_cabinet_notifications_user", "cabinet_notifications", "user_id, created_at")
 
 
 def _ensure_key_write_tables(cursor: sqlite3.Cursor) -> None:

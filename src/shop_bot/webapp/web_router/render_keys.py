@@ -81,11 +81,24 @@ def _format_bytes(size: Any) -> str:
     return f"{size:.2f} {power_labels[n]}"
 
 
+def _safe_brand_url(value) -> str:
+    raw = str(value or "").strip()
+    if not raw or any(ch in raw for ch in ('"', "'", "<", ">", " ", "\n", "\r")):
+        return ""
+    if raw.startswith("/uploads/") or raw.startswith("/static/"):
+        return raw
+    if raw.startswith("https://") or raw.startswith("http://"):
+        return raw
+    return ""
+
+
 def _process_template_placeholders(html: str, user_id: int, webapp_settings: dict, context_data: dict) -> str:
-    title = webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN"
-    support_username = get_setting("support_contact_username") or get_setting("support_bot_username") or ""
-    bot_username = get_setting("telegram_bot_username") or ""
-    webapp_domain = (get_setting("webapp_domain") or "").rstrip("/")
+    title = _esc_text(webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN")
+    support_username = _esc_text(get_setting("support_contact_username") or get_setting("support_bot_username") or "")
+    bot_username = _esc_text(get_setting("telegram_bot_username") or "")
+    webapp_domain = _esc_text((get_setting("webapp_domain") or "").rstrip("/"))
+    logo = _esc_text(_safe_brand_url(context_data.get("webapp_logo", "")))
+    icon = _esc_text(_safe_brand_url(context_data.get("webapp_icon", "")))
 
     replacements = {
         "{{ panel_brand_title }}": title,
@@ -97,14 +110,14 @@ def _process_template_placeholders(html: str, user_id: int, webapp_settings: dic
         "{{ renew_plans_grid }}": context_data.get("renew_plans_html_data", ""),
         "{{ support_bot_username }}": support_username,
         "{{ min_price }}": context_data.get("min_price", "0 ₽"),
-        "{{ webapp_logo }}": context_data.get("webapp_logo", ""),
-        "{{ webapp_icon }}": context_data.get("webapp_icon", ""),
+        "{{ webapp_logo }}": logo,
+        "{{ webapp_icon }}": icon,
         "{{ app_css_href }}": APP_CSS_HREF,
         "{{ app_js_href }}": APP_JS_HREF,
         "{{ store_js_href }}": STORE_JS_HREF,
         "{{ transactions_js_href }}": TRANSACTIONS_JS_HREF,
         "{{ keys_page_js_href }}": KEYS_PAGE_JS_HREF,
-        "{{ logo_hidden }}": "hidden" if not context_data.get("webapp_logo") else "",
+        "{{ logo_hidden }}": "hidden" if not logo else "",
         "{{ user_id }}": str(user_id),
         "{{ bot_username }}": bot_username,
         "{{ webapp_domain }}": webapp_domain,
@@ -524,6 +537,9 @@ def _process_key_data(key: dict) -> dict:
         "host_name": key.get('host_name') or "",
         "user_key_name": key.get('user_key_name') or "",
         "auto_renew": bool(int(key.get('auto_renew') or 0)),
+        "is_personal": bool(int(key.get('is_personal') or 0)) and not _is_unactivated_gift_key(key),
+        "is_gift": _is_unactivated_gift_key(key),
+        "created_at": key.get('created_at') or key.get('created_date') or "",
         "lte_info": lte_state.get("lte_info") or "",
         "lte_label": lte_state.get("lte_label") or "LTE",
         "show_lte": bool(lte_state.get("show_lte")),
@@ -711,7 +727,35 @@ def _get_profile_card_html(user: dict | None, referral_count: int, keys_count: i
     """
 
 
-def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str = "") -> str:
+def _personal_action_html(key: dict, personal_key_id: int | None) -> str:
+    """Кнопка личной отметки только на обычном ключе.
+
+    Если личный ключ уже выбран, кнопку видит только он: «Убрать отметку как личный».
+    На остальных обычных ключах кнопок отметки нет. Подарки кнопку не получают.
+    """
+    if _is_unactivated_gift_key(key):
+        return ""
+    try:
+        kid = int(key.get("key_id"))
+    except (TypeError, ValueError):
+        return ""
+    marked = bool(int(key.get("is_personal") or 0))
+    if personal_key_id and not marked:
+        return ""
+    if marked:
+        label = "Убрать отметку как личный"
+        personal_value = "false"
+    else:
+        label = "Отметить как личный"
+        personal_value = "true"
+    return f'''<button type="button" data-key-action="personal" data-key-id="{kid}" data-personal="{personal_value}"
+                        class="w-full bg-white/5 text-white py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider hover:bg-white/10 active:scale-[0.98] transition-all flex items-center justify-center gap-1 border border-white/5 hover:border-white/10 mt-1">
+                         <span class="material-symbols-rounded text-sm">person</span>
+                         <span>{label}</span>
+                     </button>'''
+
+
+def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str = "", personal_key_id: int | None = None) -> str:
     """Render the full key-card block (used for regular keys and, with an extra
     badge/CTA, for not-yet-activated gift keys so both share the same UI)."""
     data = _process_key_data(key)
@@ -744,6 +788,7 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
 
                 <div class="flex items-center gap-2 shrink-0">
                      {badge_html}
+                     {'<span data-personal-badge="1" class="text-[9px] text-primary bg-primary/10 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">Личный</span>' if data.get('is_personal') else ''}
                      <span class="text-[9px] {data['status_bg']} {data['status_color']} px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">{data['status_text']}</span>
                      <div class="w-7 h-7 rounded-full bg-white/5 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
                         <span class="material-symbols-rounded text-gray-500 text-sm group-hover:text-white transition-colors rotate-icon">expand_more</span>
@@ -799,8 +844,12 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
                              <div class="text-[10px] text-gray-300 font-mono truncate transition-colors group-hover/copy:text-white">{sub_url}</div>
                          </div>
                          <button type="button" data-key-action="copy-key" data-url="{sub_url}"
-                            class="w-7 h-7 rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                            class="link-action-btn rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
                              <span class="material-symbols-rounded text-sm">content_copy</span>
+                         </button>
+                         <button type="button" data-qr-action="link" data-url="{sub_url}" title="QR-код ссылки" aria-label="QR-код ссылки"
+                            class="link-action-btn rounded-lg bg-white/5 text-white text-[9px] font-bold flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                             QR
                          </button>
                      </div>
 
@@ -844,6 +893,7 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
                          <span class="material-symbols-rounded text-sm">bolt</span>
                          <span>Докупить {_esc_text(data.get("lte_label") or "LTE")}</span>
                      </button>''' if data.get('show_lte_topup') else ''}
+                     {_personal_action_html(key, personal_key_id)}
                      {extra_content_html}
                 </div>
             </div>
@@ -889,9 +939,14 @@ def _get_profile_keys_html(keys: list) -> str:
     if not keys:
         return _get_no_key_html()
 
+    personal_key_id = None
+    for key in keys:
+        if int(key.get("is_personal") or 0):
+            personal_key_id = int(key.get("key_id"))
+            break
     html = ""
     for key in keys:
-        html += _get_key_card_html(key)
+        html += _get_key_card_html(key, personal_key_id=personal_key_id)
     return html
 
 
@@ -956,8 +1011,12 @@ def _get_setup_keys_html(keys: list) -> str:
                              <div class="text-[10px] text-gray-300 font-mono truncate transition-colors group-hover/copy:text-white">{sub_url}</div>
                          </div>
                          <button type="button" data-key-action="copy-key" data-url="{sub_url}"
-                            class="w-7 h-7 rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                            class="link-action-btn rounded-lg bg-white/5 text-white flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
                              <span class="material-symbols-rounded text-sm">content_copy</span>
+                         </button>
+                         <button type="button" data-qr-action="link" data-url="{sub_url}" title="QR-код ссылки" aria-label="QR-код ссылки"
+                            class="link-action-btn rounded-lg bg-white/5 text-white text-[9px] font-bold flex items-center justify-center hover:bg-white/10 transition-all active:scale-95 shrink-0 shadow-sm">
+                             QR
                          </button>
                      </div>
 
@@ -1067,6 +1126,7 @@ def _get_no_key_html() -> str:
 __all__ = [
     "_format_remaining_details",
     "_format_bytes",
+    "_safe_brand_url",
     "_process_template_placeholders",
     "_format_bytes_gb",
     "_format_gb_amount",
@@ -1080,6 +1140,7 @@ __all__ = [
     "_process_key_data",
     "_get_key_html",
     "_get_profile_card_html",
+    "_personal_action_html",
     "_get_key_card_html",
     "_key_created_sort_tuple",
     "_sort_keys_newest_first",

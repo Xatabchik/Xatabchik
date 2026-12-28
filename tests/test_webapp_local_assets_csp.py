@@ -293,5 +293,6 @@ def test_public_ref_fallback_keeps_strict_csp(temp_db, app_client):
 
 def test_json_api_does_not_inherit_html_csp(temp_db, app_client):
     resp = app_client.get("/openapi.json")
-    assert resp.status_code == 200
-    assert "content-security-policy" not in {k.lower() for k in resp.headers.keys()}
+    assert resp.status_code == 404
+    docs = app_client.get("/docs")
+    assert docs.status_code == 404

@@ -413,10 +413,6 @@ def test_route_table_consists_of_endpoints_plus_the_usual_extras():
     extras = {(type(r).__name__, r.path) for r in routes
               if type(r).__name__ != "APIRoute"}
     assert extras == {
-        ("Route", "/openapi.json"),
-        ("Route", "/docs"),
-        ("Route", "/docs/oauth2-redirect"),
-        ("Route", "/redoc"),
         ("Mount", "/module/ico"),
         ("Mount", "/uploads"),
         ("Mount", "/static"),

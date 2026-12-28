@@ -134,10 +134,10 @@ def test_lte_packages_requires_auth_and_ownership(temp_db):
 
     assert client.get("/api/lte-packages", params={"key_id": key_id}).status_code == 401
 
-    stolen = client.get("/api/lte-packages", params={"key_id": key_id, "token": attacker_token}).json()
+    stolen = client.get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {attacker_token}"}).json()
     assert stolen.get("ok") is False
 
-    ok = client.get("/api/lte-packages", params={"key_id": key_id, "token": owner_token}).json()
+    ok = client.get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {owner_token}"}).json()
     assert ok.get("ok") is True
     sizes = [p["size_gb"] for p in ok["packages"]]
     assert sizes == [5.0]
@@ -149,7 +149,7 @@ def test_lte_packages_missing_setup(temp_db):
 
     key_id, _, _ = _seed_lte_key(database, with_package=False)
     token = issue_auth_token(OWNER_ID)
-    data = _client().get("/api/lte-packages", params={"key_id": key_id, "token": token}).json()
+    data = _client().get("/api/lte-packages", params={"key_id": key_id}, headers={"Authorization": f"Bearer {token}"}).json()
     assert data.get("ok") is False
     assert "не настроен" in (data.get("error") or "").lower()
 

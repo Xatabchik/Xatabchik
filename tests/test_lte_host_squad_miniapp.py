@@ -295,7 +295,7 @@ def test_miniapp_host_package_flow_credits_only_selected_key(temp_db, monkeypatc
     panel_calls = _patch_miniapp(monkeypatch)
     client = _webapp_client()
 
-    listing = client.get("/api/lte-packages", params={"key_id": key_a, "token": token}).json()
+    listing = client.get("/api/lte-packages", params={"key_id": key_a}, headers={"Authorization": f"Bearer {token}"}).json()
     assert listing["ok"] is True
     assert [p["size_gb"] for p in listing["packages"]] == [500.0, 1500.0, 5000.0, 15000.0, 50000.0]
     host_pkg = next(p for p in database.get_host_lte_packages(host_name) if p["size_gb"] == 500)
@@ -320,7 +320,7 @@ def test_miniapp_own_package_flow_credits_only_selected_key(temp_db, monkeypatch
     panel_calls = _patch_miniapp(monkeypatch)
     client = _webapp_client()
 
-    listing = client.get("/api/lte-packages", params={"key_id": key_b, "token": token}).json()
+    listing = client.get("/api/lte-packages", params={"key_id": key_b}, headers={"Authorization": f"Bearer {token}"}).json()
     assert [p["package_id"] for p in listing["packages"]] == [own], "собственный набор перекрывает пакеты хоста"
 
     assert _topup_via_miniapp(client, token, key_b, host_pkg).get("ok") is False

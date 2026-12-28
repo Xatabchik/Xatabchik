@@ -120,7 +120,7 @@ def test_webapp_user_transactions_include_unpaid_and_provider_id(temp_db):
     )
 
     client = TestClient(handlers.app)
-    resp = client.get(f"/api/user/transactions?token={token}&page=1&per_page=10")
+    resp = client.get("/api/user/transactions?page=1&per_page=10", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True

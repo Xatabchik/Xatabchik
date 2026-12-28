@@ -198,7 +198,7 @@ async def api_support_status(req: SupportStatusRequest, request: Request):
         return payload
     except Exception as e:
         logger.error(f"Error in support status: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/support/create")
@@ -247,7 +247,7 @@ async def api_support_create(req: SupportTicketCreateRequest, request: Request):
         return {"ok": True, "ticket_id": ticket_id}
     except Exception as e:
         logger.error(f"Error in support create: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/support/send")
@@ -293,7 +293,7 @@ async def api_support_send(req: SupportMessageSendRequest, request: Request):
         return {"ok": True}
     except Exception as e:
         logger.error(f"Error in support send: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/support/ticket")
@@ -321,7 +321,7 @@ async def api_support_ticket(req: SupportTicketRequest, request: Request):
         }
     except Exception as e:
         logger.error("Error in support ticket: %s", e)
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.post("/api/support/close")
@@ -355,13 +355,13 @@ async def api_support_close(req: SupportTicketRequest, request: Request):
         return {"ok": True}
     except Exception as e:
         logger.error("Error in support close: %s", e)
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 @app.get("/api/support/ticket-file/{message_id}")
-async def api_support_ticket_file(message_id: int, request: Request, token: str | None = None):
+async def api_support_ticket_file(message_id: int, request: Request):
     """Вложение только владельцу. Без сессии и при чужом id — тот же 404, что у несуществующего URL."""
-    user = _require_authenticated_user(request, token=token)
+    user = _require_authenticated_user(request)
     if not user:
         return _hidden_not_found()
     user_id = int(user["telegram_id"])
@@ -459,7 +459,7 @@ async def api_support_upload(
         return {"ok": True}
     except Exception as e:
         logger.error("Error in support upload: %s", e)
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

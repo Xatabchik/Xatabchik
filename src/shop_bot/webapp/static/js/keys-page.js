@@ -149,7 +149,7 @@ async function performKeysSearch(q) {
         const data = await res.json();
         if (!resultsEl) return;
 
-        if (!data.ok) { resultsEl.innerHTML = `<div class="text-center text-red-400 text-xs py-2">${data.error || 'Ошибка'}</div>`; return; }
+        if (!data.ok) { resultsEl.innerHTML = `<div class="text-center text-red-400 text-xs py-2">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`; return; }
 
         if (!data.total || !data.html) {
             resultsEl.innerHTML = '<div class="text-center text-gray-500 text-xs py-3">Ничего не найдено</div>';
@@ -184,11 +184,14 @@ function _giftLinkRowHtml(label, link, shareText) {
             <div class="text-[9px] text-gray-500 font-bold uppercase tracking-wider px-0.5">${label}</div>
             <div class="flex items-center gap-2 min-w-0">
                 <div class="flex-1 min-w-0 bg-black/30 rounded-lg px-3 py-1.5 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(link)}</div>
-                <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-1.5 hover:bg-primary/30 active:scale-95 transition-all">
+                <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                     <span class="material-symbols-rounded text-sm">content_copy</span>
                 </button>
+                <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(link)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                    QR
+                </button>
                 <a href="https://t.me/share/url?url=${encodeURIComponent(link)}&text=${text}" target="_blank"
-                   class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-1.5 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+                   class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                     <span class="material-symbols-rounded text-sm">send</span>
                 </a>
             </div>
@@ -209,8 +212,8 @@ function _giftCardHtml(g) {
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-rounded text-amber-400 text-base">card_giftcard</span>
                     <div>
-                        <div class="text-[10px] font-bold text-white">${g.host_name || 'Подарок'}</div>
-                        <div class="text-[9px] text-gray-500">${g.created_at ? g.created_at.slice(0,10) : ''}</div>
+                        <div class="text-[10px] font-bold text-white">${escapeHtmlAttr(g.host_name || 'Подарок')}</div>
+                        <div class="text-[9px] text-gray-500">${escapeHtmlAttr(g.created_at ? g.created_at.slice(0,10) : '')}</div>
                     </div>
                 </div>
                 <span class="text-[9px] text-amber-400 font-bold uppercase">Не активирован</span>

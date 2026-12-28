@@ -76,6 +76,20 @@ async def show_captcha(message: types.Message, state: FSMContext, user_id: int):
         )
 
 
+_main_reply_restored: set[int] = set()
+
+
+async def _restore_main_reply_keyboard(message: types.Message, user_id: int) -> None:
+    """Возвращает reply-клавиатуру, если её раньше сняли или заменили."""
+    if user_id in _main_reply_restored:
+        return
+    _main_reply_restored.add(user_id)
+    await message.answer(
+        "Кнопка «🏠 Главное меню» снова внизу чата.",
+        reply_markup=keyboards.main_reply_keyboard,
+    )
+
+
 async def show_main_menu(message: types.Message, edit_message: bool = False):
     user_id = message.chat.id
     user_db_data = get_user(user_id)
@@ -205,6 +219,13 @@ async def show_main_menu(message: types.Message, edit_message: bool = False):
         await _safe_edit_or_answer(message, text, reply_markup=keyboard, disable_web_page_preview=True)
     else:
         await message.answer(text, reply_markup=keyboard, disable_web_page_preview=True)
+    if user_db_data and not str(user_db_data.get("phone") or "").strip():
+        from shop_bot.bot.phone_ui import prompt_phone_request
+
+        await prompt_phone_request(message, user_id)
+        _main_reply_restored.add(user_id)
+    elif user_db_data and edit_message:
+        await _restore_main_reply_keyboard(message, user_id)
 
 async def process_successful_onboarding(callback: types.CallbackQuery, state: FSMContext):
     """Завершает онбординг: ставит флаг согласия и открывает главное меню."""
@@ -218,10 +239,17 @@ async def process_successful_onboarding(callback: types.CallbackQuery, state: FS
     except Exception:
         pass
     try:
+        await callback.message.answer(
+            "✅ Требования выполнены.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
         await show_main_menu(callback.message, edit_message=True)
     except Exception:
         try:
-            await callback.message.answer("✅ Требования выполнены. Открываю меню...")
+            await callback.message.answer(
+                "✅ Требования выполнены. Открываю меню...",
+                reply_markup=keyboards.main_reply_keyboard,
+            )
         except Exception:
             pass
     try:

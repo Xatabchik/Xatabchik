@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="description" content="{{ brand }}: тарифы, подключение и личный кабинет.">
+    <title>{{ brand }}</title>
+    {% if icon %}<link rel="icon" href="{{ icon }}">{% endif %}
+    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/site.css">
+</head>
+<body class="site-landing">
+    <header class="site-top">
+        <a href="/#top" class="site-brand">
+            {% if logo %}
+            <img src="{{ logo }}" alt="">
+            {% else %}
+            <span class="site-brand-fallback" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.11.02-1.93 1.23-5.46 3.62-.51.35-.98.52-1.4.51-.46-.01-1.35-.26-2.01-.48-.81-.27-1.45-.42-1.39-.89.03-.24.36-.49.99-.75 3.88-1.69 6.47-2.8 7.76-3.34 3.69-1.54 4.45-1.81 4.95-1.82.11 0 .35.03.5.16.13.11.17.26.18.37 0 .01.01.12 0 .21z"/></svg>
+            </span>
+            {% endif %}
+            <span>{{ brand }}</span>
+        </a>
+        <nav class="site-nav" aria-label="Разделы сайта">
+            <a href="/#top">Главная</a>
+            <a href="/#tariffs">Тарифы</a>
+            <a href="/#connect">Подключение</a>
+            <a href="/#faq">FAQ</a>
+        </nav>
+        <a href="/cabinet" class="site-cta site-cta-small">Личный кабинет</a>
+    </header>
+
+    <main id="top">
+        <section class="site-hero">
+            <div class="site-hero-copy">
+                <p class="site-kicker">Твой пропуск в интернет</p>
+                <p class="site-wordmark">{{ brand }}</p>
+                <h1>Твой интернет.<br><em>Твои правила.</em></h1>
+                <p class="site-lead">Смотри, общайся и работай без лишних границ. VPN, который легко подключить и удобно держать под контролем.</p>
+                <div class="site-hero-actions">
+                    <a href="/cabinet" class="site-cta">Открыть кабинет <span class="material-symbols-rounded">arrow_forward</span></a>
+                    <a href="/#connect" class="site-text-link">Как это работает</a>
+                </div>
+                <p class="site-platforms">iOS <span>/</span> Android <span>/</span> Windows <span>/</span> macOS</p>
+            </div>
+            <div class="site-hero-art">
+                {% if logo %}
+                <img src="{{ logo }}" alt="">
+                {% else %}
+                <div class="site-hero-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.11.02-1.93 1.23-5.46 3.62-.51.35-.98.52-1.4.51-.46-.01-1.35-.26-2.01-.48-.81-.27-1.45-.42-1.39-.89.03-.24.36-.49.99-.75 3.88-1.69 6.47-2.8 7.76-3.34 3.69-1.54 4.45-1.81 4.95-1.82.11 0 .35.03.5.16.13.11.17.26.18.37 0 .01.01.12 0 .21z"/></svg>
+                </div>
+                {% endif %}
+            </div>
+        </section>
+
+        <section class="site-section">
+            <p class="site-kicker">В твоём ритме</p>
+            <h2>Больше свободы.<br>Меньше лишнего.</h2>
+            <div class="site-about">
+                <article class="glass-card site-card site-card-wide">
+                    <span class="material-symbols-rounded">public</span>
+                    <h3>Смотри без пауз.</h3>
+                    <p>Любимые видео, трансляции и сервисы снова рядом. Подключайся и занимайся тем, что нравится.</p>
+                </article>
+                <article class="glass-card site-card">
+                    <span class="material-symbols-rounded">bolt</span>
+                    <h3>Живи на своей скорости.</h3>
+                    <p>Один ключ для работы, общения и всего, что не хочется откладывать.</p>
+                </article>
+                <article class="glass-card site-card">
+                    <span class="material-symbols-rounded">devices</span>
+                    <h3>Забирай с собой.</h3>
+                    <p>На телефоне, ноутбуке и других устройствах — {{ brand }} там, где тебе удобно.</p>
+                </article>
+            </div>
+        </section>
+
+        <section id="connect" class="site-section site-connect">
+            <div>
+                <p class="site-kicker">Подключение</p>
+                <h2>Три шага.<br>И ты в сети.</h2>
+                <p class="site-lead">Всё нужное для подключения — в одном кабинете.</p>
+                <div class="site-steps">
+                    <article class="glass-card site-step">
+                        <b>01</b>
+                        <div><strong>Войди в кабинет</strong><small>Через Telegram или по email.</small></div>
+                    </article>
+                    <article class="glass-card site-step">
+                        <b>02</b>
+                        <div><strong>Выбери доступ</strong><small>Выбери подходящий тариф.</small></div>
+                    </article>
+                    <article class="glass-card site-step">
+                        <b>03</b>
+                        <div><strong>Подключи устройство</strong><small>Добавь ключ по ссылке или QR-коду.</small></div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <section id="tariffs" class="site-section">
+            <div class="site-section-head">
+                <div>
+                    <p class="site-kicker">Тарифы</p>
+                    <h2>Свобода по подписке.</h2>
+                </div>
+                <p class="site-lead">Цены и условия здесь такие же, как в боте.</p>
+            </div>
+            <div class="site-plans">
+                {% for plan in plans %}
+                <article class="glass-card site-card site-plan">
+                    <p class="site-kicker">{{ plan.name or plan.duration }}</p>
+                    <h3>{{ plan.duration }}</h3>
+                    <p class="site-muted">{{ plan.host }}</p>
+                    {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
+                    <div class="site-price"><strong>{{ plan.price }}</strong><span> ₽</span></div>
+                    <a href="/cabinet#bay" class="site-cta">Выбрать тариф</a>
+                </article>
+                {% else %}
+                <p class="site-muted">Активные тарифы появятся здесь после настройки.</p>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section id="faq" class="site-section site-faq">
+            <p class="site-kicker">FAQ</p>
+            <h2>На связи.<br>С ответами.</h2>
+            <details class="glass-card site-card" open>
+                <summary>Как получить VPN ключ?</summary>
+                <p>Авторизуйтесь в личном кабинете, выберите тариф и способ оплаты. После оплаты ключ появится в кабинете.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>На каких устройствах работает VPN?</summary>
+                <p>Подключайте телефоны, компьютеры и другие устройства. В кабинете есть ссылка, QR-код и инструкция.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>Что делать, если VPN не подключается?</summary>
+                <p>Откройте поддержку в кабинете и создайте обращение. Там же есть инструкция для ключа.</p>
+            </details>
+            <details class="glass-card site-card">
+                <summary>Нужен ли Telegram для входа?</summary>
+                <p>Можно войти через Telegram или зарегистрироваться по email.</p>
+            </details>
+        </section>
+
+        <section class="site-final">
+            <p class="site-kicker">{{ brand }}</p>
+            <h2>Меньше границ.<br>Больше тебя.</h2>
+            <p class="site-lead">Выбери тариф и управляй доступом в кабинете.</p>
+            <a href="/cabinet" class="site-cta">Открыть кабинет <span class="material-symbols-rounded">arrow_forward</span></a>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div>
+            <strong>{{ brand }}</strong>
+            <p>Управляй VPN-доступом в удобном кабинете.</p>
+        </div>
+        <nav aria-label="Разделы сайта">
+            <a href="/#tariffs">Тарифы</a>
+            <a href="/#connect">Подключение</a>
+            <a href="/#faq">FAQ</a>
+            <a href="/cabinet">Кабинет</a>
+        </nav>
+        <nav aria-label="Правовые документы">
+            {% if terms_url %}
+            <a href="{{ terms_url }}">Пользовательское соглашение</a>
+            {% else %}
+            <span title="Соглашение пока не опубликовано">Пользовательское соглашение</span>
+            {% endif %}
+        </nav>
+    </footer>
+</body>
+</html>

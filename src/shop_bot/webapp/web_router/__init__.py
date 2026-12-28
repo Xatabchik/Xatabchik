@@ -53,6 +53,7 @@ from shop_bot.webapp.web_router import pending_actions  # noqa: F401
 from shop_bot.webapp.web_router import key_devices  # noqa: F401
 from shop_bot.webapp.web_router import support  # noqa: F401
 from shop_bot.webapp.web_router import key_actions  # noqa: F401
+from shop_bot.webapp.web_router import site_cabinet_api  # noqa: F401
 from shop_bot.webapp.web_router import public_pages  # noqa: F401
 
 MODULES = (
@@ -87,6 +88,7 @@ MODULES = (
     key_devices,
     support,
     key_actions,
+    site_cabinet_api,
     public_pages,
 )
 

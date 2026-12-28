@@ -29,16 +29,207 @@ from shop_bot.data_manager.remnawave_repository import (
     get_all_hosts,
     get_plans_for_host,
 )
+import hashlib
 import os
 from datetime import datetime
+from pathlib import Path
 import asyncio
 import traceback
 from shop_bot.modules import remnawave_api
+from shop_bot import contests
+
+_WEBAPP_DIR = Path(__file__).resolve().parent.parent
+_SITE_SECTIONS = _WEBAPP_DIR / "site_templates" / "cabinet_sections.html"
+_SITE_CABINET_JS = _WEBAPP_DIR / "static" / "js" / "site-cabinet.js"
+
+_SITE_MENU = """
+                    <button type="button" class="site-menu-item" data-site-hash="notifications">
+                        <span class="material-symbols-rounded text-[16px] text-gray-400">info</span>
+                        <span class="text-[13px] font-medium">Уведомления</span>
+                    </button>
+                    <button type="button" class="site-menu-item" data-site-hash="settings">
+                        <span class="material-symbols-rounded text-[16px] text-gray-400">settings</span>
+                        <span class="text-[13px] font-medium">Настройки</span>
+                    </button>
+"""
+
+_SITE_NAV = """
+        <button type="button" class="site-desk-brand" data-site-hash="">
+            <img alt="">
+            <span class="site-desk-brand-title"></span>
+        </button>
+        <button type="button" id="nav-buy" class="nav-tab site-desk-nav" data-site-hash="bay">
+            <span class="material-symbols-rounded text-[22px]">shopping_bag</span>
+            <span class="text-[9px] font-bold">Купить</span>
+        </button>
+        <button type="button" id="nav-renew" class="nav-tab site-desk-nav" data-site-hash="rebay">
+            <span class="material-symbols-rounded text-[22px]">autorenew</span>
+            <span class="text-[9px] font-bold">Продление</span>
+        </button>
+        <button type="button" id="nav-contest" class="nav-tab site-desk-nav" data-site-hash="contest">
+            <span class="material-symbols-rounded text-[22px]">confirmation_number</span>
+            <span class="text-[9px] font-bold">Конкурсы</span>
+        </button>
+        <button type="button" id="nav-notifications" class="nav-tab site-desk-nav" data-site-hash="notifications">
+            <span class="material-symbols-rounded text-[22px]">info</span>
+            <span class="text-[9px] font-bold">Уведомления</span>
+            <b class="site-notification-badge" id="site-notification-badge" hidden></b>
+        </button>
+        <button type="button" id="nav-settings" class="nav-tab site-desk-nav" data-site-hash="settings">
+            <span class="material-symbols-rounded text-[22px]">settings</span>
+            <span class="text-[9px] font-bold">Настройки</span>
+        </button>
+        <button type="button" id="site-nav-logout" class="nav-tab site-desk-nav">
+            <span class="material-symbols-rounded text-[22px]">logout</span>
+            <span class="text-[9px] font-bold">Выйти</span>
+        </button>
+"""
+
+
+def _site_cabinet_js_href() -> str:
+    href = "/static/js/site-cabinet.js"
+    if _SITE_CABINET_JS.is_file():
+        digest = hashlib.sha256(_SITE_CABINET_JS.read_bytes()).hexdigest()[:12]
+        href = f"{href}?v={digest}"
+    return href
+
+
+def _inject_desk_heading(content: str, page_id: str, heading: str) -> str:
+    marker = f'<div id="{page_id}"'
+    start = content.find(marker)
+    if start < 0:
+        return content
+    header_end = content.find("</header>", start)
+    if header_end < 0:
+        return content
+    insert_at = header_end + len("</header>")
+    return content[:insert_at] + heading + content[insert_at:]
+
+
+def _without_contest_ui(content: str) -> str:
+    start = content.find("<!-- contest-entry -->")
+    end = content.find("<!-- /contest-entry -->")
+    if start >= 0 and end > start:
+        content = content[:start] + content[end + len("<!-- /contest-entry -->"):]
+    start = content.find("<!-- contest-page -->")
+    end = content.find("<!-- /contest-page -->")
+    if start >= 0 and end > start:
+        content = content[:start] + content[end + len("<!-- /contest-page -->"):]
+    return content
+
+
+def _inject_website_cabinet(content: str, *, miniapp: bool = False) -> str:
+    contest_hidden = contests.ui_hidden()
+    site_nav = _SITE_NAV
+    if contest_hidden:
+        site_nav = site_nav.replace(
+            """        <button type="button" id="nav-contest" class="nav-tab site-desk-nav" data-site-hash="contest">
+            <span class="material-symbols-rounded text-[22px]">confirmation_number</span>
+            <span class="text-[9px] font-bold">Конкурсы</span>
+        </button>
+""",
+            "",
+        )
+    content = content.replace(
+        "</head>",
+        '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
+        1,
+    )
+    cabinet_class = "website-cabinet miniapp-cabinet" if miniapp else "website-cabinet"
+    if contest_hidden:
+        cabinet_class += " contest-ui-hidden"
+    content = content.replace(
+        'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
+        (
+            f'class="{cabinet_class} bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
+        ),
+        1,
+    )
+    content = content.replace(
+        '                    <button id="logout-btn-menu"',
+        _SITE_MENU + '                    <button id="logout-btn-menu"',
+        1,
+    )
+    content = content.replace(
+        "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
+        site_nav + "    </nav>\n    <!-- ======== Конец НИЖНЕЕ МЕНЮ НАВИГАЦИИ ======== -->",
+        1,
+    )
+    sections = _SITE_SECTIONS.read_text(encoding="utf-8") if _SITE_SECTIONS.is_file() else ""
+    if contest_hidden:
+        sections = _without_contest_ui(sections)
+    content = content.replace("</body>", sections + "\n</body>", 1)
+    content = content.replace(
+        "</body>",
+        f'<script src="{_site_cabinet_js_href()}" defer></script>\n</body>',
+        1,
+    )
+    content = _inject_desk_heading(
+        content,
+        "home-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Главная</h1><span>Профиль, баланс и ваш ключ.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "keys-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Ключи</h1><span>Личные и подарочные</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "finance-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Финансы</h1><span>Баланс, потраченная сумма и история операций.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "referral-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Партнёрка</h1><span>Рефералы, начисления и заявки на вывод.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "support-page",
+        """
+        <section class="site-desk-heading">
+            <div><h1>Поддержка</h1><span>Вопросы по подключению и оплате.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "purchase-page",
+        """
+        <section class="site-desk-heading">
+            <div><p>Покупка</p><h1>Выберите тариф</h1><span>Вариант подключения, устройства и срок.</span></div>
+        </section>""",
+    )
+    content = _inject_desk_heading(
+        content,
+        "renew-page",
+        """
+        <section class="site-desk-heading">
+            <div><p>Продление</p><h1>Продлите активный ключ</h1><span>Выберите ключ, срок продления и оплатите подписку.</span></div>
+        </section>""",
+    )
+    return content
 
 
 def _render_banned_page(webapp_settings: dict):
-    title = webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN"
-    logo = webapp_settings.get("webapp_logo") or ""
+    import html as html_lib
+
+    title = html_lib.escape(str(webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN"), quote=True)
+    logo = _safe_brand_url(webapp_settings.get("webapp_logo") or "")
+    logo = html_lib.escape(logo, quote=True)
+    support = html_lib.escape(str(get_setting("support_bot_username") or ""), quote=True)
     icon = webapp_settings.get("webapp_icon") or ""
     
     html = f"""<!DOCTYPE html>
@@ -80,7 +271,7 @@ def _render_banned_page(webapp_settings: dict):
             
             <div class="mt-6 pt-6 border-t border-white/5">
                 <p class="text-[11px] text-gray-500 font-semibold mb-4 text-center">Если вы считаете, что это ошибка, обратитесь в нашу поддержку</p>
-                <a href="https://t.me/{get_setting('support_bot_username')}" target="_blank"
+                <a href="https://t.me/{support}" target="_blank"
                    class="flex items-center justify-center gap-2 w-full bg-white text-black py-4 rounded-2xl font-black text-sm uppercase tracking-wider hover:opacity-90 active:scale-[0.98] transition-all shadow-xl">
                     <span class="material-symbols-rounded text-lg">support_agent</span>
                     <span>Написать в поддержку</span>
@@ -99,11 +290,12 @@ def _render_banned_page(webapp_settings: dict):
     return HTMLResponse(content=html, status_code=403)
 
 
-async def _render_main_page(user_id: int):
+async def _render_main_page(user_id: int, *, website: bool = False):
     webapp_settings = get_webapp_settings()
     
-    # 1. Check if Webapp is enabled
-    if not webapp_settings.get("webapp_enabled"):
+    # 1. Check if Webapp is enabled. The public site cabinet stays available
+    # when the Telegram Mini App itself is switched off.
+    if not website and not webapp_settings.get("webapp_enabled"):
          return HTMLResponse(content="<h1>Webapp is disabled</h1>", status_code=403)
          
     # 2. Check if user is banned
@@ -205,6 +397,7 @@ async def _render_main_page(user_id: int):
     }
     
     content = _process_template_placeholders(content, user_id, webapp_settings, context)
+    content = _inject_website_cabinet(content, miniapp=not website)
     return HTMLResponse(content=content)
 
 
@@ -247,8 +440,8 @@ async def index(request: Request, user_id: int | None = None, token: str | None 
         return await _render_main_page(user_id)
 
     except Exception as e:
-        error_details = traceback.format_exc()
-        return HTMLResponse(content=f"<h1>500 Internal Server Error</h1><pre>{error_details}</pre>", status_code=500)
+        logger.error("Mini App page failed: %s", e, exc_info=True)
+        return HTMLResponse(content="<h1>500 Internal Server Error</h1>", status_code=500)
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы

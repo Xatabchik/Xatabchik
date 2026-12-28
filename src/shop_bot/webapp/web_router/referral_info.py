@@ -31,6 +31,8 @@ async def api_user_referral_info(request: Request):
     uid = user["telegram_id"]
     bot_username = get_setting("telegram_bot_username") or ""
     webapp_domain = (get_setting("webapp_domain") or "").rstrip("/")
+    from shop_bot.webapp.site_settings import public_base_url
+    webapp_domain = public_base_url(webapp_domain)
     bot_link = f"https://t.me/{bot_username}?start=ref_{uid}" if bot_username else ""
     webapp_link = f"{webapp_domain}/ref/{uid}" if webapp_domain else ""
     share_text = (get_setting("referral_share_text") or "").strip() or (

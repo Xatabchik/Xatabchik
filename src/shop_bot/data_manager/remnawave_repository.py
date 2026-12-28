@@ -635,7 +635,9 @@ _LEGACY_FORWARDERS = (
     "delete_broadcast_campaign",
     "get_inactive_subscribers",
     "get_pending_broadcast_recipients",
+    "broadcast_campaign_finished",
     "is_email_only_user",
+    "telegram_phone_link",
     "EMAIL_ONLY_TELEGRAM_ID_MIN",
     "EMAIL_ONLY_TELEGRAM_ID_MAX",
     "record_broadcast_sends",
@@ -649,6 +651,7 @@ _LEGACY_FORWARDERS = (
 
     # Key management
     "update_key_name",
+    "set_key_personal",
     "get_transactions_paginated",
 
     # User gifts (неактивированные подарки)

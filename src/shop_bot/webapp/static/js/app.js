@@ -204,8 +204,10 @@ setTimeout(updateThemeColor, 100);
 
 if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
-        window.removeAuthToken();
-        window.location.href = "/";
+        window.apiFetch('/api/auth/logout', { method: 'POST' }).finally(function () {
+            window.removeAuthToken();
+            window.location.href = "/";
+        });
     });
 }
 
@@ -865,6 +867,11 @@ document.addEventListener('click', (event) => {
         copyToClipboard(((prev && prev.textContent) || '').trim(), copyBtn);
         return;
     }
+    const qrBtn = event.target.closest('[data-qr-action="link"]');
+    if (qrBtn) {
+        toggleLinkQr(qrBtn);
+        return;
+    }
     const syncBtn = event.target.closest('[data-sync-telegram]');
     if (syncBtn) {
         syncTelegram(syncBtn.getAttribute('data-bot-username') || '');
@@ -928,8 +935,75 @@ document.addEventListener('click', (event) => {
         toggleKeyAutoRenew(keyId, btn.getAttribute('data-auto-renew') === 'true', btn);
     } else if (action === 'lte-topup' && keyId) {
         openLteTopup(keyId);
+    } else if (action === 'personal' && keyId) {
+        togglePersonalKey(keyId, btn.getAttribute('data-personal') === 'true', btn);
     }
 });
+
+function personalKeyButtonHtml(keyId, personal) {
+    const label = personal ? 'Убрать отметку как личный' : 'Отметить как личный';
+    return '<button type="button" data-key-action="personal" data-key-id="' + keyId + '" data-personal="' + (personal ? 'false' : 'true') + '"'
+        + ' class="w-full bg-white/5 text-white py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider hover:bg-white/10 active:scale-[0.98] transition-all flex items-center justify-center gap-1 border border-white/5 hover:border-white/10 mt-1">'
+        + '<span class="material-symbols-rounded text-sm">person</span><span>' + label + '</span></button>';
+}
+
+function syncPersonalKeyCards(personalKeyId) {
+    const cards = document.querySelectorAll('#profile-keys-list-container .glass-card[data-key-id]');
+    cards.forEach((card) => {
+        const keyId = parseInt(card.getAttribute('data-key-id') || '', 10);
+        if (!keyId) return;
+        const marked = personalKeyId != null && keyId === personalKeyId;
+        const statusRow = card.querySelector('.key-toggle .flex.items-center.gap-2.shrink-0');
+        if (statusRow) {
+            statusRow.querySelectorAll('[data-personal-badge]').forEach((node) => node.remove());
+            if (marked) {
+                const badge = document.createElement('span');
+                badge.setAttribute('data-personal-badge', '1');
+                badge.className = 'text-[9px] text-primary bg-primary/10 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider';
+                badge.textContent = 'Личный';
+                statusRow.insertBefore(badge, statusRow.firstChild);
+            }
+        }
+        const current = card.querySelector('[data-key-action="personal"]');
+        if (personalKeyId && !marked) {
+            if (current) current.remove();
+            return;
+        }
+        const holder = document.createElement('div');
+        holder.innerHTML = personalKeyButtonHtml(keyId, marked);
+        const next = holder.firstElementChild;
+        if (current) current.replaceWith(next);
+        else {
+            const body = card.querySelector('.key-content .flex.flex-col');
+            if (body && next) body.appendChild(next);
+        }
+    });
+}
+
+async function togglePersonalKey(keyId, personal, btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/key/personal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key_id: keyId, personal: !!personal, token: window.getAuthToken() || '' })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+            showNotification(data.error || 'Не удалось сохранить отметку', 'error');
+            return;
+        }
+        showNotification(personal ? 'Ключ отмечен как личный' : 'Отметка снята', 'success');
+        syncPersonalKeyCards(personal ? keyId : null);
+        if (typeof refreshAppData === 'function') await refreshAppData();
+        syncPersonalKeyCards(personal ? keyId : null);
+        if (typeof window.refreshSiteHomeOverview === 'function') await window.refreshSiteHomeOverview();
+    } catch (e) {
+        showNotification('Ошибка сети', 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
 // Dropdown Logic
 const dropdownTrigger = document.getElementById('dropdown-trigger');
 const keyDropdown = document.getElementById('key-dropdown');
@@ -1716,7 +1790,7 @@ async function openLteTopup(keyId) {
         const resp = await window.apiFetch('/api/lte-packages?key_id=' + encodeURIComponent(keyId));
         const data = await resp.json();
         if (!data.ok) {
-            if (list) list.innerHTML = `<div class="text-center text-red-400 py-4 text-xs font-bold">${data.error || 'Недоступно'}</div>`;
+            if (list) list.innerHTML = `<div class="text-center text-red-400 py-4 text-xs font-bold">${escapeHtmlAttr(data.error || 'Недоступно')}</div>`;
             return;
         }
         const lteLabel = (data.lte_label || 'LTE').toString();
@@ -1896,7 +1970,7 @@ function renderPaymentMethods(methods, container) {
                 ${iconData.html}
             </div>
             <div class="text-left flex-1">
-                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${m.name}</div>
+                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${escapeHtmlAttr(m.name)}</div>
                 <div class="text-[9px] text-gray-600 font-bold uppercase tracking-[0.12em]">Комиссия 0%</div>
             </div>
             <span class="material-symbols-rounded text-gray-700 group-hover:text-gray-500 transition-colors text-sm">chevron_right</span>
@@ -1990,7 +2064,7 @@ async function processPayment() {
                 const descEl = document.getElementById('waiting-desc');
                 if (descEl) {
                     descEl.innerHTML = `
-                        Оплатите счет через <span class="text-white font-bold">${selectedMethod.name}</span><br>
+                        Оплатите счет через <span class="text-white font-bold">${escapeHtmlAttr(selectedMethod.name)}</span><br>
                         <span class="opacity-70 mt-1 block">После оплаты окно обновится автоматически</span>
                     `;
                 }
@@ -2279,6 +2353,76 @@ async function _fetchPaymentQr(paymentId, kind) {
     const data = await response.json();
     const image = data && data.ok ? String(data.image || '') : '';
     return image.indexOf('data:image/png;base64,') === 0 ? image : null;
+}
+
+async function _fetchLinkQr(url) {
+    const response = await fetch('/api/link/qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: _paymentRequestBody({ url: String(url || '') })
+    });
+    const data = await response.json();
+    const image = data && data.ok ? String(data.image || '') : '';
+    return image.indexOf('data:image/png;base64,') === 0 ? image : null;
+}
+
+function _remeasureExpandedKeyCard(fromEl) {
+    const content = fromEl && fromEl.closest ? fromEl.closest('.key-content.expanded') : null;
+    if (!content) return;
+    content.style.maxHeight = '';
+    const height = content.scrollHeight;
+    content.style.maxHeight = (height || 2000) + 'px';
+}
+
+function _linkQrAnchor(btn) {
+    const row = btn.parentElement;
+    if (row && row.classList.contains('flex') && row.querySelector('[data-copy-action="clipboard"], [data-key-action="copy-key"], .site-cabinet-secondary')) {
+        return row;
+    }
+    return btn;
+}
+
+async function toggleLinkQr(btn) {
+    if (!btn || btn.disabled) return;
+    const url = (btn.getAttribute('data-url') || '').trim();
+    const anchor = _linkQrAnchor(btn);
+    let holder = anchor.nextElementSibling;
+    if (!holder || !holder.classList.contains('site-link-qr')) {
+        holder = document.createElement('div');
+        holder.className = 'site-link-qr hidden justify-center pt-2';
+        const img = document.createElement('img');
+        img.alt = 'QR-код ссылки';
+        img.width = 176;
+        img.height = 176;
+        img.style.cssText = 'width:176px;height:176px;background:#fff;padding:8px;border-radius:12px;image-rendering:pixelated';
+        holder.appendChild(img);
+        anchor.after(holder);
+    }
+    if (!holder.classList.contains('hidden')) {
+        holder.classList.add('hidden');
+        holder.classList.remove('flex');
+        _remeasureExpandedKeyCard(btn);
+        return;
+    }
+    const img = holder.querySelector('img');
+    if (!img.getAttribute('src')) {
+        if (!_isHttpUrl(url)) {
+            showNotification('Не удалось показать QR-код', 'error');
+            return;
+        }
+        btn.disabled = true;
+        let src = null;
+        try { src = await _fetchLinkQr(url); } catch (e) { src = null; }
+        btn.disabled = false;
+        if (!src) {
+            showNotification('Не удалось показать QR-код', 'error');
+            return;
+        }
+        img.src = src;
+    }
+    holder.classList.remove('hidden');
+    holder.classList.add('flex');
+    _remeasureExpandedKeyCard(btn);
 }
 
 function _bindSuccessQrToggle(btn, holder, img, paymentId, kind) {
@@ -2604,7 +2748,7 @@ function restorePendingPayment() {
 
             const descEl = document.getElementById('waiting-desc');
             if (descEl) {
-                descEl.innerHTML = `Оплатите счет в сервисе ${data.methodName} <span class="material-symbols-rounded text-[10px]">open_in_new</span>`;
+                descEl.innerHTML = `Оплатите счет в сервисе ${escapeHtmlAttr(data.methodName)} <span class="material-symbols-rounded text-[10px]">open_in_new</span>`;
                 descEl.className = "text-[10px] text-gray-400 font-medium leading-relaxed max-w-[200px] cursor-pointer hover:text-white transition-colors border-b border-transparent hover:border-gray-500";
                 descEl.setAttribute('data-payment-action', 'go-link');
             }
@@ -2660,8 +2804,10 @@ document.addEventListener('click', (e) => {
 const logoutBtnMenu = document.getElementById('logout-btn-menu');
 if (logoutBtnMenu) {
     logoutBtnMenu.addEventListener('click', () => {
-        window.removeAuthToken();
-        window.location.href = '/';
+        window.apiFetch('/api/auth/logout', { method: 'POST' }).finally(function () {
+            window.removeAuthToken();
+            window.location.href = '/';
+        });
     });
 }
 
@@ -2739,7 +2885,7 @@ async function openActionModal(type, keyId, extraData = '') {
                 window._deviceModalState = { devices: data.devices, keyId, hostName: extraData, cooldown, canDelete: canDeleteDevice, page: 0 };
                 renderDeviceModalPage();
             } else {
-                contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs bg-red-400/10 border border-red-500/20 rounded-xl">${data.error || 'Ошибка'}</div>`;
+                contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs bg-red-400/10 border border-red-500/20 rounded-xl">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`;
             }
         } catch (e) {
             contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">Ошибка сети</div>';
@@ -3200,11 +3346,32 @@ async function takeSecretScreenshot() {
 
 function syncTelegram(botUsername) {
     let token = window.getAuthToken();
-    if(token) {
-        window.open(`https://t.me/${botUsername}?start=sync_${token}`, '_blank');
-    } else {
+    if (!token) {
         showNotification("Ошибка: токен не найден", "error");
+        return;
     }
+    // Вкладку открываем сразу по нажатию, иначе браузер может заблокировать её после ответа сервера.
+    const tab = window.open('', '_blank');
+    const closeTab = function () { if (tab && tab.close) tab.close(); };
+    window.apiFetch('/api/auth/sync-link', { method: 'POST' }).then(function (resp) {
+        return resp.json();
+    }).then(function (data) {
+        if (data && data.ok && data.code) {
+            const url = `https://t.me/${botUsername}?start=sync_${data.code}`;
+            if (tab && tab.location) {
+                tab.opener = null;
+                tab.location.href = url;
+            } else {
+                window.open(url, '_blank');
+            }
+        } else {
+            closeTab();
+            showNotification((data && data.error) || "Не удалось открыть привязку", "error");
+        }
+    }).catch(function () {
+        closeTab();
+        showNotification("Не удалось открыть привязку", "error");
+    });
 }
 
 function _maskRequisite(value) {
@@ -3547,11 +3714,14 @@ async function loadReferralInfo() {
                 <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Ссылка в Telegram</div>
                 <div class="flex items-center gap-2">
                     <div class="flex-1 bg-black/30 rounded-lg px-3 py-2 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(botLink)}</div>
-                    <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
                     </button>
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(botLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                        QR
+                    </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
-                       class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+                       class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
                 </div>
@@ -3561,11 +3731,14 @@ async function loadReferralInfo() {
                 <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Ссылка на сайт</div>
                 <div class="flex items-center gap-2">
                     <div class="flex-1 bg-black/30 rounded-lg px-3 py-2 text-[10px] text-gray-300 font-mono truncate">${escapeHtmlAttr(webLink)}</div>
-                    <button type="button" data-copy-action="clipboard" class="shrink-0 bg-primary/20 text-primary rounded-lg p-2 hover:bg-primary/30 active:scale-95 transition-all">
+                    <button type="button" data-copy-action="clipboard" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">content_copy</span>
                     </button>
+                    <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(webLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
+                        QR
+                    </button>
                     <a href="https://t.me/share/url?url=${encodeURIComponent(webLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
-                       class="shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg p-2 hover:bg-[#0088cc]/30 active:scale-95 transition-all">
+                       class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
                 </div>
@@ -3805,7 +3978,7 @@ function _renderTopUpMethodsStep(contentEl, amount, methods) {
                 ${iconData.html}
             </div>
             <div class="text-left flex-1">
-                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${m.name}</div>
+                <div class="text-[12px] font-bold text-gray-200 group-hover:text-white transition-colors">${escapeHtmlAttr(m.name)}</div>
                 <div class="text-[9px] text-gray-600 font-bold uppercase tracking-[0.12em]">Комиссия 0%</div>
             </div>
             <span class="material-symbols-rounded text-gray-700 group-hover:text-gray-500 transition-colors text-sm">chevron_right</span>
@@ -3945,7 +4118,7 @@ function _renderTopUpWaiting(contentEl, amount, methodName, paymentId, paymentUr
                 <div id="topup-waiting-desc" class="text-[11px] text-gray-400 leading-relaxed">
                     ${isStars
                         ? 'Счёт Stars отправлен в бот. Оплатите его в Telegram — баланс обновится автоматически.'
-                        : `Оплатите <span class="text-white font-bold">${Number(amount).toFixed(2)} ₽</span> через <span class="text-white font-bold">${methodName}</span>. После оплаты окно обновится автоматически.`}
+                        : `Оплатите <span class="text-white font-bold">${Number(amount).toFixed(2)} ₽</span> через <span class="text-white font-bold">${escapeHtmlAttr(methodName)}</span>. После оплаты окно обновится автоматически.`}
                 </div>
             </div>
             ${paymentUrl && !isStars ? `
@@ -4125,7 +4298,7 @@ async function _loadReferralPayoutMethods(contentEl) {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token })
         });
         const d = await resp.json();
-        if (!d.ok) { contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">' + (d.error || 'Ошибка') + '</div>'; return; }
+        if (!d.ok) { contentEl.innerHTML = '<div class="text-center text-red-400 py-3 text-xs">' + escapeHtmlAttr(d.error || 'Ошибка') + '</div>'; return; }
         if (d.withdraw_enabled === false) {
             contentEl.innerHTML = '<div class="text-center text-gray-500 py-4 text-xs">Вывод средств временно недоступен.</div>';
             return;

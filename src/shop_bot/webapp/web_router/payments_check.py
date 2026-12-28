@@ -12,11 +12,13 @@
 # порядок маршрутов не сдвигает.
 from shop_bot.webapp.web_router._app import app
 from shop_bot.webapp.web_router._core import limiter
-from shop_bot.webapp.web_router.models import CheckPaymentRequest, PaymentQrRequest
+from shop_bot.webapp.web_router.models import CheckPaymentRequest, LinkQrRequest, PaymentQrRequest
 
 
 import base64
 import io
+
+from urllib.parse import urlparse
 
 from fastapi import Request
 from shop_bot.data_manager.remnawave_repository import (
@@ -131,12 +133,14 @@ async def api_check_payment(req: CheckPaymentRequest, request: Request):
         return result
     except Exception as e:
         logger.error(f"Check payment error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
 PAYMENT_RESULT_RATE_LIMIT = "60/minute"
 PAYMENT_QR_RATE_LIMIT = "30/minute"
+LINK_QR_RATE_LIMIT = "30/minute"
 _PAYMENT_QR_KINDS = ("gift_webapp", "gift_telegram", "key")
+_LINK_QR_MAX_LEN = 2048
 
 
 def _payment_result_for_user(user_id: int, payment_id: str) -> dict | None:
@@ -260,6 +264,40 @@ async def api_payment_qr(req: PaymentQrRequest, request: Request):
         return {"ok": False, "error": "Не удалось создать QR-код"}
 
 
+def _link_qr_url(raw: str) -> str:
+    """Принять только http(s)-ссылку для QR рядом с кнопкой копирования.
+
+    `/api/payment/qr` по-прежнему берёт содержимое только из платежа.
+    Этот путь кодирует ссылку, которую кабинет уже показывает пользователю,
+    и не ходит по ней.
+    """
+    url = (raw or "").strip()
+    if not url or len(url) > _LINK_QR_MAX_LEN:
+        return ""
+    if any(ord(ch) < 32 or ch.isspace() for ch in url):
+        return ""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return url
+
+
+@app.post("/api/link/qr")
+@limiter.limit(LINK_QR_RATE_LIMIT)
+async def api_link_qr(req: LinkQrRequest, request: Request):
+    try:
+        user = _require_authenticated_user(
+            request, token=req.token, init_data=req.init_data
+        )
+        payload = _link_qr_url(req.url)
+        if not user or not payload:
+            return {"ok": False, "error": "Not found"}
+        return {"ok": True, "image": _qr_data_uri(payload)}
+    except Exception as e:
+        logger.error(f"Link QR error: {e}")
+        return {"ok": False, "error": "Не удалось создать QR-код"}
+
+
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы
 # обращение по имени внутри функций разрешалось как до разделения
 # (см. __init__.py). Значение берётся из текущей привязки модуля, поэтому
@@ -272,7 +310,10 @@ __all__ = [
     "api_check_payment",
     "PAYMENT_RESULT_RATE_LIMIT",
     "PAYMENT_QR_RATE_LIMIT",
+    "LINK_QR_RATE_LIMIT",
     "_payment_result_for_user",
     "api_payment_result",
     "api_payment_qr",
+    "_link_qr_url",
+    "api_link_qr",
 ]

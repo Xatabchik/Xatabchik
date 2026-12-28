@@ -41,7 +41,9 @@ def register_mailing(admin_router: Router) -> None:
         await callback.message.edit_text(
             "Пришлите сообщение, которое вы хотите разослать всем пользователям.\n"
             "Вы можете использовать форматирование (<b>жирный</b>, <i>курсив</i>).\n"
-            "Также поддерживаются фото, видео и документы.\n",
+            "Также поддерживаются фото, видео и документы.\n"
+            "Если у пользователя указана почта, сообщение уйдёт и на неё.\n"
+            "Сообщение также появится в уведомлениях кабинета.\n",
             reply_markup=keyboards.create_broadcast_cancel_keyboard()
         )
         await state.set_state(Broadcast.waiting_for_message)
@@ -300,45 +302,70 @@ def register_mailing(admin_router: Router) -> None:
 
         await state.clear()
 
+        from shop_bot.broadcast_delivery import (
+            bot_broadcast_email_body,
+            can_receive_telegram,
+            send_broadcast_email,
+            store_broadcast_notification,
+            user_email,
+        )
+
         users = get_all_users()
         logger.info(f"Рассылка: Начинаем итерацию по {len(users)} пользователями.")
 
         sent_count = 0
+        email_sent_count = 0
         failed_count = 0
         banned_count = 0
         unreachable_count = 0
-        email_only_count = 0
+        email_body = bot_broadcast_email_body(
+            original_message,
+            button_text=button_text,
+            button_url=button_url,
+        )
 
         for user in users:
             user_id = user['telegram_id']
             if user.get('is_banned'):
                 banned_count += 1
                 continue
+            delivered = False
             if user.get('is_unreachable'):
                 unreachable_count += 1
-                continue
-            # Email-регистрация без авторизации через Telegram — боту некуда писать.
-            if database.is_email_only_user(user_id):
-                email_only_count += 1
-                continue
-            try:
-                await _send_broadcast_to(bot, user_id, original_message, final_keyboard, parse_mode=parse_mode)
-                sent_count += 1
-                await asyncio.sleep(0.1)
-            except Exception as e:
+            if can_receive_telegram(user):
+                try:
+                    await _send_broadcast_to(bot, user_id, original_message, final_keyboard, parse_mode=parse_mode)
+                    sent_count += 1
+                    delivered = True
+                    await asyncio.sleep(0.1)
+                except Exception as e:
+                    if telegram_reachability.handle_send_exception(user_id, e):
+                        unreachable_count += 1
+                    else:
+                        logger.warning(f"Не удалось отправить сообщение рассылки пользователю {user_id}: {e}")
+            if user_email(user) and email_body:
+                email_ok = await asyncio.to_thread(
+                    send_broadcast_email, user, "Рассылка", email_body
+                )
+                if email_ok:
+                    email_sent_count += 1
+                    delivered = True
+            if email_body:
+                cabinet_ok = await asyncio.to_thread(
+                    store_broadcast_notification, int(user_id), "Рассылка", email_body
+                )
+                if cabinet_ok:
+                    delivered = True
+            if not delivered:
                 failed_count += 1
-                if telegram_reachability.handle_send_exception(user_id, e):
-                    unreachable_count += 1
-                else:
-                    logger.warning(f"Не удалось отправить сообщение рассылки пользователю {user_id}: {e}")
 
         await callback.message.answer(
             f"✅ Рассылка завершена!\n\n"
-            f"👍 Отправлено: {sent_count}\n"
+            f"👍 Отправлено в бот: {sent_count}\n"
+            f"📧 Отправлено на почту: {email_sent_count}\n"
             f"👎 Не удалось отправить: {failed_count}\n"
             f"🚫 Пропущено (забанены): {banned_count}\n"
-            f"📵 Недоступны (блок/деактивация): {unreachable_count}\n"
-            f"📧 Пропущено (email без Telegram): {email_only_count}"
+            f"📵 Недоступны для бота (блок/деактивация): {unreachable_count}"
         )
         await show_admin_menu(callback.message)
 

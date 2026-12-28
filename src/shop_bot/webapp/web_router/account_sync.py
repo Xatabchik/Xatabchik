@@ -27,7 +27,7 @@ from shop_bot.data_manager.database import (
 @limiter.limit(AUTH_RATE_LIMIT)
 async def api_sync_tg(request: Request, req: SyncTgRequest):
     from shop_bot.data_manager import database
-    user = database.get_user_by_auth_token(req.token)
+    user = _require_authenticated_user(request, data={"token": req.token} if req.token else {})
     if not user:
         return {"ok": False, "error": "Не авторизован"}
         
@@ -42,18 +42,39 @@ async def api_sync_tg(request: Request, req: SyncTgRequest):
     tg_id = tg_data.get('id')
     tg_username = tg_data.get('username') or ''
     
-    if user['telegram_id'] > 0:
+    if not database.is_email_only_user(user.get("telegram_id")):
          return {"ok": False, "error": "Telegram уже привязан"}
          
     res = database.link_telegram_to_email_user(user['telegram_id'], tg_id, tg_username)
     if res is True:
          return {"ok": True}
     else:
-         return {"ok": False, "error": str(res)}
+         return {"ok": False, "error": str(res) if isinstance(res, str) else "Не удалось привязать Telegram"}
+
+
+@app.post("/api/auth/sync-link")
+@limiter.limit(AUTH_RATE_LIMIT)
+async def api_sync_link(request: Request):
+    import secrets
+    import time
+    from shop_bot.data_manager import database
+
+    user = _require_authenticated_user(request)
+    if not user:
+        return {"ok": False, "error": "Не авторизован"}
+    if not database.is_email_only_user(user.get("telegram_id")):
+        return {"ok": False, "error": "Telegram уже привязан"}
+    code = secrets.token_urlsafe(18)
+    if not database.create_webapp_sync_code(int(user["telegram_id"]), code, time.time() + 600):
+        return {"ok": False, "error": "Не удалось создать ссылку"}
+    return {"ok": True, "code": code}
 
 
 @app.post("/api/device-tiers")
-async def api_device_tiers(req: DeviceTiersRequest):
+async def api_device_tiers(request: Request, req: DeviceTiersRequest):
+    user = _require_authenticated_user(request)
+    if not user:
+        return _unauthorized()
     try:
         host_data = get_host(req.host_name)
         if not host_data:
@@ -69,7 +90,7 @@ async def api_device_tiers(req: DeviceTiersRequest):
         return {"ok": True, "device_mode": mode, "tiers": tiers, "tier_lock_extend": lock, "base_device_count": base_devices}
     except Exception as e:
         logger.error(f"API device-tiers error: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Не удалось загрузить тарифы"}
 
 
 # __all__ — имена, которые пакет раскладывает по остальным модулям, чтобы
@@ -78,5 +99,6 @@ async def api_device_tiers(req: DeviceTiersRequest):
 # затенение импортом воспроизводится само.
 __all__ = [
     "api_sync_tg",
+    "api_sync_link",
     "api_device_tiers",
 ]

@@ -17,7 +17,7 @@ async function loadTransactions(page) {
         const data = await res.json();
 
         if (!data.ok) {
-            contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs">${data.error || 'Ошибка'}</div>`;
+            contentEl.innerHTML = `<div class="text-center text-red-400 py-3 text-xs">${escapeHtmlAttr(data.error || 'Ошибка')}</div>`;
             return;
         }
 
@@ -86,6 +86,20 @@ window._loadFinancePage = async function () {
     try {
         await refreshBalance({ silent: true });
     } catch (e) { /* silent */ }
+
+    const spentEl = document.getElementById('finance-spent');
+    if (spentEl) {
+        try {
+            const spentRes = await window.apiFetch('/api/user-status');
+            const spentData = await spentRes.json();
+            const spent = Number(spentData && spentData.total_spent);
+            spentEl.textContent = spentData && spentData.ok && Number.isFinite(spent)
+                ? spent.toFixed(2) + ' ₽'
+                : '—';
+        } catch (e) {
+            spentEl.textContent = '—';
+        }
+    }
 
     const prevEl = document.getElementById('finance-transactions-preview');
     if (!prevEl) return;
