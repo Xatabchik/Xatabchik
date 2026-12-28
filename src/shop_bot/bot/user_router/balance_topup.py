@@ -400,13 +400,17 @@ def register_balance_topup(user_router: Router) -> None:
         metadata = find_and_complete_pending_transaction(payload)
         if not metadata:
             logger.warning(f"Платеж Stars: метаданные не найдены для payload {payload}")
+            # У докупки есть точный счёт. Повторный update не должен оплатить другой
+            # пакет или превратиться в пополнение баланса.
+            if payload.startswith("device:"):
+                return
 
             try:
                 fallback = get_latest_pending_for_user(message.from_user.id)
             except Exception as e:
                 fallback = None
                 logger.error(f"Платеж Stars: не удалось найти резервные данные для пользователя {message.from_user.id}: {e}", exc_info=True)
-            if fallback and (fallback.get('payment_method') == 'Telegram Stars'):
+            if fallback and fallback.get('payment_method') == 'Telegram Stars' and fallback.get('action') != 'device_topup':
                 pid = fallback.get('payment_id') or payload
                 logger.info(f"Платеж Stars: используем резервные данные для пользователя {message.from_user.id}, pid={pid}")
                 metadata = find_and_complete_pending_transaction(pid)

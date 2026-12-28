@@ -188,6 +188,23 @@ def test_shared_checkout_accepts_lte_none(temp_db, app_client, order, monkeypatc
     assert temp_db.get_user(OWNER)["balance"] == 351
 
 
+def test_mini_app_stars_use_device_pre_checkout(temp_db, app_client, order, monkeypatch):
+    from conftest import make_telegram_init_data
+    from shop_bot.webapp import handlers
+
+    temp_db.update_setting("stars_enabled", "true")
+    temp_db.update_setting("stars_per_rub", "2")
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(handlers, "_send_invoice_stars", send)
+    order.update(payment_method="pay_stars", init_data=make_telegram_init_data(OWNER))
+    response = app_client.post(PAY, json=order).json()
+    assert response["ok"] and response["payment_id"].startswith("device:")
+    assert send.await_args.args[-2:] == (response["payment_id"], 149)
+    assert temp_db.get_pending_metadata(response["payment_id"])["stars_amount"] == 149
+    send.return_value = False
+    assert not app_client.post(PAY, json=order).json()["ok"]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="требуется node")
 def test_device_package_confirmation_and_payment_in_node():
     script = r"""

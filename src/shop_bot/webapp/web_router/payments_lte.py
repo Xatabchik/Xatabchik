@@ -414,11 +414,17 @@ async def _create_package_payment(
             if stars_amount <= 0:
                 stars_amount = 1
             pid = str(uuid.uuid4())
+            if quote["action"] == "device_topup":
+                # Тот же pre_checkout в боте перепроверяет владельца, цену, сумму Stars и срок.
+                pid = f"device:{pid}"
+                quote["stars_amount"] = stars_amount
             meta = {**quote, "payment_method": "Telegram Stars", "payment_id": pid}
             pending_err = _create_payload_pending_or_error(pid, user_id, price, meta)
             if pending_err:
                 return pending_err
-            await _send_invoice_stars(user_id, title, description, pid, stars_amount)
+            sent = await _send_invoice_stars(user_id, title, description, pid, stars_amount)
+            if not sent and quote["action"] == "device_topup":
+                return {"ok": False, "error": "Не удалось отправить счёт в Telegram."}
             return {
                 "ok": True,
                 "message": "Счёт Stars отправлен в бот",
