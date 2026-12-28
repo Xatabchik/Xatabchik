@@ -1,0 +1,197 @@
+/* Size the second navigation against the workspace left by the admin sidebar. */
+#settings {
+  container: settings / inline-size;
+  margin-inline: auto;
+  max-width: 1140px;
+  min-width: 0;
+  padding-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+#settings [hidden] { display: none !important; }
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.settings-header .page-title { margin: 0; }
+.settings-search {
+  display: flex;
+  position: relative;
+  align-items: center;
+  width: min(100%, 380px);
+  margin: 0;
+}
+.settings-search .ti { position: absolute; left: 14px; font-size: 18px; color: var(--text-1); }
+#settings-search { padding-left: 40px !important; }
+#settings-readiness .alert { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+#settings-readiness a { color: inherit; text-decoration: underline; }
+.settings-layout {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.settings-layout nav {
+  display: grid;
+  gap: 4px;
+  position: sticky;
+  top: 86px;
+}
+.settings-layout nav a {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  color: var(--text-1);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.settings-layout nav a:hover { color: var(--text-0); background: var(--surface-0); }
+.settings-layout nav a[aria-current] { background: var(--surface-1); color: var(--text-0); }
+.settings-layout nav i { font-size: 19px; }
+#settings-picker { display: none; }
+.settings-workspace {
+  padding: 22px 24px 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+.settings-workspace h2 {
+  font: 600 18px/1.4 var(--font-body);
+  margin: 0 0 16px;
+}
+.settings-block, .settings-link, #other-payments {
+  border-top: 1px solid var(--border-1);
+  scroll-margin-top: 90px;
+}
+.settings-workspace summary, .settings-workspace .settings-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  text-decoration: none;
+  color: var(--text-0);
+  padding: 16px 2px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings-workspace summary::-webkit-details-marker { display: none; }
+.settings-workspace summary strong { font-weight: 550; }
+.settings-workspace summary i, .settings-link i { font-size: 18px; color: var(--text-1); }
+.settings-workspace summary:hover i, .settings-link:hover i { color: var(--text-0); }
+.settings-workspace details[open] > summary > i { transform: rotate(180deg); }
+.settings-workspace summary small, .settings-link small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+#other-payments > summary { justify-content: start; }
+#other-payments > summary i { margin-left: auto; }
+#other-payments [data-count] { color: var(--text-1); }
+#other-payments .settings-block { margin-left: 14px; }
+#restore > summary strong { color: var(--error); }
+.settings-body {
+  background: var(--bg-0);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  margin-bottom: 18px;
+}
+.settings-body fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.settings-body :is(.form-group, .row > *, .d-flex > *) { min-width: 0; }
+.settings-body .form-group { margin-bottom: 14px; }
+.settings-body code { white-space: normal; overflow-wrap: anywhere; }
+.settings-body .btn { white-space: normal; max-width: 100%; }
+#settings :is(.form-control, .form-select, .form-group input:not([type=checkbox])) {
+  min-width: 0;
+  min-height: 40px;
+  border-radius: var(--radius-sm) !important;
+}
+#settings .form-select {
+  appearance: auto;
+  padding: 8px 12px !important;
+  color-scheme: dark;
+}
+#settings .form-check label { cursor: pointer; margin-bottom: 0; }
+#settings .form-check { margin-bottom: 6px; }
+#settings .form-check-input:not([role=switch]) { cursor: pointer; }
+#settings .settings-body .password-wrapper .btn.toggle-password {
+  position: static;
+  transform: none;
+  flex: 0 0 42px;
+}
+.settings-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.settings-fields > * { min-width: 0; }
+.settings-fields textarea { resize: vertical; }
+.settings-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-top: 15px;
+  border-top: 1px solid var(--border-1);
+  margin-top: 18px;
+}
+.settings-ready .settings-block:not(.is-dirty) .settings-actions { display: none; }
+.settings-feedback:not(:empty) { margin-top: 12px; color: var(--success); }
+.settings-feedback.is-error { color: var(--error); }
+.settings-block.is-dirty summary strong::after,
+.settings-layout nav .is-dirty::after,
+#other-payments:has(.is-dirty) > summary [data-count]::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.settings-layout nav .is-dirty::after { margin-left: auto; }
+#settings :is(a, summary, button):focus-visible { outline: 2px solid var(--text-0); outline-offset: 2px; }
+#settings :is(input, select, textarea) { scroll-margin-block: 100px; }
+
+@container settings (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .settings-layout nav { display: none; }
+  #settings-picker { display: block; }
+  .settings-workspace { padding: 16px 14px 4px; }
+  .settings-workspace h2 { display: none; }
+  #settings-results h2 { display: block; font-size: 16px; }
+  .settings-workspace h2 + :is(details, .settings-link) { border-top: 0; }
+  .settings-workspace h2 + details > summary, .settings-workspace h2 + .settings-link { padding-top: 2px; }
+  .settings-body { margin-inline: -6px; padding: 14px; }
+  #settings { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  #settings :is(.form-control, .form-select, .form-group input:not([type=checkbox])) {
+    min-height: 44px;
+    font-size: 16px !important;
+  }
+  .settings-body .btn { min-height: 44px; }
+}
+@container settings (max-width: 560px) {
+  .settings-header { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 10px; }
+  .settings-search { width: 100%; }
+  #settings-search::placeholder { font-size: 13px; }
+  .settings-actions .btn { flex: 1 1 auto; }
+  .settings-body .row > * { width: 100%; }
+  .settings-body .form-switch { margin-left: 0; }
+  #other-payments .settings-block { margin-left: 5px; }
+  #totp .d-flex { flex-direction: column !important; }
+  #totp .flex-grow-1 { width: 100%; }
+  #totp img { max-width: 100%; height: auto; }
+}

@@ -1,0 +1,240 @@
+(() => {
+  const root = document.getElementById('settings');
+  const groups = [...root.querySelectorAll('[data-settings-group]')];
+  const links = [...root.querySelectorAll('[data-group]')];
+  const picker = root.querySelector('#settings-picker');
+  const search = root.querySelector('#settings-search');
+  const results = root.querySelector('#settings-results');
+  const other = root.querySelector('#other-payments');
+  const dirty = new Set();
+
+  function groupPayments() {
+    for (const block of root.querySelectorAll('[data-configured]')) {
+      if (block.dataset.configured === 'no' && block.parentElement !== other) {
+        other.append(block);
+        if (block.open) other.open = true;
+      } else if (block.dataset.configured === 'yes' && block.parentElement === other) {
+        other.before(block);
+      }
+    }
+    const count = other.querySelectorAll('.settings-block').length;
+    other.hidden = !count;
+    other.querySelector('[data-count]').textContent = count;
+  }
+
+  function navigate(id, scroll = false) {
+    if (id === 'hosts') {
+      location.replace(root.querySelector('a[href*="tab=hosts"]').href);
+      return;
+    }
+    const target = document.getElementById(id);
+    const group = target?.closest('[data-settings-group]') ||
+      (id === 'referrals' ? document.getElementById('partners') : groups[0]);
+    const block = target?.closest('.settings-block');
+    search.value = '';
+    results.hidden = true;
+    for (const section of groups) section.hidden = section !== group;
+    for (const link of links) {
+      if (link.dataset.group === group.id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    picker.value = group.id;
+    if (block) {
+      if (other.contains(block)) other.open = true;
+      block.open = true;
+      if (scroll) {
+        block.querySelector('summary').focus({preventScroll: true});
+        block.scrollIntoView({block: 'start'});
+      }
+    } else if (scroll && root.getBoundingClientRect().top < 0) {
+      root.scrollIntoView({block: 'start'});
+    }
+  }
+
+  function remember(id) {
+    const url = new URL(location.href);
+    url.searchParams.set('tab', id);
+    url.hash = id;
+    history.replaceState(null, '', url);
+  }
+
+  root.addEventListener('click', event => {
+    const link = event.target.closest('a[href^="#"]');
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const id = link.hash.slice(1);
+    remember(id);
+    navigate(id, true);
+  });
+  picker.addEventListener('change', () => {
+    remember(picker.value);
+    navigate(picker.value);
+  });
+  root.addEventListener('toggle', event => {
+    const block = event.target;
+    if (!block.matches('.settings-block') || block.closest('[hidden]')) return;
+    if (block.open) remember(block.id);
+    else if (location.hash === '#' + block.id) remember(picker.value);
+  }, true);
+  window.addEventListener('hashchange', () => navigate(location.hash.slice(1), true));
+
+  // Search labels and aliases, never input values (including tokens and drafts).
+  const normalize = value => value.toLowerCase().replaceAll('ё', 'е').replace(/[-_‑]/g, ' ');
+  search.addEventListener('input', () => {
+    const query = normalize(search.value.trim());
+    if (!query) return navigate(picker.value);
+    const terms = query.split(/\s+/);
+    const list = results.querySelector('div');
+    list.replaceChildren();
+    for (const section of groups) {
+      section.hidden = true;
+      for (const item of section.querySelectorAll('[data-search]')) {
+        const title = item.querySelector('strong')?.textContent || item.querySelector('span').firstChild.textContent;
+        const labels = [...item.querySelectorAll('label')].map(label => label.textContent.trim());
+        const text = normalize([section.dataset.settingsGroup, title, item.dataset.search, ...labels].join(' '));
+        if (!terms.every(term => text.includes(term))) continue;
+        const match = labels.find(label => normalize(label).includes(query));
+        const link = document.createElement('a');
+        link.href = item.id ? '#' + item.id : item.href;
+        link.className = 'settings-link';
+        const name = document.createElement('span');
+        name.textContent = title;
+        const path = document.createElement('small');
+        path.textContent = [section.dataset.settingsGroup, match].filter(Boolean).join(' · ');
+        name.append(path);
+        link.append(name);
+        list.append(link);
+      }
+    }
+    results.querySelector('h2').textContent = list.childElementCount ?
+      `Результаты поиска · ${list.childElementCount}` : 'Ничего не найдено';
+    results.hidden = false;
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !results.hidden) results.querySelector('a')?.click();
+    if (event.key === 'Escape') navigate(picker.value);
+  });
+
+  function updateDirty(form) {
+    const changed = [...form.elements].some(field => {
+      if (!field.name || field.type === 'hidden' || field.name === 'smtp_test_email') return false;
+      if (field.type === 'checkbox') return field.checked !== field.defaultChecked;
+      if (field.tagName === 'SELECT') {
+        const initial = [...field.options].find(opt => opt.defaultSelected) || field.options[0];
+        return field.value !== initial?.value;
+      }
+      return field.value !== field.defaultValue || field.validity.badInput;
+    });
+    if (changed) dirty.add(form);
+    else dirty.delete(form);
+    form.closest('details').classList.toggle('is-dirty', changed);
+    updateBadges();
+  }
+
+  function updateBadges() {
+    for (const option of picker.options) {
+      const group = document.getElementById(option.value);
+      const changed = !!group.querySelector('.is-dirty');
+      option.textContent = group.dataset.settingsGroup + (changed ? ' · изменено' : '');
+      links.find(link => link.dataset.group === group.id).classList.toggle('is-dirty', changed);
+    }
+  }
+
+  function onEdit(event) {
+    const form = event.target.closest('[data-settings-form]');
+    if (!form) return;
+    form.querySelector('.settings-feedback').textContent = '';
+    updateDirty(form);
+  }
+  root.addEventListener('input', onEdit);
+  root.addEventListener('change', onEdit);
+  root.addEventListener('reset', event => queueMicrotask(() => onEdit(event)));
+  window.addEventListener('beforeunload', event => {
+    if (!dirty.size) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+
+  // Refresh server-derived summaries, masked credentials and QR state without
+  // replacing other forms. Unsaved values never leave their own form.
+  async function refreshBlock(block, url) {
+    const response = await fetch(url, {cache: 'no-store', redirect: 'error'});
+    if (!response.ok) throw new Error();
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const next = page.getElementById(block.id);
+    if (!next) throw new Error();
+    if (block.id === 'bot' || block.id === 'support-bot') {
+      root.querySelector('#settings-readiness').replaceWith(page.getElementById('settings-readiness'));
+      for (const id of ['auto_start_main_bot', 'auto_start_support_bot']) {
+        document.getElementById(id).disabled = page.getElementById(id).disabled;
+      }
+      for (const selector of ['.bot-control', '#mobileBotModal .modal-body']) {
+        const controls = page.querySelector(selector);
+        if (controls) document.querySelector(selector)?.replaceWith(controls);
+      }
+    }
+    next.open = block.open;
+    block.replaceWith(next);
+    next.dispatchEvent(new Event('settings:refreshed', {bubbles: true}));
+    if (next.hasAttribute('data-configured')) groupPayments();
+    return next;
+  }
+
+  root.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('[data-settings-form]')) return;
+    if (event.submitter?.hasAttribute('formaction')) {
+      // The SMTP test endpoint saves these settings before sending.
+      if (form.closest('#email') && !event.defaultPrevented) dirty.delete(form);
+      return;
+    }
+    event.preventDefault();
+    const fields = form.querySelector('fieldset');
+    if (fields.disabled || !dirty.has(form)) return;
+    const block = form.closest('details');
+    const feedback = form.querySelector('.settings-feedback');
+    const body = new FormData(form);
+    fields.disabled = true;
+    feedback.classList.remove('is-error');
+    feedback.textContent = 'Сохранение…';
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', body, headers: {Accept: 'application/json'}, redirect: 'error',
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        feedback.classList.add('is-error');
+        feedback.textContent = data.message || 'Не удалось сохранить настройки.';
+        return;
+      }
+      dirty.delete(form);
+      const next = await refreshBlock(block, form.action);
+      next.querySelector('.settings-feedback').textContent = data.message;
+      updateBadges();
+    } catch {
+      feedback.classList.add('is-error');
+      feedback.textContent = dirty.has(form) ? 'Не удалось подтвердить сохранение. Проверьте соединение.' :
+        'Изменения сохранены. Обновите страницу, чтобы увидеть их.';
+    } finally {
+      fields.disabled = false;
+    }
+  });
+
+  root.addEventListener('click', event => {
+    if (!event.target.closest('#panel-totp-copy')) return;
+    const secret = root.querySelector('#panel_totp_secret_display');
+    if (navigator.clipboard) navigator.clipboard.writeText(secret.value);
+    else {
+      secret.select();
+      document.execCommand('copy');
+    }
+  });
+  const archive = root.querySelector('#existing_backup');
+  const upload = root.querySelector('#db_file');
+  archive.addEventListener('change', () => { upload.value = ''; });
+  upload.addEventListener('change', () => { archive.value = ''; });
+  groupPayments();
+  const initial = location.hash.slice(1) || new URLSearchParams(location.search).get('tab');
+  navigate(initial, !!initial);
+  root.classList.add('settings-ready');
+})();

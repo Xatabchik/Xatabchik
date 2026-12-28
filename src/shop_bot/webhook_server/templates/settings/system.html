@@ -1,0 +1,180 @@
+{% call setting('panel', 'Вход в панель', 'Логин и смена пароля', 'доступ безопасность') %}
+  <div class="form-group">
+    <label for="panel_login">Логин для входа в панель:</label>
+    <input
+      type="text"
+      id="panel_login"
+      name="panel_login"
+      value="{{ settings.panel_login or '' }}"
+      required
+    />
+  </div>
+  <div class="form-group password-wrapper">
+    <label for="panel_password">Новый пароль (оставьте пустым, чтобы не менять):</label>
+    <input type="password" id="panel_password" name="panel_password" autocomplete="new-password" />
+    <button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+  </div>
+{% endcall %}
+
+{% call setting('totp', 'Двухфакторная защита', ('Включена' if settings.panel_totp_enabled in ['true', '1'] else 'Выключена'), 'вход totp 2fa qr аутентификатор') %}
+  <input type="hidden" name="panel_totp_enabled" value="false" />
+  <div class="form-check">
+    <input class="form-check-input" type="checkbox" id="panel_totp_enabled" name="panel_totp_enabled" value="true" {% if settings.panel_totp_enabled == 'true' %}checked{% endif %}>
+    <label class="form-check-label" for="panel_totp_enabled">Включить TOTP для входа в панель</label>
+  </div>
+  <div class="form-text">Пока выключено — вход по логину и паролю как раньше. Чтобы включить: отметьте галочку, сохраните, отсканируйте QR на телефоне и снова отметьте галочку и сохраните с кодом из приложения.</div>
+  {% if totp_qr_data_uri or totp_secret_display %}
+  <div class="d-flex flex-column flex-md-row gap-3 align-items-start mt-3 p-3 border rounded">
+    {% if totp_qr_data_uri %}
+    <img src="{{ totp_qr_data_uri }}" alt="QR-код TOTP" width="180" height="180" class="bg-white p-2 rounded" style="image-rendering:pixelated;" />
+    {% endif %}
+    <div class="flex-grow-1">
+      <p class="mb-2">Наведите камеру приложения-аутентификатора на QR (телефон ↔ экран компьютера).</p>
+      <label class="form-label" for="panel_totp_secret_display">Или введите этот секрет в приложении вручную</label>
+      <div class="input-group mb-2">
+        <input type="text" class="form-control" id="panel_totp_secret_display" value="{{ totp_secret_display }}" readonly autocomplete="off" spellcheck="false" />
+        <button type="button" class="btn btn-outline-secondary" id="panel-totp-copy" title="Скопировать секрет">Копировать</button>
+      </div>
+      {% if settings.panel_totp_enabled != 'true' %}
+      <label class="form-label" for="panel_totp_confirm">Код из приложения</label>
+      <input class="form-control" type="text" id="panel_totp_confirm" name="panel_totp_confirm" inputmode="numeric" autocomplete="one-time-code" placeholder="6 цифр" />
+      <div class="form-text">После добавления аккаунта в приложении введите текущий код и нажмите «Сохранить блок».</div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+{% endcall %}
+
+{% call setting('backups', 'Резервные копии', ('Интервал: ' ~ (settings.backup_interval_days or 1) ~ ' дн.' if settings.backup_interval_days != '0' else 'Автоматические копии выключены'), 'бэкап backup скачать архив база данных') %}
+  <div class="mb-3">
+    <label class="form-label" for="backup_interval_days">Автобэкап базы (каждые N дней)</label>
+    <input class="form-control pill-md" type="number" min="0" step="1" id="backup_interval_days" name="backup_interval_days" value="{{ settings.backup_interval_days or '1' }}" placeholder="1" />
+    <div class="form-text">0 — отключить автобэкап. При включении архив БД будет отправляться администраторам и сохраняться в /app/project/backups.</div>
+  </div>
+  <button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('backup_db_route') }}" formnovalidate>
+    <i class="ti ti-database-export"></i> Скачать бэкап БД
+  </button>
+{% endcall %}
+
+{% call setting('email', 'Почта / SMTP', settings.smtp_host or 'Отправка писем с сайта', 'email почта тест письмо') %}
+  <div class="text-secondary small mb-3">
+    Используется для отправки кода подтверждения при регистрации по email в веб-приложении
+    (<code>/api/auth/email/register</code>). Для Mail.ru/Yandex/Gmail с включённой двухфакторной
+    аутентификацией нужно создать отдельный «пароль для внешних приложений» — обычный пароль
+    от почты SMTP-сервер не примет (ошибка <code>535 Incorrect authentication data</code>).
+  </div>
+  <div class="row g-3">
+    <div class="col-12 col-md-6">
+      <label class="form-label" for="smtp_host">SMTP-сервер (host)</label>
+      <input class="form-control pill-md" type="text" id="smtp_host" name="smtp_host"
+         value="{{ settings.smtp_host or '' }}" placeholder="smtp.mail.ru" />
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label" for="smtp_port">Порт</label>
+      <input class="form-control pill-md" type="number" id="smtp_port" name="smtp_port"
+         value="{{ settings.smtp_port or '587' }}" placeholder="587" />
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label d-block">&nbsp;</label>
+      <label class="form-check form-switch mt-1">
+        <input class="form-check-input" type="checkbox" id="smtp_use_tls" name="smtp_use_tls"
+           {% if (settings.smtp_use_tls or 'true')|lower in ['true', '1', 'on', 'yes'] %}checked{% endif %} />
+        <span class="form-check-label">STARTTLS (587)</span>
+      </label>
+    </div>
+    <div class="col-12 col-md-6">
+      <label class="form-label" for="smtp_user">Логин (пользователь)</label>
+      <input class="form-control pill-md" type="text" id="smtp_user" name="smtp_user"
+         value="{{ settings.smtp_user or '' }}" placeholder="noreply@example.com"
+         autocomplete="off" />
+    </div>
+    <div class="col-12 col-md-6 password-wrapper">
+      <label class="form-label" for="smtp_password">Пароль</label>
+      <input class="form-control pill-md" type="password" id="smtp_password" name="smtp_password"
+         placeholder="Оставьте пустым, чтобы не менять" autocomplete="new-password" />
+      <button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+    <div class="col-12 col-md-6">
+      <label class="form-label" for="smtp_from_email">Email отправителя (From)</label>
+      <input class="form-control pill-md" type="text" id="smtp_from_email" name="smtp_from_email"
+         value="{{ settings.smtp_from_email or '' }}" placeholder="noreply@example.com" />
+      <div class="form-text">Если не заполнено — используется логин выше.</div>
+    </div>
+  </div>
+
+  <hr class="my-3" />
+
+  <div class="row g-2 align-items-end">
+    <div class="col-12 col-md-6">
+      <label class="form-label" for="smtp_test_email">Проверить отправку</label>
+      <input class="form-control pill-md" type="email" id="smtp_test_email" name="smtp_test_email"
+         placeholder="куда отправить тестовое письмо" />
+    </div>
+    <div class="col-12 col-md-6">
+      <button type="submit" class="btn btn-outline-primary w-100"
+          formmethod="post"
+          formaction="{{ url_for('smtp_test_route') }}"
+          formnovalidate>
+        <i class="ti ti-send me-1"></i>
+        Отправить тестовое письмо
+      </button>
+    </div>
+  </div>
+  <div class="form-text text-secondary mt-1">
+    Кнопка сначала сохранит текущие настройки SMTP, затем отправит тестовое письмо.
+  </div>
+{% endcall %}
+
+{% call setting('monitoring', 'Мониторинг', (('Проверка каждые ' ~ (settings.monitoring_interval_sec or 300) ~ ' сек.') if settings.monitoring_enabled != 'false' else 'Выключен'), 'алерты уведомления') %}
+  <div class="mb-3">
+    <input type="hidden" name="monitoring_enabled" value="false" />
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="monitoring_enabled" name="monitoring_enabled" value="true" {% if (settings.monitoring_enabled or 'true') == 'true' %}checked{% endif %}>
+      <label class="form-check-label" for="monitoring_enabled">Включить мониторинг и алерты</label>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="monitoring_interval_sec">Интервал сбора (сек)</label>
+      <input class="form-control pill" type="number" min="30" step="10" id="monitoring_interval_sec" name="monitoring_interval_sec" value="{{ settings.monitoring_interval_sec or '300' }}" />
+      <div class="form-text">Как часто собирать метрики локально и по SSH.</div>
+    </div>
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="monitoring_alert_cooldown_sec">Кулдаун алертов (сек)</label>
+      <input class="form-control pill" type="number" min="60" step="60" id="monitoring_alert_cooldown_sec" name="monitoring_alert_cooldown_sec" value="{{ settings.monitoring_alert_cooldown_sec or '3600' }}" />
+      <div class="form-text">Минимальная пауза между повторами одинаковых алертов.</div>
+    </div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="monitoring_cpu_threshold">Порог CPU (%)</label>
+      <input class="form-control pill" type="number" min="10" max="100" step="1" id="monitoring_cpu_threshold" name="monitoring_cpu_threshold" value="{{ settings.monitoring_cpu_threshold or '90' }}" />
+    </div>
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="monitoring_mem_threshold">Порог RAM (%)</label>
+      <input class="form-control pill" type="number" min="10" max="100" step="1" id="monitoring_mem_threshold" name="monitoring_mem_threshold" value="{{ settings.monitoring_mem_threshold or '90' }}" />
+    </div>
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="monitoring_disk_threshold">Порог диска (%)</label>
+      <input class="form-control pill" type="number" min="10" max="100" step="1" id="monitoring_disk_threshold" name="monitoring_disk_threshold" value="{{ settings.monitoring_disk_threshold or '90' }}" />
+    </div>
+  </div>
+{% endcall %}
+
+{% call setting('restore', 'Восстановление базы', 'Замена текущей базы из архива', 'бэкап backup восстановить архив', standalone=true) %}
+  <form method="post" action="{{ url_for('restore_db_route') }}" enctype="multipart/form-data"
+        data-confirm="Заменить текущую базу данными из выбранного архива?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="form-label" for="existing_backup">Сохранённая копия</label>
+    <select class="form-select mb-3" id="existing_backup" name="existing_backup">
+      <option value="">Выберите архив</option>
+      {% for b in backups %}<option value="{{ b.name }}">{{ b.mtime }} · {{ b.name }}</option>{% endfor %}
+    </select>
+    <label class="form-label" for="db_file">Или загрузите файл (.zip или .db)</label>
+    <input class="form-control" id="db_file" type="file" name="db_file" accept=".zip,.db">
+    <p class="form-text">Перед восстановлением текущая база автоматически сохраняется в /app/project/backups.</p>
+    <button type="submit" class="btn btn-danger">Восстановить базу</button>
+  </form>
+{% endcall %}

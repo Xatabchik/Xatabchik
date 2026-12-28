@@ -23,6 +23,6 @@ def test_gift_share_text_in_settings_keys_and_content_ui():
     from shop_bot.webhook_server.app import ALL_SETTINGS_KEYS
 
     assert "gift_share_text" in ALL_SETTINGS_KEYS
-    html = Path("src/shop_bot/webhook_server/templates/settings.html").read_text(encoding="utf-8")
+    html = Path("src/shop_bot/webhook_server/templates/settings/bots.html").read_text(encoding="utf-8")
     assert 'name="gift_share_text"' in html
     assert "gift_share_text" in html

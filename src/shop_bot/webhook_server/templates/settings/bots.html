@@ -1,0 +1,242 @@
+{% call setting('bot', 'Основной бот', ('Запущен' if bot_status and bot_status.is_running else 'Остановлен'), 'telegram телеграм запуск') %}
+  <div class="form-group password-wrapper">
+    <label for="telegram_bot_token">Токен бота:</label>
+    <input
+      type="password"
+      id="telegram_bot_token"
+      name="telegram_bot_token"
+      autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.telegram_bot_token else 'Не задан' }}" {% if not settings.telegram_bot_token %}required{% endif %}
+    />
+    <button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+  </div>
+  <div class="form-group">
+    <label for="telegram_bot_username">Username бота (без @):</label>
+    <input
+      type="text"
+      id="telegram_bot_username"
+      name="telegram_bot_username"
+      value="{{ settings.telegram_bot_username or '' }}"
+      required
+    />
+  </div>
+  <div class="form-group">
+    <label for="admin_telegram_id">Telegram ID Администратора:</label>
+    <input
+      type="text"
+      id="admin_telegram_id"
+      name="admin_telegram_id"
+      value="{{ settings.admin_telegram_id or '' }}"
+      required
+    />
+  </div>
+  <div class="form-check">
+    <input type="hidden" name="auto_start_main_bot" value="false" />
+    <input class="form-check-input" type="checkbox" id="auto_start_main_bot" name="auto_start_main_bot" value="true" {% if settings.auto_start_main_bot == 'true' %}checked{% endif %} {% if not all_settings_ok %}disabled{% endif %}>
+    <label for="auto_start_main_bot">Автозапуск основного бота</label>
+  </div>
+  <small class="text-secondary">Автозапуск доступен только при заполненных обязательных полях.</small>
+{% endcall %}
+
+{% call setting('support-bot', 'Бот поддержки', ('Запущен' if support_bot_status and support_bot_status.is_running else 'Остановлен'), 'support саппорт обращения') %}
+  <div class="form-group password-wrapper">
+    <label for="support_bot_token">Токен support-бота:</label>
+    <input type="password" id="support_bot_token" name="support_bot_token" autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.support_bot_token else 'Не задан' }}" {% if not settings.support_bot_token %}required{% endif %} />
+    <button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+  </div>
+  <div class="form-group">
+    <label for="support_bot_username">Username support-бота (без @):</label>
+    <input type="text" id="support_bot_username" name="support_bot_username" value="{{ settings.support_bot_username or '' }}" />
+  </div>
+  <div class="form-group">
+    <label for="support_forum_chat_id">ID саппорт-чата (forum chat id):</label>
+    <input type="text" id="support_forum_chat_id" name="support_forum_chat_id" value="{{ settings.support_forum_chat_id or '' }}" class="form-control pill" />
+    <small class="text-secondary">Укажите ID forum-чата, если нужен вывод тикетов в обсуждения.</small>
+  </div>
+  <div class="form-group">
+    <label for="ticket_auto_close_days">Автозакрытие тикета (дней):</label>
+    <input type="number" id="ticket_auto_close_days" name="ticket_auto_close_days" min="0" max="365" step="1" inputmode="numeric" value="{{ settings.ticket_auto_close_days or '0' }}" class="form-control pill" title="Нужно целое число от 0 до 365." oninvalid="this.setCustomValidity('Автозакрытие тикета: нужно целое число от 0 до 365.')" oninput="this.setCustomValidity('')" />
+    <small class="text-secondary">Только целое число (0–365). Если после ответа админа пользователь молчит N дней — тикет закроется сам. 0 — выключено. Форум и уведомление уходят в фоне, панель не ждёт.</small>
+  </div>
+  <div class="form-check">
+    <input type="hidden" name="auto_start_support_bot" value="false" />
+    <input class="form-check-input" type="checkbox" id="auto_start_support_bot" name="auto_start_support_bot" value="true" {% if settings.auto_start_support_bot == 'true' %}checked{% endif %} {% if not support_settings_ok %}disabled{% endif %}>
+    <label for="auto_start_support_bot">Автозапуск бота поддержки</label>
+  </div>
+  <small class="text-secondary">Автозапуск доступен только при заполненных обязательных полях.</small>
+{% endcall %}
+
+{% call setting('content', 'Сообщения', 'Главное меню, поддержка, приглашения и подарки', 'контент тексты') %}
+  <div class="settings-fields">
+    <div>
+      <label class="form-label" for="about_text">О проекте</label>
+      <textarea class="form-control form-control-sm" id="about_text" name="about_text" rows="2">{{ settings.about_text or "" }}</textarea>
+    </div>
+
+    <div>
+      <label class="form-label" for="support_text">Поддержка</label>
+      <textarea class="form-control form-control-sm" id="support_text" name="support_text" rows="2">{{ settings.support_text or "" }}</textarea>
+    </div>
+
+    <div>
+      <label class="form-label" for="main_menu_text">Главное меню</label>
+      <textarea class="form-control form-control-sm" id="main_menu_text" name="main_menu_text" rows="2" placeholder="🏠 Главное меню">{{ settings.main_menu_text or "" }}</textarea>
+    </div>
+
+    <div>
+      <label class="form-label" for="howto_intro_text">Вступление инструкций</label>
+      <textarea class="form-control form-control-sm" id="howto_intro_text" name="howto_intro_text" rows="2" placeholder="Выберите платформу…">{{ settings.howto_intro_text or "" }}</textarea>
+    </div>
+
+    <div>
+      <label class="form-label" for="referral_share_text">Поделиться · рефералка</label>
+      <textarea class="form-control form-control-sm" id="referral_share_text" name="referral_share_text" rows="2" placeholder="🌐Обход глушилок…">{{ settings.referral_share_text or '' }}</textarea>
+    </div>
+
+    <div>
+      <label class="form-label" for="gift_share_text">Поделиться · подарок</label>
+      <textarea class="form-control form-control-sm" id="gift_share_text" name="gift_share_text" rows="2" placeholder="🎁 Получи подарочный VPN ключ!">{{ settings.gift_share_text or '' }}</textarea>
+    </div>
+  </div>
+  <div class="form-group">
+    <label for="main_menu_promo_text">Текст под ссылками в главном меню:</label>
+    <textarea
+      id="main_menu_promo_text"
+      name="main_menu_promo_text"
+      rows="5"
+      class="form-control"
+      placeholder="🌐 Множество локаций&#10;🚀 Скорость серверов 1 Гбит/с, смена IP&#10;📊 Безлимитный трафик&#10;&#10;Спасибо, что вы с нами!"
+    >{{ settings.main_menu_promo_text or '' }}</textarea>
+    <small class="text-secondary">Поддерживается HTML-разметка Telegram. Оставьте пустым для текста по умолчанию.</small>
+  </div>
+{% endcall %}
+
+{% call setting('instructions', 'Инструкции', 'Android, iOS, Windows и Linux', 'контент как использовать') %}
+  <div class="settings-fields">
+    <div class="content-field">
+      <label class="form-label" for="howto_android_text">Android</label>
+      <textarea class="form-control form-control-sm" id="howto_android_text" name="howto_android_text" rows="3">{{ settings.howto_android_text or "" }}</textarea>
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="howto_ios_text">iOS</label>
+      <textarea class="form-control form-control-sm" id="howto_ios_text" name="howto_ios_text" rows="3">{{ settings.howto_ios_text or "" }}</textarea>
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="howto_windows_text">Windows</label>
+      <textarea class="form-control form-control-sm" id="howto_windows_text" name="howto_windows_text" rows="3">{{ settings.howto_windows_text or "" }}</textarea>
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="howto_linux_text">Linux</label>
+      <textarea class="form-control form-control-sm" id="howto_linux_text" name="howto_linux_text" rows="3">{{ settings.howto_linux_text or "" }}</textarea>
+    </div>
+  </div>
+{% endcall %}
+
+{% call setting('buttons', 'Кнопки', 'Главное меню и карточка ключа', 'контент подписи') %}
+  <div class="settings-fields">
+    <div class="content-field">
+      <label class="form-label" for="btn_trial_text">Пробный период</label>
+      <input class="form-control form-control-sm" type="text" id="btn_trial_text" name="btn_trial_text" value="{{ settings.btn_trial_text or '' }}" placeholder="🎁 Попробовать бесплатно" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_profile_text">Профиль</label>
+      <input class="form-control form-control-sm" type="text" id="btn_profile_text" name="btn_profile_text" value="{{ settings.btn_profile_text or '' }}" placeholder="👤 Мой профиль" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_my_keys_text">Мои ключи</label>
+      <input class="form-control form-control-sm" type="text" id="btn_my_keys_text" name="btn_my_keys_text" value="{{ settings.btn_my_keys_text or '' }}" placeholder="🔑 Мои ключи" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_buy_key_text">Купить ключ</label>
+      <input class="form-control form-control-sm" type="text" id="btn_buy_key_text" name="btn_buy_key_text" value="{{ settings.btn_buy_key_text or '' }}" placeholder="🛒 Купить ключ" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_topup_text">Пополнить</label>
+      <input class="form-control form-control-sm" type="text" id="btn_topup_text" name="btn_topup_text" value="{{ settings.btn_topup_text or '' }}" placeholder="💳 Пополнить баланс" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_referral_text">Рефералка</label>
+      <input class="form-control form-control-sm" type="text" id="btn_referral_text" name="btn_referral_text" value="{{ settings.btn_referral_text or '' }}" placeholder="🤝 Реферальная программа" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_support_text">Поддержка</label>
+      <input class="form-control form-control-sm" type="text" id="btn_support_text" name="btn_support_text" value="{{ settings.btn_support_text or '' }}" placeholder="🆘 Поддержка" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_about_text">О проекте</label>
+      <input class="form-control form-control-sm" type="text" id="btn_about_text" name="btn_about_text" value="{{ settings.btn_about_text or '' }}" placeholder="ℹ️ О проекте" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_howto_text">Как использовать</label>
+      <input class="form-control form-control-sm" type="text" id="btn_howto_text" name="btn_howto_text" value="{{ settings.btn_howto_text or '' }}" placeholder="❓ Как использовать" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_admin_text">Админка</label>
+      <input class="form-control form-control-sm" type="text" id="btn_admin_text" name="btn_admin_text" value="{{ settings.btn_admin_text or '' }}" placeholder="⚙️ Админка" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="btn_back_to_menu_text">Назад в меню</label>
+      <input class="form-control form-control-sm" type="text" id="btn_back_to_menu_text" name="btn_back_to_menu_text" value="{{ settings.btn_back_to_menu_text or '' }}" placeholder="⬅️ Назад в меню" />
+    </div>
+  </div>
+  <div class="form-text text-secondary mt-1">У «Мои ключи» счётчик «(N)» добавляется автоматически.</div>
+  <div class="form-group">
+    <label>Кнопки в карточке ключа:</label>
+    <div class="form-check">
+      <input type="hidden" name="key_info_show_connect_device" value="false" />
+      <input class="form-check-input" type="checkbox" id="key_info_show_connect_device" name="key_info_show_connect_device" value="true" {% if settings.key_info_show_connect_device == 'true' %}checked{% endif %}>
+      <label for="key_info_show_connect_device">Показывать «Подключить устройство»</label>
+    </div>
+    <div class="form-check">
+      <input type="hidden" name="key_info_show_howto" value="false" />
+      <input class="form-check-input" type="checkbox" id="key_info_show_howto" name="key_info_show_howto" value="true" {% if settings.key_info_show_howto == 'true' %}checked{% endif %}>
+      <label for="key_info_show_howto">Показывать «Как использовать»</label>
+    </div>
+    <small class="text-secondary">Можно включить одну или обе кнопки.</small>
+  </div>
+{% endcall %}
+
+{% call setting('links', 'Ссылки и подписка', 'Чат, каналы, контакты и документы', 'контент документы') %}
+  <div class="settings-fields">
+    <div class="form-group">
+      <label for="channel_link">Ссылка на канал (для раздела «Ссылки»):</label>
+      <input
+        type="url"
+        id="channel_link"
+        name="channel_link"
+        value="{{ settings.channel_link or '' }}"
+        placeholder="https://t.me/..."
+      />
+    </div>
+    <div class="form-group">
+      <label for="chat_link">Ссылка на чат (для раздела «Ссылки»):</label>
+      <input
+        type="url"
+        id="chat_link"
+        name="chat_link"
+        value="{{ settings.chat_link or '' }}"
+        placeholder="https://t.me/..."
+      />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="terms_url">Условия использования</label>
+      <input class="form-control form-control-sm" type="url" id="terms_url" name="terms_url" value="{{ settings.terms_url or '' }}" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="privacy_url">Политика конфиденциальности</label>
+      <input class="form-control form-control-sm" type="url" id="privacy_url" name="privacy_url" value="{{ settings.privacy_url or '' }}" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="support_user">Поддержка</label>
+      <input class="form-control form-control-sm" type="text" id="support_user" name="support_user" value="{{ settings.support_user or '' }}" placeholder="https://t.me/…" />
+    </div>
+    <div class="content-field">
+      <label class="form-label" for="channel_url">Telegram-канал</label>
+      <input class="form-control form-control-sm" type="url" id="channel_url" name="channel_url" value="{{ settings.channel_url or '' }}" placeholder="https://t.me/…" />
+    </div>
+  </div>
+  <input type="hidden" name="force_subscription" value="false" />
+  <div class="form-check">
+    <input class="form-check-input" type="checkbox" id="force_subscription" name="force_subscription" value="true" {% if settings.force_subscription == 'true' %}checked{% endif %}>
+    <label class="form-check-label" for="force_subscription">Обязательная подписка на канал</label>
+  </div>
+{% endcall %}
