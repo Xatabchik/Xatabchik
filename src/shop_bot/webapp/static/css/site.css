@@ -396,6 +396,21 @@ body.website-cabinet .site-settings-contact .site-cabinet-secondary {
     padding: 8px 12px;
 }
 
+body.website-cabinet .site-settings-contact-phone {
+    grid-column: 1 / -1;
+}
+
+body.website-cabinet .site-settings-contact-phone .site-settings-form,
+body.website-cabinet .site-contest-phone .site-settings-form {
+    width: 100%;
+}
+
+body.website-cabinet .site-contest-phone {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
 body.website-cabinet .site-settings-row .site-cabinet-danger,
 body.website-cabinet .site-settings-row .site-cabinet-secondary {
     width: auto;

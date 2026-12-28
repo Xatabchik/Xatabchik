@@ -305,5 +305,129 @@ class ContestTest(unittest.TestCase):
         self.assertEqual(contests.public_state(6)[1], 12)
 
 
+def test_admin_manages_ticket_status_and_bulk_actions(temp_db):
+    from conftest import insert_user
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    insert_user(temp_db.DB_FILE, telegram_id=88001, username="ticket-owner")
+    insert_user(temp_db.DB_FILE, telegram_id=88002, username="ticket-other")
+    temp_db.set_user_phone(88001, "89001112233")
+    now = int(time.time())
+    contest_id = contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "title": "Билеты",
+            "starts_at": now - 60,
+            "ends_at": now + 3600,
+            "draw_at": now + 7200,
+            "winner_count": 1,
+        },
+        True,
+    )
+    assert contests.award("pay-a", 88001, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.award("pay-b", 88002, "new", 100, subscription_days=30, now=now) == 1
+    table = contests.list_tickets(contest_id)
+    assert table["total"] == 2
+    assert table["tickets"][0]["phone"] == "+79001112233"
+    first_id = table["tickets"][0]["id"]
+    second_id = table["tickets"][1]["id"]
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get(f"/contests?id={contest_id}")
+        assert page.status_code == 200
+        assert "Выбрано билетов на этой странице".encode() in page.data
+        assert "Статус ВСЕМ".encode() in page.data
+        assert b'id="tickets-select-all"' in page.data
+        assert "+79001112233".encode() in page.data
+        token = (
+            re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
+            .group(1)
+            .decode()
+        )
+        assert client.post("/contests/tickets").status_code == 400
+        changed = client.post(
+            "/contests/tickets",
+            data={
+                "csrf_token": token,
+                "contest_id": contest_id,
+                "action": "status",
+                "scope": "selected",
+                "status": "not_participating",
+                "ticket_ids": str(first_id),
+            },
+        )
+        assert changed.status_code == 303
+        assert contests.user_ticket_statuses(88001, contest_id)["1"] == "Не участвует"
+
+        bulk = client.post(
+            "/contests/tickets",
+            data={
+                "csrf_token": token,
+                "contest_id": contest_id,
+                "action": "status",
+                "scope": "selected",
+                "status": "participating",
+                "ticket_ids": [str(first_id), str(second_id)],
+            },
+        )
+        assert bulk.status_code == 303
+        assert contests.list_tickets(contest_id)["tickets"][0]["status"] == "participating"
+
+        deleted = client.post(
+            "/contests/tickets",
+            data={
+                "csrf_token": token,
+                "contest_id": contest_id,
+                "action": "delete",
+                "scope": "selected",
+                "ticket_ids": str(second_id),
+            },
+        )
+        assert deleted.status_code == 303
+        assert contests.list_tickets(contest_id)["total"] == 1
+
+    contests.set_ticket_statuses(contest_id, [first_id], "not_participating")
+    assert contests.award("pay-c", 88002, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.draw_due(now=now + 8000) == contest_id
+    winners = contests.admin_state(contest_id)[3]
+    assert len(winners) == 1
+    assert winners[0]["user_id"] == 88002
+
+
+def test_bot_asks_for_phone_before_contest(temp_db):
+    from conftest import insert_user
+    from shop_bot.bot.contest_ui import contest_screen_for
+
+    insert_user(temp_db.DB_FILE, telegram_id=88003, username="no-phone")
+    now = int(time.time())
+    contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "starts_at": now - 60,
+            "ends_at": now + 3600,
+            "draw_at": now + 7200,
+        },
+        True,
+    )
+    text, keyboard = asyncio.run(contest_screen_for(88003))
+    assert "Укажите телефон" in text
+    callbacks = [
+        button.callback_data
+        for row in keyboard.inline_keyboard
+        for button in row
+    ]
+    assert "contest:phone" in callbacks
+    temp_db.set_user_phone(88003, "+7 900 111-22-33")
+    text, _keyboard = asyncio.run(contest_screen_for(88003))
+    assert "Укажите телефон" not in text
+    assert temp_db.get_user_phone(88003) == "+79001112233"
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -62,6 +62,8 @@ async def profile_handler_callback(callback: types.CallbackQuery):
         main_balance = get_balance(user_id)
     except Exception:
         main_balance = 0.0
+    phone = str(user_db_data.get("phone") or "").strip()
+    final_text += f"\n\n📱 <b>Телефон:</b> {html_escape(phone) if phone else 'не указан'}"
     final_text += f"\n\n💼 <b>Основной баланс:</b> {main_balance:.0f} RUB"
 
     try:
@@ -106,6 +108,7 @@ async def profile_handler_callback(callback: types.CallbackQuery):
             gifts_count=gifts_count,
             show_auto_renew_toggle=show_auto_renew_toggle,
             auto_renew_any_enabled=auto_renew_any_enabled,
+            phone_label="✏️ Изменить телефон" if phone else "📱 Указать телефон",
         )
     )
 

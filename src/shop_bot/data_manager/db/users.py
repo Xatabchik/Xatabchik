@@ -10,6 +10,8 @@ import logging
 import json
 import re
 
+PHONE_ERROR = "Укажите телефон цифрами, от 10 до 15 знаков."
+
 __all__ = (
     "get_utm_links",
     "create_utm_link",
@@ -39,7 +41,39 @@ __all__ = (
     "get_seller_user",
     "get_user_by_email",
     "create_user_by_email",
+    "normalize_phone",
+    "get_user_phone",
+    "set_user_phone",
 )
+
+
+def normalize_phone(raw) -> str:
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if digits.startswith("8") and len(digits) == 11:
+        digits = "7" + digits[1:]
+    elif len(digits) == 10 and digits.startswith("9"):
+        digits = "7" + digits
+    if not (10 <= len(digits) <= 15) or digits.startswith("0"):
+        raise ValueError(PHONE_ERROR)
+    return "+" + digits
+
+
+def get_user_phone(telegram_id: int) -> str:
+    user = get_user(telegram_id) or {}
+    return str(user.get("phone") or "").strip()
+
+
+def set_user_phone(telegram_id: int, raw) -> str:
+    phone = normalize_phone(raw)
+    with sqlite3.connect(DB_FILE) as conn:
+        updated = conn.execute(
+            "UPDATE users SET phone = ? WHERE telegram_id = ?",
+            (phone, int(telegram_id)),
+        ).rowcount
+        conn.commit()
+    if updated != 1:
+        raise ValueError("Пользователь не найден.")
+    return phone
 
 
 def get_utm_links(*, only_active: bool = False) -> list[dict]:

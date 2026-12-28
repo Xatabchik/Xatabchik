@@ -669,6 +669,7 @@ def _ensure_users_columns(cursor: sqlite3.Cursor) -> None:
         "is_unreachable": "BOOLEAN DEFAULT 0",
         "unreachable_reason": "TEXT",
         "unreachable_since": "TIMESTAMP",
+        "phone": "TEXT",
     }
     for column, definition in mapping.items():
         _ensure_table_column(cursor, "users", column, definition)

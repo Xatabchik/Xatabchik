@@ -27,12 +27,14 @@ from .payment_create import register_payment_create
 from .gift_catcher import register_gift_catcher
 from .franchise import register_franchise
 from shop_bot.bot.contest_ui import register_contest
+from shop_bot.bot.phone_ui import register_phone
 
 __all__ = ["get_user_router"]
 
 
 def get_user_router() -> Router:
     user_router = Router()
+    register_phone(user_router)
     register_contest(user_router)
     register_onboarding(user_router)
     register_profile_gifts(user_router)

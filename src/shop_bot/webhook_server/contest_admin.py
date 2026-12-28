@@ -24,6 +24,13 @@ def register_contest_admin(app, login_required, common_data):
             abort(404)
         if request.args.get("new"):
             selected, counts, winners = None, (0, 0), []
+        ticket_table = None
+        if selected:
+            ticket_table = contests.list_tickets(
+                selected["id"],
+                page=request.args.get("tickets_page", 1, type=int) or 1,
+                query=request.args.get("tickets_q", ""),
+            )
         response = app.make_response(
             render_template(
                 "contests.html",
@@ -32,6 +39,8 @@ def register_contest_admin(app, login_required, common_data):
                 entry=selected or contests.DEFAULTS,
                 counts=counts,
                 winners=winners,
+                ticket_table=ticket_table,
+                ticket_statuses=contests.TICKET_STATUSES,
                 limits=contests.TEXT_LIMITS,
                 time_input=_time_input,
                 contest_ui_hidden=contests.ui_hidden(),
@@ -82,3 +91,44 @@ def register_contest_admin(app, login_required, common_data):
         else:
             flash("Кнопки и страницы конкурса снова видны в кабинете и боте.", "success")
         return redirect(url_for("contests_page"), 303)
+
+    def _tickets_redirect(contest_id):
+        return redirect(
+            url_for(
+                "contests_page",
+                id=contest_id,
+                tickets_page=request.form.get("tickets_page", 1),
+                tickets_q=request.form.get("tickets_q", ""),
+            ),
+            303,
+        )
+
+    @app.post("/contests/tickets")
+    @login_required
+    def contests_tickets():
+        contest_id = request.form.get("contest_id", type=int)
+        if not contest_id:
+            flash("Конкурс не выбран.", "warning")
+            return redirect(url_for("contests_page"), 303)
+        action = request.form.get("action", "")
+        scope_all = request.form.get("scope") == "all"
+        ticket_ids = request.form.getlist("ticket_ids")
+        try:
+            if action == "delete":
+                changed = contests.delete_tickets(
+                    contest_id, ticket_ids, all_tickets=scope_all
+                )
+                flash(f"Удалено билетов: {changed}.", "success")
+            elif action == "status":
+                changed = contests.set_ticket_statuses(
+                    contest_id,
+                    ticket_ids,
+                    request.form.get("status", ""),
+                    all_tickets=scope_all,
+                )
+                flash(f"Статус изменён у билетов: {changed}.", "success")
+            else:
+                flash("Выберите действие с билетами.", "warning")
+        except ValueError as exc:
+            flash(str(exc), "warning")
+        return _tickets_redirect(contest_id)

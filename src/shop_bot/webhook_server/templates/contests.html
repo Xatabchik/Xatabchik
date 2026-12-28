@@ -107,4 +107,211 @@
     {% endif %}
   </div>
 </div>
+
+{% if selected and ticket_table %}
+<section class="card mt-3" id="contest-tickets-card">
+  <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <h2 class="card-title mb-0">Билеты · {{ selected.title }}</h2>
+    <form method="get" action="{{ url_for('contests_page') }}" class="d-flex gap-2">
+      <input type="hidden" name="id" value="{{ selected.id }}">
+      <input class="form-control form-control-sm" type="search" name="tickets_q" value="{{ ticket_table.query }}" placeholder="Билет, ID, телефон или имя" style="min-width: 240px">
+      <button class="btn btn-outline-secondary btn-sm" type="submit">Найти</button>
+    </form>
+  </div>
+  <div class="card-body">
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <form method="post" action="{{ url_for('contests_tickets') }}" class="d-flex flex-wrap gap-2 align-items-center" data-confirm="Изменить статус ВСЕХ билетов этого конкурса? Выбор на странице не учитывается.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="contest_id" value="{{ selected.id }}">
+        <input type="hidden" name="action" value="status">
+        <input type="hidden" name="scope" value="all">
+        <input type="hidden" name="tickets_page" value="{{ ticket_table.page }}">
+        <input type="hidden" name="tickets_q" value="{{ ticket_table.query }}">
+        <select class="form-select form-select-sm" name="status" aria-label="Статус для всех билетов" style="min-width: 180px">
+          {% for value, label in ticket_statuses.items() %}
+          <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-outline-warning btn-sm" type="submit">Статус ВСЕМ</button>
+      </form>
+      <form method="post" action="{{ url_for('contests_tickets') }}" data-confirm="Удалить ВСЕ билеты этого конкурса? Действие нельзя отменить.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="contest_id" value="{{ selected.id }}">
+        <input type="hidden" name="action" value="delete">
+        <input type="hidden" name="scope" value="all">
+        <input type="hidden" name="tickets_page" value="{{ ticket_table.page }}">
+        <input type="hidden" name="tickets_q" value="{{ ticket_table.query }}">
+        <button class="btn btn-outline-danger btn-sm" type="submit">Удалить ВСЕ</button>
+      </form>
+    </div>
+
+    <div id="tickets-bulk-selected-bar" class="d-none alert alert-primary d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 py-2">
+      <div class="small mb-0">
+        Выбрано билетов на этой странице: <strong id="tickets-bulk-selected-count">0</strong>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary btn-sm" id="tickets-bulk-status-btn" disabled>
+          Изменить статус выбранных (<span id="tickets-bulk-selected-count-btn">0</span>)
+        </button>
+        <button type="button" class="btn btn-outline-danger btn-sm" id="tickets-bulk-delete-btn" disabled>
+          Удалить выбранные
+        </button>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('contests_tickets') }}" id="tickets-bulk-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="contest_id" value="{{ selected.id }}">
+      <input type="hidden" name="action" id="tickets-bulk-action" value="status">
+      <input type="hidden" name="scope" value="selected">
+      <input type="hidden" name="tickets_page" value="{{ ticket_table.page }}">
+      <input type="hidden" name="tickets_q" value="{{ ticket_table.query }}">
+      <div class="d-none mb-3" id="tickets-bulk-status-wrap">
+        <label class="form-label" for="tickets-bulk-status">Новый статус выбранных билетов</label>
+        <div class="d-flex gap-2">
+          <select class="form-select" id="tickets-bulk-status" name="status">
+            {% for value, label in ticket_statuses.items() %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button class="btn btn-primary" type="submit">Применить</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-vcenter table-hover card-table">
+          <thead>
+            <tr>
+              <th class="w-1">
+                <input type="checkbox" class="form-check-input" id="tickets-select-all" title="Выбрать все на странице" aria-label="Выбрать все на странице">
+              </th>
+              <th>Билет</th>
+              <th>Пользователь</th>
+              <th>Телефон</th>
+              <th>Откуда</th>
+              <th>Статус</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ticket in ticket_table.tickets %}
+            <tr>
+              <td class="w-1">
+                <input type="checkbox" class="form-check-input ticket-select-cb" name="ticket_ids" value="{{ ticket.id }}" aria-label="Выбрать билет #{{ ticket.label }}">
+              </td>
+              <td>#{{ ticket.label }}</td>
+              <td>
+                {{ ticket.user_id }}
+                {% if ticket.username %}<div class="text-secondary small">{{ ticket.username }}</div>{% endif %}
+              </td>
+              <td>{{ ticket.phone or 'Не указан' }}</td>
+              <td>{{ ticket.reason }}</td>
+              <td>
+                <select class="form-select form-select-sm" form="ticket-status-{{ ticket.id }}" name="status" aria-label="Статус билета #{{ ticket.label }}" style="min-width: 170px">
+                  {% for value, label in ticket_statuses.items() %}
+                  <option value="{{ value }}"{% if ticket.status == value %} selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td class="text-nowrap">
+                <button class="btn btn-outline-secondary btn-sm" type="submit" form="ticket-status-{{ ticket.id }}">Сохранить</button>
+                <button class="btn btn-outline-danger btn-sm" type="submit" form="ticket-delete-{{ ticket.id }}">Удалить</button>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="text-secondary">Билетов пока нет.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </form>
+
+    {% for ticket in ticket_table.tickets %}
+    <form method="post" action="{{ url_for('contests_tickets') }}" id="ticket-status-{{ ticket.id }}" class="d-none">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="contest_id" value="{{ selected.id }}">
+      <input type="hidden" name="action" value="status">
+      <input type="hidden" name="scope" value="selected">
+      <input type="hidden" name="ticket_ids" value="{{ ticket.id }}">
+      <input type="hidden" name="tickets_page" value="{{ ticket_table.page }}">
+      <input type="hidden" name="tickets_q" value="{{ ticket_table.query }}">
+    </form>
+    <form method="post" action="{{ url_for('contests_tickets') }}" id="ticket-delete-{{ ticket.id }}" class="d-none" data-confirm="Удалить билет #{{ ticket.label }}?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="contest_id" value="{{ selected.id }}">
+      <input type="hidden" name="action" value="delete">
+      <input type="hidden" name="scope" value="selected">
+      <input type="hidden" name="ticket_ids" value="{{ ticket.id }}">
+      <input type="hidden" name="tickets_page" value="{{ ticket_table.page }}">
+      <input type="hidden" name="tickets_q" value="{{ ticket_table.query }}">
+    </form>
+    {% endfor %}
+
+    {% if ticket_table.pages > 1 %}
+    <ul class="pagination pagination-sm mt-3">
+      <li class="page-item{% if ticket_table.page <= 1 %} disabled{% endif %}">
+        <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tickets_page=ticket_table.page - 1, tickets_q=ticket_table.query) }}">Назад</a>
+      </li>
+      <li class="page-item disabled"><span class="page-link">{{ ticket_table.page }} / {{ ticket_table.pages }}</span></li>
+      <li class="page-item{% if ticket_table.page >= ticket_table.pages %} disabled{% endif %}">
+        <a class="page-link" href="{{ url_for('contests_page', id=selected.id, tickets_page=ticket_table.page + 1, tickets_q=ticket_table.query) }}">Вперёд</a>
+      </li>
+    </ul>
+    {% endif %}
+  </div>
+</section>
+<script>
+  (function () {
+    const selectAll = document.getElementById('tickets-select-all');
+    const bar = document.getElementById('tickets-bulk-selected-bar');
+    const countEl = document.getElementById('tickets-bulk-selected-count');
+    const countBtnEl = document.getElementById('tickets-bulk-selected-count-btn');
+    const statusBtn = document.getElementById('tickets-bulk-status-btn');
+    const deleteBtn = document.getElementById('tickets-bulk-delete-btn');
+    const form = document.getElementById('tickets-bulk-form');
+    const actionInput = document.getElementById('tickets-bulk-action');
+    const statusWrap = document.getElementById('tickets-bulk-status-wrap');
+
+    function boxes() {
+      return Array.from(document.querySelectorAll('.ticket-select-cb'));
+    }
+    function checked() {
+      return boxes().filter((box) => box.checked);
+    }
+    function refresh() {
+      const all = boxes();
+      const selected = checked();
+      const n = selected.length;
+      if (countEl) countEl.textContent = String(n);
+      if (countBtnEl) countBtnEl.textContent = String(n);
+      if (bar) bar.classList.toggle('d-none', n === 0);
+      if (statusBtn) statusBtn.disabled = n === 0;
+      if (deleteBtn) deleteBtn.disabled = n === 0;
+      if (selectAll) {
+        selectAll.checked = all.length > 0 && selected.length === all.length;
+        selectAll.indeterminate = selected.length > 0 && selected.length < all.length;
+      }
+      if (n === 0 && statusWrap) statusWrap.classList.add('d-none');
+    }
+    selectAll?.addEventListener('change', () => {
+      boxes().forEach((box) => { box.checked = !!selectAll.checked; });
+      refresh();
+    });
+    document.addEventListener('change', (event) => {
+      if (event.target && event.target.classList && event.target.classList.contains('ticket-select-cb')) refresh();
+    });
+    statusBtn?.addEventListener('click', () => {
+      if (!checked().length) return;
+      if (actionInput) actionInput.value = 'status';
+      statusWrap?.classList.remove('d-none');
+    });
+    deleteBtn?.addEventListener('click', () => {
+      if (!checked().length) return;
+      if (!window.confirm('Удалить выбранные билеты?')) return;
+      if (actionInput) actionInput.value = 'delete';
+      form?.submit();
+    });
+    refresh();
+  })();
+</script>
+{% endif %}
 {% endblock %}

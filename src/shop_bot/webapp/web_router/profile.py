@@ -34,6 +34,7 @@ async def api_user_profile_info(request: Request):
         "auth_email": auth_email,
         "email_verified": bool(user.get("email_verified")),
         "pending_email": user.get("pending_email") or None,
+        "phone": (user.get("phone") or "").strip() or None,
     }
 
 

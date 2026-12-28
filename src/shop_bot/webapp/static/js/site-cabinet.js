@@ -266,6 +266,10 @@
     }
 
     function ticketStatusText(contest, number) {
+        const stored = contest && contest.ticket_statuses
+            ? contest.ticket_statuses[String(number)]
+            : '';
+        if (stored) return stored;
         if (!contest || contest.status !== 'drawn') return 'Участвует';
         const won = (contest.won_tickets || []).map((ticket) => String(ticket));
         return won.includes(String(number)) ? 'Выиграл' : 'Не участвует';
@@ -342,6 +346,58 @@
         return summary;
     }
 
+    function contestPhoneCard(phone) {
+        const card = contestCard('Телефон');
+        card.classList.add('site-contest-phone');
+        contestLine(card, phone
+            ? 'Номер можно изменить. Он нужен, чтобы связаться по конкурсу.'
+            : 'Укажите телефон, чтобы открыть конкурс и билеты. Позже номер можно изменить в настройках.');
+        const form = document.createElement('form');
+        form.className = 'site-settings-form';
+        form.id = 'site-contest-phone-form';
+        const label = document.createElement('label');
+        label.textContent = 'Номер телефона';
+        const input = document.createElement('input');
+        input.type = 'tel';
+        input.name = 'phone';
+        input.inputMode = 'tel';
+        input.autocomplete = 'tel';
+        input.required = true;
+        input.placeholder = '+7 900 000-00-00';
+        input.value = phone || '';
+        label.append(input);
+        const button = document.createElement('button');
+        button.type = 'submit';
+        button.className = 'site-cabinet-primary';
+        button.textContent = phone ? 'Изменить телефон' : 'Сохранить телефон';
+        form.append(label, button);
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            savePhone(input.value, () => loadContest(contestPage));
+        });
+        card.append(form);
+        return card;
+    }
+
+    async function savePhone(value, onSaved) {
+        try {
+            const response = await window.apiFetch('/api/site/phone', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: value }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                note(data.detail || data.error || 'Не удалось сохранить телефон');
+                return;
+            }
+            okNote('Телефон сохранён');
+            if (typeof onSaved === 'function') onSaved(data.phone);
+        } catch (error) {
+            note('Не удалось сохранить телефон');
+        }
+    }
+
     function renderContest(data) {
         const status = document.getElementById('site-contest-status');
         const body = document.getElementById('site-contest-body');
@@ -355,6 +411,10 @@
         }
         contestPayload = data;
         status.textContent = '';
+        if (contest.needs_phone) {
+            body.append(contestPhoneCard(contest.phone || ''));
+            return;
+        }
         const tabs = document.createElement('div');
         tabs.className = 'site-contest-tabs';
         tabs.setAttribute('role', 'tablist');
@@ -485,6 +545,12 @@
                     ? (info.auth_email || 'Почта указана')
                     : 'Не указан';
             }
+            const phoneValue = document.getElementById('site-settings-phone');
+            const phoneInput = document.getElementById('site-settings-phone-input');
+            const phoneSave = document.getElementById('site-settings-phone-save');
+            if (phoneValue) phoneValue.textContent = info.phone || 'Не указан';
+            if (phoneInput && info.phone) phoneInput.value = info.phone;
+            if (phoneSave) phoneSave.textContent = info.phone ? 'Изменить телефон' : 'Указать телефон';
             if (passwordCard) passwordCard.hidden = false;
             const profileBtn = document.getElementById('site-settings-profile');
             if (profileBtn) profileBtn.hidden = false;
@@ -741,6 +807,17 @@
             } catch (error) {
                 note('Не удалось связаться с сервером');
             }
+        });
+        document.getElementById('site-settings-phone-form')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const input = document.getElementById('site-settings-phone-input');
+            savePhone(input ? input.value : '', (phone) => {
+                const phoneValue = document.getElementById('site-settings-phone');
+                const phoneSave = document.getElementById('site-settings-phone-save');
+                if (phoneValue) phoneValue.textContent = phone;
+                if (input) input.value = phone;
+                if (phoneSave) phoneSave.textContent = 'Изменить телефон';
+            });
         });
         document.getElementById('site-expiry-toggle')?.addEventListener('click', async () => {
             const toggle = document.getElementById('site-expiry-toggle');

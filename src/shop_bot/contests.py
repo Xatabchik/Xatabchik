@@ -25,6 +25,17 @@ DEFAULTS = {
 TEXT_LIMITS = {"title": 70, "description": 270, "prizes": 330, "help_text": 340}
 MONTHLY_TICKET_DAYS = 30
 UI_HIDDEN_SETTING = "contest_ui_hidden"
+TICKET_STATUSES = {
+    "participating": "Участвует",
+    "not_participating": "Не участвует",
+    "won": "Выиграл",
+}
+TICKET_REASONS = {
+    "purchase": "Покупка",
+    "gift": "Подарок",
+    "invite": "Приглашение",
+}
+TICKETS_PAGE_SIZE = 20
 
 
 def ui_hidden() -> bool:
@@ -56,7 +67,7 @@ CREATE TABLE IF NOT EXISTS raffle_events (
 CREATE TABLE IF NOT EXISTS raffle_tickets (
     number INTEGER PRIMARY KEY AUTOINCREMENT, contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
     user_id INTEGER NOT NULL, payment_id TEXT NOT NULL REFERENCES raffle_events(payment_id),
-    reason TEXT NOT NULL
+    reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'participating'
 );
 CREATE INDEX IF NOT EXISTS raffle_tickets_owner ON raffle_tickets(contest_id, user_id, number);
 CREATE TABLE IF NOT EXISTS raffle_winners (
@@ -101,6 +112,7 @@ def _db(write=False):
             "SELECT 1 FROM sqlite_master WHERE name='raffle_draw_notices'"
         ).fetchone():
             conn.executescript(NUMBERING_AND_NOTICES)
+        _ensure_ticket_storage(conn)
         if write:
             conn.execute("BEGIN IMMEDIATE")
         with conn:
@@ -288,7 +300,8 @@ def draw_due(*, now=None):
             return None
         contest_id = contest["id"]
         pool = conn.execute(
-            "SELECT number, user_id FROM raffle_tickets WHERE contest_id=? ORDER BY number",
+            """SELECT number, user_id FROM raffle_tickets
+               WHERE contest_id=? AND status='participating' ORDER BY number""",
             (contest_id,),
         ).fetchall()
         for place in range(1, contest["winner_count"] + 1):
@@ -299,7 +312,16 @@ def draw_due(*, now=None):
                 "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
                 (contest_id, place, ticket["number"], ticket["user_id"]),
             )
+            conn.execute(
+                "UPDATE raffle_tickets SET status='won' WHERE number=?",
+                (ticket["number"],),
+            )
             pool = [row for row in pool if row["user_id"] != ticket["user_id"]]
+        conn.execute(
+            """UPDATE raffle_tickets SET status='not_participating'
+               WHERE contest_id=? AND status='participating'""",
+            (contest_id,),
+        )
         conn.execute(
             "UPDATE raffle_contests SET drawn_at=?, enabled=0 WHERE id=?",
             (now, contest_id),
@@ -471,3 +493,236 @@ def public_state(user_id, page=0, size=20):
             [r[0] for r in tickets],
             [r["ticket"] for r in winners],
         )
+
+
+def _table_columns(conn, table):
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _ensure_ticket_storage(conn):
+    ticket_columns = _table_columns(conn, "raffle_tickets")
+    if ticket_columns and "status" not in ticket_columns:
+        conn.execute(
+            "ALTER TABLE raffle_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'participating'"
+        )
+        conn.execute(
+            "UPDATE raffle_tickets SET status='won' WHERE number IN (SELECT ticket FROM raffle_winners)"
+        )
+        conn.execute(
+            """UPDATE raffle_tickets SET status='not_participating'
+               WHERE status='participating'
+                 AND contest_id IN (SELECT id FROM raffle_contests WHERE drawn_at IS NOT NULL)"""
+        )
+    user_columns = _table_columns(conn, "users")
+    if user_columns and "phone" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+
+
+def ticket_status_text(status):
+    return TICKET_STATUSES.get(status, TICKET_STATUSES["participating"])
+
+
+def user_ticket_statuses(user_id, contest_id):
+    with _db() as conn:
+        rows = conn.execute(
+            """SELECT n.label, t.status FROM raffle_tickets t
+               JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+               WHERE t.contest_id=? AND t.user_id=?""",
+            (contest_id, user_id),
+        ).fetchall()
+    return {str(row["label"]): ticket_status_text(row["status"]) for row in rows}
+
+
+def _ticket_filters(contest_id, query):
+    sql = "t.contest_id=?"
+    params = [contest_id]
+    text = str(query or "").strip()
+    if text:
+        like = f"%{text}%"
+        sql += """ AND (
+            CAST(n.label AS TEXT)=? OR CAST(t.user_id AS TEXT) LIKE ?
+            OR IFNULL(u.phone, '') LIKE ? OR IFNULL(u.username, '') LIKE ?
+        )"""
+        params.extend((text.lstrip("#"), like, like, like))
+    return sql, params
+
+
+def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE):
+    page = max(1, int(page or 1))
+    size = max(1, int(size or TICKETS_PAGE_SIZE))
+    where, params = _ticket_filters(contest_id, query)
+    with _db() as conn:
+        total = conn.execute(
+            f"""SELECT COUNT(*) FROM raffle_tickets t
+                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+                LEFT JOIN users u ON u.telegram_id=t.user_id
+                WHERE {where}""",
+            params,
+        ).fetchone()[0]
+        pages = max(1, (total + size - 1) // size)
+        page = min(page, pages)
+        rows = conn.execute(
+            f"""SELECT t.number, n.label, t.user_id, t.reason, t.status,
+                       u.username, u.phone
+                FROM raffle_tickets t
+                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+                LEFT JOIN users u ON u.telegram_id=t.user_id
+                WHERE {where}
+                ORDER BY n.label
+                LIMIT ? OFFSET ?""",
+            (*params, size, size * (page - 1)),
+        ).fetchall()
+    tickets = []
+    for row in rows:
+        tickets.append(
+            {
+                "id": row["number"],
+                "label": row["label"],
+                "user_id": row["user_id"],
+                "username": row["username"] or "",
+                "phone": row["phone"] or "",
+                "reason": TICKET_REASONS.get(row["reason"], row["reason"]),
+                "status": row["status"],
+                "status_text": ticket_status_text(row["status"]),
+            }
+        )
+    return {
+        "tickets": tickets,
+        "page": page,
+        "pages": pages,
+        "total": total,
+        "query": str(query or "").strip(),
+    }
+
+
+def _contest_ticket_ids(conn, contest_id, ticket_ids, *, all_tickets):
+    if all_tickets:
+        rows = conn.execute(
+            "SELECT number FROM raffle_tickets WHERE contest_id=?",
+            (contest_id,),
+        ).fetchall()
+        return [row["number"] for row in rows]
+    ids = []
+    for raw in ticket_ids or []:
+        try:
+            ids.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT number FROM raffle_tickets WHERE contest_id=? AND number IN ({marks})",
+        (contest_id, *ids),
+    ).fetchall()
+    found = {row["number"] for row in rows}
+    return [ticket_id for ticket_id in ids if ticket_id in found]
+
+
+def _compact_winner_places(conn, contest_id):
+    winners = conn.execute(
+        "SELECT place, ticket, user_id FROM raffle_winners WHERE contest_id=? ORDER BY place",
+        (contest_id,),
+    ).fetchall()
+    conn.execute("DELETE FROM raffle_winners WHERE contest_id=?", (contest_id,))
+    for place, row in enumerate(winners, 1):
+        conn.execute(
+            "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
+            (contest_id, place, row["ticket"], row["user_id"]),
+        )
+
+
+def _clear_ticket_win(conn, contest_id, ticket_id, user_id):
+    conn.execute(
+        "DELETE FROM raffle_winners WHERE contest_id=? AND (ticket=? OR user_id=?)",
+        (contest_id, ticket_id, user_id),
+    )
+    _compact_winner_places(conn, contest_id)
+
+
+def set_ticket_statuses(contest_id, ticket_ids, status, *, all_tickets=False):
+    if status not in TICKET_STATUSES:
+        raise ValueError("Выберите статус билета.")
+    with _db(write=True) as conn:
+        contest = conn.execute(
+            "SELECT id, drawn_at FROM raffle_contests WHERE id=?",
+            (contest_id,),
+        ).fetchone()
+        if not contest:
+            raise ValueError("Конкурс не найден.")
+        ids = _contest_ticket_ids(conn, contest_id, ticket_ids, all_tickets=all_tickets)
+        if not ids:
+            raise ValueError("Не выбрано ни одного билета.")
+        changed = 0
+        for ticket_id in ids:
+            ticket = conn.execute(
+                "SELECT number, user_id, status FROM raffle_tickets WHERE number=? AND contest_id=?",
+                (ticket_id, contest_id),
+            ).fetchone()
+            if not ticket:
+                continue
+            if status == "won":
+                previous = conn.execute(
+                    """SELECT ticket FROM raffle_winners
+                       WHERE contest_id=? AND user_id=?""",
+                    (contest_id, ticket["user_id"]),
+                ).fetchone()
+                if previous and previous["ticket"] != ticket_id:
+                    conn.execute(
+                        "UPDATE raffle_tickets SET status=? WHERE number=?",
+                        (
+                            "not_participating" if contest["drawn_at"] else "participating",
+                            previous["ticket"],
+                        ),
+                    )
+                _clear_ticket_win(conn, contest_id, ticket_id, ticket["user_id"])
+                place = conn.execute(
+                    "SELECT COALESCE(MAX(place), 0) FROM raffle_winners WHERE contest_id=?",
+                    (contest_id,),
+                ).fetchone()[0] + 1
+                conn.execute(
+                    "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
+                    (contest_id, place, ticket_id, ticket["user_id"]),
+                )
+                conn.execute(
+                    "UPDATE raffle_tickets SET status='won' WHERE number=?",
+                    (ticket_id,),
+                )
+            else:
+                if ticket["status"] == "won":
+                    _clear_ticket_win(conn, contest_id, ticket_id, ticket["user_id"])
+                conn.execute(
+                    "UPDATE raffle_tickets SET status=? WHERE number=?",
+                    (status, ticket_id),
+                )
+            changed += 1
+        return changed
+
+
+def delete_tickets(contest_id, ticket_ids, *, all_tickets=False):
+    with _db(write=True) as conn:
+        contest = conn.execute(
+            "SELECT id FROM raffle_contests WHERE id=?",
+            (contest_id,),
+        ).fetchone()
+        if not contest:
+            raise ValueError("Конкурс не найден.")
+        ids = _contest_ticket_ids(conn, contest_id, ticket_ids, all_tickets=all_tickets)
+        if not ids:
+            raise ValueError("Не выбрано ни одного билета.")
+        marks = ",".join("?" for _ in ids)
+        conn.execute(
+            f"DELETE FROM raffle_winners WHERE contest_id=? AND ticket IN ({marks})",
+            (contest_id, *ids),
+        )
+        conn.execute(
+            f"DELETE FROM raffle_ticket_numbers WHERE ticket_id IN ({marks})",
+            ids,
+        )
+        conn.execute(
+            f"DELETE FROM raffle_tickets WHERE contest_id=? AND number IN ({marks})",
+            (contest_id, *ids),
+        )
+        _compact_winner_places(conn, contest_id)
+        return len(ids)

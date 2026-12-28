@@ -9,6 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from shop_bot import contests
+from shop_bot.bot.phone_ui import current_phone
 
 MSK = timezone(timedelta(hours=3))
 
@@ -27,8 +28,39 @@ def _plural(count, one, few, many):
     return one if count % 10 == 1 else few if 2 <= count % 10 <= 4 else many
 
 
-def _screen(state, view, requested_page=0, *, now=None):
+def _phone_gate():
+    return (
+        "<b>🎟 Конкурс</b>\n\nУкажите телефон, чтобы открыть конкурс и билеты. Номер можно изменить позже в профиле.",
+        InlineKeyboardMarkup(
+            inline_keyboard=[
+                [_button("Указать телефон", "contest:phone")],
+                [_button("☰ В меню", "back_to_main_menu")],
+            ]
+        ),
+    )
+
+
+async def contest_screen_for(user_id, view="", requested_page=0):
+    if await asyncio.to_thread(contests.ui_hidden):
+        return _hidden_screen()
+    if not await asyncio.to_thread(current_phone, user_id):
+        return _phone_gate()
+    state = await asyncio.to_thread(
+        contests.public_state,
+        user_id,
+        requested_page if view == "tickets" else 0,
+    )
+    statuses = {}
+    if state[0]:
+        statuses = await asyncio.to_thread(
+            contests.user_ticket_statuses, user_id, state[0]["id"]
+        )
+    return _screen(state, view, requested_page, statuses=statuses)
+
+
+def _screen(state, view, requested_page=0, *, now=None, statuses=None):
     contest, count, page, pages, tickets, winners = state
+    statuses = statuses or {}
     menu = [_button("☰ В меню", "back_to_main_menu")]
     back = [_button("О конкурсе", "contest")]
     my_tickets = [_button("Мои билеты", "contest:tickets:0")]
@@ -45,7 +77,10 @@ def _screen(state, view, requested_page=0, *, now=None):
             lines += [
                 f"Всего билетов: <b>{count}</b>",
                 "",
-                " · ".join(f"<code>#{n}</code>" for n in tickets),
+                " · ".join(
+                    f"<code>#{n}</code> {escape(statuses.get(str(n), 'Участвует'))}"
+                    for n in tickets
+                ),
             ]
         else:
             lines += ["", "Билетов пока нет."]
@@ -163,23 +198,10 @@ def register_contest(router):
         await callback.answer()
         if view == "noop" or not isinstance(callback.message, Message):
             return
-        if await asyncio.to_thread(contests.ui_hidden):
-            text, keyboard = _hidden_screen()
-            try:
-                await callback.message.edit_text(
-                    text, reply_markup=keyboard, parse_mode="HTML"
-                )
-            except TelegramBadRequest as exc:
-                if "message is not modified" not in str(exc).lower():
-                    raise
-            return
         requested = int(raw_page or 0)
-        state = await asyncio.to_thread(
-            contests.public_state,
-            callback.from_user.id,
-            requested if view == "tickets" else 0,
+        text, keyboard = await contest_screen_for(
+            callback.from_user.id, view, requested
         )
-        text, keyboard = _screen(state, view, requested)
         try:
             await callback.message.edit_text(
                 text, reply_markup=keyboard, parse_mode="HTML"
@@ -190,9 +212,5 @@ def register_contest(router):
 
     @router.message(Command("contest"), F.chat.type == "private")
     async def contest_command(message):
-        if await asyncio.to_thread(contests.ui_hidden):
-            text, keyboard = _hidden_screen()
-        else:
-            state = await asyncio.to_thread(contests.public_state, message.from_user.id)
-            text, keyboard = _screen(state, "")
+        text, keyboard = await contest_screen_for(message.from_user.id)
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")

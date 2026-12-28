@@ -227,9 +227,30 @@ def site_contest(request: Request, page: int = 0):
                 if status == "drawn"
                 else []
             ),
+            "ticket_statuses": contests.user_ticket_statuses(
+                int(user["telegram_id"]), contest["id"]
+            ),
             "rules": rules,
+            "phone": database.get_user_phone(int(user["telegram_id"])),
+            "needs_phone": not database.get_user_phone(int(user["telegram_id"])),
         },
     }
+
+
+@app.post("/api/site/phone")
+async def site_phone_set(request: Request):
+    user = _require_authenticated_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    try:
+        phone = database.set_user_phone(int(user["telegram_id"]), payload.get("phone"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "phone": phone}
 
 
 @app.get("/api/site/notifications")

@@ -183,3 +183,30 @@ def test_site_contest_marks_only_the_signed_in_winner(temp_db):
     assert payloads[winners[0]]["won_tickets"] == payloads[winners[0]]["tickets"]
     assert payloads[losers[0]]["tickets"]
     assert payloads[losers[0]]["won_tickets"] == []
+    assert payloads[winners[0]]["ticket_statuses"][str(payloads[winners[0]]["tickets"][0])] == "Выиграл"
+    assert payloads[losers[0]]["ticket_statuses"][str(payloads[losers[0]]["tickets"][0])] == "Не участвует"
+
+
+def test_site_phone_can_be_saved_and_changed(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    _open_contest()
+    site = _site()
+    assert site.post("/api/site/phone", json={"phone": "89001112233"}).status_code == 401
+    _login(site, OWNER)
+    cabinet = site.get("/cabinet")
+    assert 'id="site-settings-phone"' in cabinet.text
+    assert 'id="site-settings-phone-form"' in cabinet.text
+    contest = site.get("/api/site/contest").json()["contest"]
+    assert contest["needs_phone"] is True
+    bad = site.post("/api/site/phone", json={"phone": "123"})
+    assert bad.status_code == 400
+    saved = site.post("/api/site/phone", json={"phone": "8 900 111-22-33"})
+    assert saved.status_code == 200
+    assert saved.json() == {"ok": True, "phone": "+79001112233"}
+    changed = site.post("/api/site/phone", json={"phone": "+7 901 000-00-00"})
+    assert changed.json()["phone"] == "+79010000000"
+    contest = site.get("/api/site/contest").json()["contest"]
+    assert contest["needs_phone"] is False
+    assert contest["phone"] == "+79010000000"
+    profile = site.post("/api/user/profile-info", json={})
+    assert profile.json()["phone"] == "+79010000000"
