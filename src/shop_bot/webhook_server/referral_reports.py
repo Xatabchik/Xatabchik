@@ -191,9 +191,9 @@ def analytics(config, period):
             FROM transactions t JOIN users u ON u.telegram_id = t.user_id
             WHERE u.referred_by IS NOT NULL AND u.referred_by != u.telegram_id
               AND t.status IN ('paid', 'success', 'succeeded') AND t.amount_rub > 0
-              AND lower(COALESCE(t.payment_method, '')) NOT IN (
+              AND lower(trim(COALESCE(t.payment_method, ''))) NOT IN (
                   '', 'unknown', 'balance', 'referralbalance', 'referral_balance', 'referral_payout',
-                  'referral_transfer', 'trial', 'admin', 'gift', 'promo', 'free')
+                  'referral_transfer', 'referraltransfer', 'trial', 'admin', 'gift', 'promo', 'free')
               AND (:start = '' OR t.created_date >= datetime(:start, '-3 hours'))
               AND (:end = '' OR t.created_date < datetime(:end, '+1 day', '-3 hours'))
             GROUP BY u.referred_by

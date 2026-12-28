@@ -145,6 +145,8 @@ def test_ledger_and_analytics_use_moscow_days_and_handle_legacy_rewards(client, 
             INSERT INTO transactions(payment_id,user_id,status,amount_rub,payment_method,created_date)
               VALUES ('p<123>',102,'paid',100,'YooKassa','2025-12-31 21:00:00'),
                      ('internal',102,'paid',300,'Balance','2026-01-01 01:00:00'),
+                     ('transfer',102,'paid',200,'ReferralTransfer','2026-01-01 01:00:00'),
+                     ('old-transfer',102,'paid',200,'referral_transfer','2026-01-01 01:00:00'),
                      ('later',102,'paid',500,'YooKassa','2026-01-01 21:00:00');
         """)
     period = "start=2026-01-01&end=2026-01-01"
