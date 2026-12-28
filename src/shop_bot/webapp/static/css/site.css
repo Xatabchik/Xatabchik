@@ -971,9 +971,10 @@ body.site-login {
     body.website-cabinet #nav-renew { order: 4; }
     body.website-cabinet #nav-finance { order: 5; }
     body.website-cabinet #nav-referral { order: 6; }
-    body.website-cabinet #nav-notifications { order: 7; }
-    body.website-cabinet #nav-settings { order: 8; }
-    body.website-cabinet #nav-support { order: 9; }
+    body.website-cabinet #nav-contest { order: 7; }
+    body.website-cabinet #nav-notifications { order: 8; }
+    body.website-cabinet #nav-settings { order: 9; }
+    body.website-cabinet #nav-support { order: 10; }
     body.website-cabinet .site-desk-link { order: 10; }
     body.website-cabinet #site-nav-logout {
         position: fixed;
@@ -1040,6 +1041,7 @@ body.site-login {
     body.website-cabinet #finance-page,
     body.website-cabinet #referral-page,
     body.website-cabinet #support-page,
+    body.website-cabinet #contest-page,
     body.website-cabinet .site-cabinet-page {
         max-width: none;
         width: calc(var(--site-shell-w) - var(--site-nav-w));
@@ -1431,8 +1433,19 @@ body.site-login {
         height: 0;
     }
 
-    body.website-cabinet #notifications-page .site-cabinet-main {
+    body.website-cabinet #notifications-page .site-cabinet-main,
+    body.website-cabinet #contest-page .site-cabinet-main {
         align-items: start;
+    }
+
+    body.website-cabinet #contest-page {
+        scrollbar-width: none;
+    }
+
+    body.website-cabinet #contest-page::-webkit-scrollbar {
+        display: none;
+        width: 0;
+        height: 0;
     }
 
     body.website-cabinet #site-notifications-list {
@@ -2329,6 +2342,7 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #finance-page,
     body.website-cabinet #referral-page,
     body.website-cabinet #support-page,
+    body.website-cabinet #contest-page,
     body.website-cabinet .site-cabinet-page {
         align-items: flex-start;
         padding: 92px 0 56px 20px;
@@ -2344,6 +2358,7 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #referral-page main,
     body.website-cabinet #settings-page .site-cabinet-main,
     body.website-cabinet #notifications-page .site-cabinet-main,
+    body.website-cabinet #contest-page .site-cabinet-main,
     body.website-cabinet .site-desk-heading,
     body.website-cabinet .site-cabinet-head {
         width: min(100%, 860px);
@@ -2487,4 +2502,39 @@ body.website-cabinet #site-home-overview .site-cabinet-muted {
     body.website-cabinet #site-home-notification-badge[hidden] {
         display: none;
     }
+}
+
+body.website-cabinet .site-contest-tickets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.website-cabinet .site-contest-tickets span {
+    padding: 6px 10px;
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    border-radius: 999px;
+    color: #d1fae5;
+    font-size: calc(13px + 1px * var(--site-fluid));
+    font-weight: 700;
+}
+
+body.website-cabinet .site-contest-pager {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+body.website-cabinet .site-contest-pager button {
+    width: 48px;
+    height: 48px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    color: #fff;
+    font-size: 22px;
+}
+
+body.website-cabinet .site-contest-pager button:disabled {
+    opacity: 0.35;
 }

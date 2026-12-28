@@ -1,14 +1,16 @@
 """Public website on its own origin, sharing the Mini App's account and payment API."""
 
 import asyncio
+import time
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from shop_bot import contests
 from shop_bot.data_manager import database
 from shop_bot.data_manager import remnawave_repository as repository
 from shop_bot.webapp.handlers import app as mini_app
@@ -158,6 +160,69 @@ async def cabinet(request: Request):
     if not user:
         return RedirectResponse(_pending_url(request, "/login"), status_code=303)
     return await _render_main_page(int(user["telegram_id"]), website=True)
+
+
+_CONTEST_MSK = timezone(timedelta(hours=3))
+_CONTEST_RULES = (
+    ("Покупка или продление ровно на месяц (30 дней), любой тариф", "purchase_tickets"),
+    ("Покупка подписки в подарок", "gift_tickets"),
+    ("Друг оплатил или продлил подписку по вашему приглашению", "invite_tickets"),
+)
+
+
+def _contest_when(timestamp) -> str:
+    return datetime.fromtimestamp(int(timestamp), _CONTEST_MSK).strftime("%d.%m.%Y в %H:%M МСК")
+
+
+def _contest_status(contest, now: int) -> tuple[str, str]:
+    if contest["drawn_at"] is not None:
+        return "drawn", "Конкурс завершён"
+    if not contest["enabled"]:
+        return "paused", "Конкурс приостановлен. Новые билеты пока не начисляются."
+    if now < int(contest["starts_at"]):
+        return "upcoming", "Старт: " + _contest_when(contest["starts_at"])
+    if now >= int(contest["ends_at"]):
+        return "waiting", "Приём билетов закончен. Розыгрыш: " + _contest_when(contest["draw_at"])
+    return "active", "Билеты принимаются"
+
+
+@app.get("/api/site/contest")
+def site_contest(request: Request, page: int = 0):
+    user = _require_authenticated_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    contest, count, page, pages, tickets, winners = contests.public_state(
+        int(user["telegram_id"]), page
+    )
+    if not contest:
+        return {"ok": True, "contest": None}
+    now = int(time.time())
+    status, status_text = _contest_status(contest, now)
+    rules = []
+    for label, field in _CONTEST_RULES:
+        amount = int(contest[field] > 0) if field == "purchase_tickets" else int(contest[field] or 0)
+        if amount:
+            rules.append({"label": label, "count": amount})
+    return {
+        "ok": True,
+        "contest": {
+            "title": contest["title"],
+            "description": contest["description"],
+            "prizes": contest["prizes"],
+            "help_text": contest["help_text"],
+            "status": status,
+            "status_text": status_text,
+            "starts_at": _contest_when(contest["starts_at"]),
+            "ends_at": _contest_when(contest["ends_at"]),
+            "draw_at": _contest_when(contest["draw_at"]),
+            "ticket_count": count,
+            "tickets": tickets,
+            "page": page,
+            "pages": pages,
+            "winners": winners if status == "drawn" else [],
+            "rules": rules,
+        },
+    }
 
 
 @app.get("/api/site/notifications")

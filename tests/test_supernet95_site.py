@@ -93,6 +93,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert site.get("/api/site/notifications").status_code == 401
     assert site.get("/api/site/gifts").status_code == 401
     assert site.get("/api/site/settings").status_code == 401
+    assert site.get("/api/site/contest").status_code == 401
     site.cookies.set("auth_token", token)
     cabinet = site.get("/cabinet")
     assert cabinet.status_code == 200
@@ -104,6 +105,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="site-nav-logout"' in cabinet.text
     assert 'id="notifications-page"' in cabinet.text
     assert 'id="settings-page"' in cabinet.text
+    assert 'id="contest-page"' in cabinet.text
+    assert 'data-site-hash="contest"' in cabinet.text
     assert 'id="gifts-page"' not in cabinet.text
     assert "Выберите тариф" in cabinet.text
     assert "Продлите активный ключ" in cabinet.text
@@ -216,6 +219,7 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert 'id="notifications-page"' not in mini_page.text
     assert "site-desk-heading" not in mini_page.text
     assert 'id="settings-page"' not in mini_page.text
+    assert 'id="contest-page"' not in mini_page.text
     assert "/static/js/site-cabinet.js" not in mini_page.text
     assert "Xatab VPN" in cabinet.text
     assert "SuperNet95" not in cabinet.text

@@ -65,6 +65,10 @@ _SITE_NAV = """
             <span class="material-symbols-rounded text-[22px]">autorenew</span>
             <span class="text-[9px] font-bold">Продление</span>
         </button>
+        <button type="button" id="nav-contest" class="nav-tab site-desk-nav" data-site-hash="contest">
+            <span class="material-symbols-rounded text-[22px]">confirmation_number</span>
+            <span class="text-[9px] font-bold">Конкурсы</span>
+        </button>
         <button type="button" id="nav-notifications" class="nav-tab site-desk-nav" data-site-hash="notifications">
             <span class="material-symbols-rounded text-[22px]">info</span>
             <span class="text-[9px] font-bold">Уведомления</span>

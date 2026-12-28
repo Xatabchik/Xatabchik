@@ -22,6 +22,10 @@
         <span class="material-symbols-rounded">key</span>
         <span>Ключи</span>
     </button>
+    <button type="button" class="site-home-tile" data-site-hash="contest">
+        <span class="material-symbols-rounded">confirmation_number</span>
+        <span>Конкурсы</span>
+    </button>
     <button type="button" class="site-home-tile" data-site-hash="notifications">
         <span class="material-symbols-rounded">info</span>
         <span>Уведомления</span>
@@ -42,6 +46,20 @@
         <div class="site-cabinet-muted">Загрузка...</div>
     </div>
 </section>
+
+<div id="contest-page" class="site-cabinet-page" hidden>
+    <header class="site-cabinet-head">
+        <button type="button" class="site-cabinet-back" data-site-hash="">
+            <span class="material-symbols-rounded">arrow_back</span>
+        </button>
+        <h1>Конкурсы</h1>
+        <span class="site-cabinet-head-spacer"></span>
+    </header>
+    <main class="site-cabinet-main">
+        <div id="site-contest-status" class="site-cabinet-muted">Загрузка...</div>
+        <div id="site-contest-body" class="site-cabinet-list"></div>
+    </main>
+</div>
 
 <div id="notifications-page" class="site-cabinet-page" hidden>
     <header class="site-cabinet-head">

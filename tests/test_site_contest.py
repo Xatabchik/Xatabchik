@@ -1,0 +1,95 @@
+"""Конкурс в кабинете сайта: условия, свои билеты и итоги без чужих данных."""
+from __future__ import annotations
+
+import time
+
+from fastapi.testclient import TestClient
+
+from conftest import insert_user, issue_auth_token, temp_db  # noqa: F401
+from shop_bot import contests
+
+OWNER = 77101
+OTHER = 77102
+
+
+def _site():
+    from shop_bot.webapp.site import app
+
+    return TestClient(app, base_url="https://shop.example")
+
+
+def _login(client, user_id):
+    client.cookies.set("auth_token", issue_auth_token(user_id))
+
+
+def _open_contest(**overrides):
+    now = int(time.time())
+    data = {
+        **contests.DEFAULTS,
+        "title": "Розыгрыш <b>сайта</b>",
+        "description": "Условия <script>alert(1)</script>",
+        "prizes": "Месяц подписки",
+        "starts_at": now - 60,
+        "ends_at": now + 3600,
+        "draw_at": now + 7200,
+    }
+    data.update(overrides)
+    return contests.save(None, data, True)
+
+
+def test_site_contest_requires_session_and_stays_out_of_mini_app(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    site = _site()
+    assert site.get("/api/site/contest").status_code == 401
+    _login(site, OWNER)
+    cabinet = site.get("/cabinet")
+    assert cabinet.status_code == 200
+    assert 'id="contest-page"' in cabinet.text
+    assert 'data-site-hash="contest"' in cabinet.text
+    assert "Конкурсы" in cabinet.text
+    assert cabinet.text.count("<h1>Конкурсы</h1>") == 1
+    assert "body.website-cabinet #contest-page,\nbody.website-cabinet .site-cabinet-page" not in site.get("/static/css/site.css").text
+
+    from shop_bot.webapp.handlers import app as mini_app
+
+    temp_db.update_setting("webapp_enabled", "true")
+    mini = TestClient(mini_app)
+    mini.cookies.set("auth_token", issue_auth_token(OWNER))
+    page = mini.get("/")
+    assert page.status_code == 200
+    assert 'id="contest-page"' not in page.text
+    assert 'id="nav-contest"' not in page.text
+
+
+def test_site_contest_returns_own_tickets_and_hides_other_users(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    insert_user(temp_db.DB_FILE, telegram_id=OTHER, username="contest-other")
+    _open_contest()
+    now = int(time.time())
+    assert contests.award("pay-owner", OWNER, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.award("pay-other", OTHER, "new", 100, subscription_days=30, now=now) == 1
+
+    site = _site()
+    _login(site, OWNER)
+    payload = site.get("/api/site/contest").json()
+    contest = payload["contest"]
+    assert payload["ok"] is True
+    assert contest["title"] == "Розыгрыш <b>сайта</b>"
+    assert contest["description"] == "Условия <script>alert(1)</script>"
+    assert contest["ticket_count"] == 1
+    assert contest["tickets"] == [1]
+    assert contest["winners"] == []
+    assert "user_id" not in contest
+    assert OTHER not in contest["tickets"]
+
+    _login(site, OTHER)
+    other = site.get("/api/site/contest").json()["contest"]
+    assert other["tickets"] == [2]
+    assert other["ticket_count"] == 1
+
+
+def test_site_contest_empty_when_nothing_is_open(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    site = _site()
+    _login(site, OWNER)
+    assert site.get("/api/site/contest").json() == {"ok": True, "contest": None}
