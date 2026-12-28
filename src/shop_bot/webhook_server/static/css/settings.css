@@ -4,7 +4,9 @@
   margin-inline: auto;
   max-width: 1140px;
   min-width: 0;
+  padding-top: 16px;
   padding-bottom: 24px;
+  scroll-margin-top: 72px;
   overflow-wrap: anywhere;
 }
 #settings [hidden] { display: none !important; }
@@ -65,6 +67,8 @@
 .settings-workspace h2 {
   font: 600 18px/1.4 var(--font-body);
   margin: 0 0 16px;
+  padding-bottom: 0;
+  border: 0;
 }
 .settings-block, .settings-link, #other-payments {
   border-top: 1px solid var(--border-1);
@@ -176,7 +180,6 @@
   .settings-workspace h2 + :is(details, .settings-link) { border-top: 0; }
   .settings-workspace h2 + details > summary, .settings-workspace h2 + .settings-link { padding-top: 2px; }
   .settings-body { margin-inline: -6px; padding: 14px; }
-  #settings { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   #settings :is(.form-control, .form-select, .form-group input:not([type=checkbox])) {
     min-height: 44px;
     font-size: 16px !important;
@@ -194,4 +197,7 @@
   #totp .d-flex { flex-direction: column !important; }
   #totp .flex-grow-1 { width: 100%; }
   #totp img { max-width: 100%; height: auto; }
+}
+@media (max-width: 991px) {
+  #settings { padding-top: 0; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 }

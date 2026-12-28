@@ -111,7 +111,10 @@
     results.hidden = false;
   });
   search.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !results.hidden) results.querySelector('a')?.click();
+    if (event.key === 'Enter' && !results.hidden) {
+      event.preventDefault();
+      results.querySelector('a')?.click();
+    }
     if (event.key === 'Escape') navigate(picker.value);
   });
 
@@ -148,7 +151,8 @@
   }
   root.addEventListener('input', onEdit);
   root.addEventListener('change', onEdit);
-  root.addEventListener('reset', event => queueMicrotask(() => onEdit(event)));
+  // Native reset runs after the reset event (including its microtasks).
+  root.addEventListener('reset', event => requestAnimationFrame(() => onEdit(event)));
   window.addEventListener('beforeunload', event => {
     if (!dirty.size) return;
     event.preventDefault();

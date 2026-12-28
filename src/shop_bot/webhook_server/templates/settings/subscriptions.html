@@ -7,26 +7,29 @@
     </div>
   </div>
   <div class="mb-3">
-    <label class="form-label" for="trial_duration_days">Длительность пробного периода (в днях)</label>
+    <label class="form-label" for="trial_duration_days">Длительность, дней</label>
     <input class="form-control" type="number" id="trial_duration_days" name="trial_duration_days" value="{{ settings.trial_duration_days or '3' }}" />
   </div>
-  <div class="mb-3">
-    <label class="form-label" for="trial_traffic_limit_gb">Ограничение трафика на пробном периоде (ГБ, 0 — без лимита)</label>
-    <input class="form-control" type="number" step="0.1" id="trial_traffic_limit_gb" name="trial_traffic_limit_gb" value="{{ settings.trial_traffic_limit_gb or '0' }}" />
+  <div class="settings-fields mb-1">
+    <div>
+      <label class="form-label" for="trial_traffic_limit_gb">Лимит трафика, ГБ</label>
+      <input class="form-control" type="number" step="0.1" id="trial_traffic_limit_gb" name="trial_traffic_limit_gb" value="{{ settings.trial_traffic_limit_gb or '0' }}" />
+    </div>
+    <div>
+      <label class="form-label" for="trial_device_limit">Лимит устройств (HWID)</label>
+      <input class="form-control" type="number" id="trial_device_limit" name="trial_device_limit" value="{{ settings.trial_device_limit or '0' }}" />
+    </div>
   </div>
+  <p class="form-hint mb-3">0 — без ограничения трафика или числа устройств.</p>
   <div class="mb-3">
-    <label class="form-label" for="trial_device_limit">Ограничение устройств (HWID, 0 — без лимита)</label>
-    <input class="form-control" type="number" id="trial_device_limit" name="trial_device_limit" value="{{ settings.trial_device_limit or '0' }}" />
-  </div>
-  <div class="mb-3">
-    <label class="form-label" for="trial_default_host">Группа тарифов по умолчанию для триала</label>
+    <label class="form-label" for="trial_default_host">Группа тарифов</label>
     <select class="form-select pill" id="trial_default_host" name="trial_default_host">
-      <option value="" {% if not settings.trial_default_host %}selected{% endif %}>Авто (пользователь выбирает сам)</option>
+      <option value="" {% if not settings.trial_default_host %}selected{% endif %}>Автоматически</option>
       {% for host in hosts %}
       <option value="{{ host.host_name }}" {% if settings.trial_default_host == host.host_name %}selected{% endif %}>{{ host.host_name }}</option>
       {% endfor %}
     </select>
-    <small class="form-hint">Группа тарифов, в которой будут создаваться пробные ключи. «Авто» — пользователь выбирает сам (или берётся единственная доступная).</small>
+    <small class="form-hint">В автоматическом режиме пользователь выбирает группу, если их несколько.</small>
   </div>
 {% endcall %}
 
