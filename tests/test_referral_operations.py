@@ -48,8 +48,8 @@ def test_rejection_has_both_movements_and_stable_pages(wallet):
     db, method = wallet
     ok, msg, wid = db.create_referral_withdrawal_request(101, 200, method)
     assert ok, msg
-    assert db.update_referral_withdrawal_request_status(wid, "rejected", "причина")[0]
-    assert not db.update_referral_withdrawal_request_status(wid, "rejected", "повтор")[0]
+    assert db.update_referral_withdrawal_request_status(wid, "rejected", reject_reason="причина")[0]
+    assert not db.update_referral_withdrawal_request_status(wid, "rejected", reject_reason="повтор")[0]
     pages = [tiers.history(101, page=i, limit=1) for i in (1, 2, 3)]
     assert [p["has_more"] for p in pages] == [True, True, False]
     rows = [p["items"][0] for p in pages]
