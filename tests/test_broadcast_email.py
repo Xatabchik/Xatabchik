@@ -7,6 +7,29 @@ from unittest.mock import AsyncMock, Mock
 from conftest import insert_user, temp_db  # noqa: F401
 
 
+def test_cabinet_notifications_include_broadcast(temp_db):
+    from fastapi.testclient import TestClient
+    from shop_bot.data_manager import database
+    from shop_bot.webapp.site import app
+    from conftest import issue_auth_token
+
+    insert_user(database.DB_FILE, telegram_id=44001, username="cabinet")
+    insert_user(database.DB_FILE, telegram_id=44002, username="other")
+    note_id = database.add_cabinet_notification(44001, "Проверка", "Текст рассылки")
+    assert note_id
+    token = issue_auth_token(44001)
+    site = TestClient(app, base_url="https://shop.example")
+    assert site.get("/api/site/notifications").status_code == 401
+    site.cookies.set("auth_token", token)
+    payload = site.get("/api/site/notifications").json()
+    assert payload["notifications"][0]["id"] == f"broadcast-{note_id}"
+    assert payload["notifications"][0]["title"] == "Проверка"
+    assert payload["notifications"][0]["message"] == "Текст рассылки"
+    other = TestClient(app, base_url="https://shop.example")
+    other.cookies.set("auth_token", issue_auth_token(44002))
+    assert other.get("/api/site/notifications").json() == {"notifications": []}
+
+
 def test_html_broadcast_becomes_plain_email():
     from shop_bot.broadcast_delivery import bot_broadcast_email_body, html_to_plain
 
@@ -75,6 +98,10 @@ def test_campaign_send_emails_users_with_address(temp_db, monkeypatch):
     assert 41001 not in pending
     assert 999000000410 not in pending
     assert 41003 not in pending
+    for uid in (41001, 41002, 999000000410, 41003):
+        notes = database.list_cabinet_notifications(uid)
+        assert notes and notes[0]["title"] == "Новости"
+        assert notes[0]["message"] == "Текст"
 
 
 def test_admin_send_now_emails_and_skips_telegram_for_email_only(temp_db, monkeypatch):
@@ -123,6 +150,8 @@ def test_admin_send_now_emails_and_skips_telegram_for_email_only(temp_db, monkey
     assert "tg@example.com" in emails
     assert "mail@example.com" in emails
     assert "на почту: 2".encode() in response.data
+    assert database.list_cabinet_notifications(42001)[0]["message"] == "Скидка"
+    assert database.list_cabinet_notifications(999000000420)[0]["title"] == "Акция"
 
 
 def test_bot_broadcast_emails_when_address_is_set(temp_db, monkeypatch):
@@ -190,3 +219,6 @@ def test_bot_broadcast_emails_when_address_is_set(temp_db, monkeypatch):
     assert ("tg@example.com", "Привет всем") in emails
     assert ("mail@example.com", "Привет всем") in emails
     assert all(item[0] != "banned@example.com" for item in emails)
+    assert database.list_cabinet_notifications(43001)[0]["message"] == "Привет всем"
+    assert database.list_cabinet_notifications(999000000430)[0]["message"] == "Привет всем"
+    assert database.list_cabinet_notifications(43002) == []

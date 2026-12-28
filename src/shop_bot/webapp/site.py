@@ -290,11 +290,20 @@ async def notifications(request: Request):
                 "created_at": expiry,
                 "_sort": expiry,
             })
+    for row in database.list_cabinet_notifications(int(user["telegram_id"])):
+        created = row.get("created_at") or ""
+        items.append({
+            "id": f"broadcast-{row['id']}",
+            "title": row.get("title") or "Рассылка",
+            "message": row.get("message") or "",
+            "created_at": created,
+            "_sort": created,
+        })
     items.sort(key=lambda item: item.get("_sort") or "", reverse=True)
     return {
         "notifications": [
             {key: item[key] for key in ("id", "title", "message", "created_at")}
-            for item in items[:30]
+            for item in items[:40]
         ]
     }
 

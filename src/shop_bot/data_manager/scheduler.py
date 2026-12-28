@@ -25,6 +25,7 @@ from shop_bot.broadcast_delivery import (
     can_receive_telegram,
     html_to_plain,
     send_broadcast_email,
+    store_broadcast_notification,
     user_email,
 )
 
@@ -1803,7 +1804,10 @@ async def check_broadcast_campaigns(bot: Bot):
                 )
                 if email_ok:
                     emailed += 1
-            if bot_ok or email_ok:
+            cabinet_ok = await asyncio.to_thread(
+                store_broadcast_notification, int(uid), email_subject, email_body
+            )
+            if bot_ok or email_ok or cabinet_ok:
                 sent_ids.append(uid)
             else:
                 failed += 1

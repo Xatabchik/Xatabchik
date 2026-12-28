@@ -1598,6 +1598,18 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
     _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cabinet_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    _ensure_index(cursor, "idx_cabinet_notifications_user", "cabinet_notifications", "user_id, created_at")
 
 
 def _ensure_key_write_tables(cursor: sqlite3.Cursor) -> None:

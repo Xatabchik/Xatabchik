@@ -1901,6 +1901,7 @@ def create_webhook_app(bot_controller_instance):
             can_receive_telegram,
             html_to_plain,
             send_broadcast_email,
+            store_broadcast_notification,
             user_email,
         )
 
@@ -1923,7 +1924,8 @@ def create_webhook_app(bot_controller_instance):
                 email_ok = send_broadcast_email(user, email_subject, email_body)
                 if email_ok:
                     emailed += 1
-            if bot_ok or email_ok:
+            cabinet_ok = store_broadcast_notification(int(uid), email_subject, email_body)
+            if bot_ok or email_ok or cabinet_ok:
                 sent_ids.append(int(uid))
             else:
                 failed += 1

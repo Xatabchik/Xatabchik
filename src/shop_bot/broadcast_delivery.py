@@ -48,6 +48,20 @@ def can_receive_telegram(user: dict | None) -> bool:
     return user_id is not None
 
 
+def store_broadcast_notification(user_id: int, title: str, body: str) -> bool:
+    """Положить текст рассылки в уведомления кабинета."""
+    from shop_bot.data_manager import database
+
+    text = str(body or "").strip()
+    if not text:
+        return False
+    try:
+        return database.add_cabinet_notification(int(user_id), title or "Рассылка", text) is not None
+    except Exception as exc:
+        logger.warning("Не удалось сохранить уведомление рассылки для %s: %s", user_id, exc)
+        return False
+
+
 def send_broadcast_email(user: dict | None, subject: str, body: str) -> bool:
     """Отправить текст рассылки на auth_email. False, если адреса нет или письмо не ушло."""
     address = user_email(user)

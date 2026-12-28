@@ -42,7 +42,8 @@ def register_mailing(admin_router: Router) -> None:
             "Пришлите сообщение, которое вы хотите разослать всем пользователям.\n"
             "Вы можете использовать форматирование (<b>жирный</b>, <i>курсив</i>).\n"
             "Также поддерживаются фото, видео и документы.\n"
-            "Если у пользователя указана почта, сообщение уйдёт и на неё.\n",
+            "Если у пользователя указана почта, сообщение уйдёт и на неё.\n"
+            "Сообщение также появится в уведомлениях кабинета.\n",
             reply_markup=keyboards.create_broadcast_cancel_keyboard()
         )
         await state.set_state(Broadcast.waiting_for_message)
@@ -305,6 +306,7 @@ def register_mailing(admin_router: Router) -> None:
             bot_broadcast_email_body,
             can_receive_telegram,
             send_broadcast_email,
+            store_broadcast_notification,
             user_email,
         )
 
@@ -347,6 +349,12 @@ def register_mailing(admin_router: Router) -> None:
                 )
                 if email_ok:
                     email_sent_count += 1
+                    delivered = True
+            if email_body:
+                cabinet_ok = await asyncio.to_thread(
+                    store_broadcast_notification, int(user_id), "Рассылка", email_body
+                )
+                if cabinet_ok:
                     delivered = True
             if not delivered:
                 failed_count += 1

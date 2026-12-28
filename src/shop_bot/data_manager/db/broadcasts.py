@@ -21,7 +21,72 @@ __all__ = (
     "normalize_broadcast_targeting",
     "record_broadcast_sends",
     "mark_broadcast_run",
+    "add_cabinet_notification",
+    "list_cabinet_notifications",
 )
+
+
+def _ensure_cabinet_notifications(cursor) -> None:
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cabinet_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cabinet_notifications_user ON cabinet_notifications (user_id, created_at)"
+    )
+
+
+def add_cabinet_notification(user_id: int, title: str, message: str) -> int | None:
+    """Сохранить уведомление кабинета. Возвращает id или None."""
+    text = str(message or "").strip()
+    heading = str(title or "").strip() or "Уведомление"
+    if not text:
+        return None
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            _ensure_cabinet_notifications(cursor)
+            cursor.execute(
+                """
+                INSERT INTO cabinet_notifications (user_id, title, message)
+                VALUES (?, ?, ?)
+                """,
+                (int(user_id), heading, text),
+            )
+            conn.commit()
+            return int(cursor.lastrowid)
+    except sqlite3.Error as e:
+        logging.error("Failed to add cabinet notification for %s: %s", user_id, e)
+        return None
+
+
+def list_cabinet_notifications(user_id: int, limit: int = 30) -> list[dict]:
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            _ensure_cabinet_notifications(cursor)
+            cursor.execute(
+                """
+                SELECT id, title, message, created_at
+                FROM cabinet_notifications
+                WHERE user_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (int(user_id), max(1, int(limit))),
+            )
+            return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logging.error("Failed to list cabinet notifications for %s: %s", user_id, e)
+        return []
 
 
 def _json_text_list(raw) -> list[str]:

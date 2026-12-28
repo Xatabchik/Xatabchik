@@ -243,6 +243,7 @@
             head.textContent = item.title || 'Уведомление';
             const body = document.createElement('p');
             body.textContent = item.message || '';
+            body.style.whiteSpace = 'pre-wrap';
             card.append(head, body);
             if (item.created_at) {
                 const time = document.createElement('time');

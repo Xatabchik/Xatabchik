@@ -149,3 +149,4 @@ def test_admin_broadcast_form_shows_targeting(temp_db):
         assert b"Alpha" in page.data
         assert "Alpha месяц".encode() in page.data
         assert "сообщение уходит и на неё".encode() in page.data
+        assert "уведомлениях кабинета".encode() in page.data
