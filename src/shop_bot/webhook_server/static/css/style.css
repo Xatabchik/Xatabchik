@@ -48,7 +48,6 @@
 
 .card,
 .stat-card,
-.host-card,
 .alert,
 .login-container,
 .monitor-info,
@@ -2024,69 +2023,6 @@ body.login-page {
 	min-width: 450px;
 }
 
-.host-card {
-	background-color: var(--bg-card);
-	border: 1px solid var(--border-color);
-	border-radius: calc(var(--ui-radius) + 2px);
-	padding: 20px;
-	margin-bottom: 20px;
-	box-shadow: 0 8px 24px rgba(0,0,0,0.22);
-}
-
-
-#hosts .host-card { padding: 18px; }
-#hosts .host-header { display:flex; align-items:center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-#hosts .host-header h3 { margin: 0; font-size: 1.05rem; font-weight: 700; letter-spacing: .2px; }
-#hosts .host-card .form-inline { display:flex; align-items:center; gap: 8px; flex-wrap: nowrap; }
-#hosts .host-card .form-inline .form-control { flex: 1 1 auto; min-width: 0; }
-#hosts .host-card .form-inline .btn { flex: 0 0 auto; }
-#hosts .host-card .form-group { margin-bottom: 10px; }
-#hosts .host-card .form-control { width: 100%; }
-#hosts .plans-section h4 { margin-top: 10px; margin-bottom: 8px; color: var(--text-muted); }
-#hosts .plan-list { margin-top: 4px; }
-#hosts .plan-list .plan-row { gap: 8px; }
-#hosts .plan-list .plan-label { font-weight: 600; color: var(--text-primary); min-width: unset; }
-#hosts .plan-edit form { flex-wrap: nowrap; }
-#hosts .plan-edit form .form-control { min-width: 0; }
-
-.host-header {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	border-bottom: 1px solid var(--border-color);
-	padding-bottom: 10px;
-	margin-bottom: 15px;
-}
-
-.host-header h3 {
-	margin: 0;
-	color: var(--text-primary);
-}
-
-.plans-section h4,
-.plans-section h5 {
-	color: var(--light-color);
-	border: none;
-}
-
-.plan-list {
-	list-style: none;
-	padding: 0;
-	margin-bottom: 20px;
-}
-
-.plan-list li {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	padding: 10px;
-	border-bottom: 1px solid #495057;
-}
-
-.plan-list li:last-child {
-	border-bottom: none;
-}
-
 .form-inline {
 	display: flex;
 	gap: 10px;
@@ -2384,7 +2320,6 @@ body.login-page {
   color: #fff;
 }
 .card { border-color: var(--border-color) !important; border-radius: 14px; background: var(--bg-card); }
-.host-card,
 .chart-container,
 .chat-box,
 .login-container {
@@ -2437,7 +2372,7 @@ body.login-page {
 .lift:hover { transform: translateY(-2px); transition: transform .18s ease; }
 
 
-.card, .host-card, .chart-container, .login-container, .chat-box { animation: fadeIn .3s ease-out; }
+.card, .chart-container, .login-container, .chat-box { animation: fadeIn .3s ease-out; }
 
 
 .settings-section { transition: opacity .2s ease; }
@@ -2450,37 +2385,6 @@ body.login-page {
 
 .form-control.pill { border-radius: var(--ui-radius); }
 .btn.pill { border-radius: var(--ui-radius); }
-
-
-[data-edit-row] [data-edit-target]:read-only {
-    background: color-mix(in oklab, var(--bg-card) 78%, transparent);
-    border-color: color-mix(in oklab, #ffffff 16%, var(--border-color) 84%);
-}
-
-
-[data-edit-row] [data-edit-target].is-editing {
-    background: color-mix(in oklab, var(--bg-surface) 88%, transparent);
-    border-color: color-mix(in oklab, var(--primary-color) 60%, var(--border-color));
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary-color) 18%, transparent);
-    transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
-}
-
-
-.edit-row { margin: 8px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.edit-row .form-label, .edit-row .form-label { margin: 0; }
-.edit-row .edit-actions { display: inline-flex; gap: 6px; }
-
-
-.host-card .form-control {
-    border-radius: var(--ui-radius);
-    background: color-mix(in oklab, var(--bg-card) 78%, transparent);
-    border: 1px solid color-mix(in oklab, #ffffff 16%, var(--border-color) 84%);
-}
-.host-card .form-control:focus {
-    background: color-mix(in oklab, var(--bg-surface) 88%, transparent);
-    border-color: color-mix(in oklab, var(--primary-color) 50%, var(--border-color));
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary-color) 16%, transparent);
-}
 
 
 .card .form-control,
@@ -2919,36 +2823,6 @@ body.login-page {
 	}
 
 	
-	.host-card {
-		padding: 15px;
-		margin-bottom: 15px;
-	}
-
-	.host-header {
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 10px;
-	}
-
-	.host-header h3 {
-		margin-bottom: 5px;
-	}
-
-	.host-header form {
-		margin-top: 5px;
-	}
-
-	.plan-list li {
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 5px;
-		padding: 8px;
-	}
-
-	.plan-list li form {
-		margin-top: 5px;
-	}
-
 	
 	.form-group {
 		margin-bottom: 15px;
@@ -3009,10 +2883,6 @@ body.login-page {
 		font-size: 1.2em;
 	}
 
-	.host-card {
-		padding: 10px;
-	}
-
 	.form-group input[type='text'],
 	.form-group input[type='url'],
 	.form-group input[type='password'],
@@ -3039,10 +2909,6 @@ body.login-page {
 		font-size: 1em;
 	}
 
-	.host-card {
-		padding: 8px;
-	}
-
 	.form-group input[type='text'],
 	.form-group input[type='url'],
 	.form-group input[type='password'],
@@ -3061,10 +2927,6 @@ body.login-page {
 	.button {
 		padding: 6px 10px;
 		font-size: 10px;
-	}
-
-	.plan-list li {
-		padding: 6px;
 	}
 }
 
@@ -4176,7 +4038,6 @@ body{
 /* Cards / containers */
 .card,
 .stat-card,
-.host-card,
 .login-container,
 .monitor-info,
 .server-item,
@@ -6037,7 +5898,6 @@ textarea.form-control-sm {
 /* Карточки — единое скругление вместо квадратных углов */
 .card,
 .stat-card,
-.host-card,
 .login-container,
 .monitor-info,
 .server-item {

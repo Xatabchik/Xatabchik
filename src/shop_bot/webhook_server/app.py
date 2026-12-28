@@ -5621,7 +5621,7 @@ def create_webhook_app(bot_controller_instance):
         api_token = (get_setting('remnawave_api_token') or '').strip()
         sub_url = (get_setting('remnawave_subscription_url') or '').strip() or None
         if not base_url or not api_token:
-            flash('Сначала заполните настройки Remnawave (URL и API Token) в блоке сверху.', 'warning')
+            flash('Сначала откройте «Remnawave» и укажите URL и API Token.', 'warning')
             return redirect(url_for('settings_page', tab='hosts'))
 
         try:
@@ -5750,18 +5750,24 @@ def create_webhook_app(bot_controller_instance):
         plan_name = (request.form.get('plan_name') or '').strip()
         months = request.form.get('months')
         price = request.form.get('price')
+        kwargs = {}
         try:
-            months_int = int(months)
+            if 'duration_days' in request.form:
+                days = int(request.form['duration_days'])
+                if days < 1 or months is not None:
+                    raise ValueError
+                kwargs['duration_days'] = days
+                months_int = None
+            else:
+                months_int = int(months)
             price_float = float(price)
         except (TypeError, ValueError):
-            flash('Некорректные значения для месяцев или цены.', 'danger')
+            flash('Проверьте срок и цену тарифа.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         if not plan_name:
             flash('Название тарифа не может быть пустым.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
-
-        kwargs = {}
 
         traffic_gb_raw = request.form.get('traffic_limit_gb')
         if traffic_gb_raw is not None:
@@ -5877,9 +5883,9 @@ def create_webhook_app(bot_controller_instance):
                 return redirect(url_for('settings_page', tab='hosts'))
             # Лимит тут не проверяем: он может быть унаследован от хоста или задан на тарифе.
             if create_host_traffic_package(scope_value, size_gb, price, pool='lte'):
-                flash('LTE-пакет хоста добавлен.', 'success')
+                flash('Пакет трафика хоста добавлен.', 'success')
             else:
-                flash('Не удалось добавить LTE-пакет хоста.', 'danger')
+                flash('Не удалось добавить пакет трафика хоста.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         plan_id = scope_value
@@ -5889,8 +5895,10 @@ def create_webhook_app(bot_controller_instance):
                 flash('Сначала задайте LTE-лимит тарифа («LTE пул, ГБ») или LTE-лимит хоста, иначе LTE-пакеты не будут доступны.', 'danger')
                 return redirect(url_for('settings_page', tab='hosts'))
 
-        create_traffic_package(plan_id, size_gb, price, pool=pool)
-        flash('LTE-пакет ГБ добавлен.' if pool == 'lte' else 'Пакет ГБ добавлен.', 'success')
+        if create_traffic_package(plan_id, size_gb, price, pool=pool):
+            flash('Пакет трафика добавлен.', 'success')
+        else:
+            flash('Не удалось добавить пакет трафика.', 'danger')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/update-traffic-package/<int:package_id>', methods=['POST'])

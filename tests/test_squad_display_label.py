@@ -70,9 +70,14 @@ def test_settings_hosts_tariffs_show_squad_label(temp_db, monkeypatch):
         lte_limit_bytes=20 * GB,
     )
 
-    html = _settings_client(monkeypatch, temp_db).get("/settings").get_data(as_text=True)
+    html = _settings_client(monkeypatch, temp_db).get("/settings?tab=hosts").get_data(as_text=True)
     assert "5G Premium 💰" in html
-    assert "💰 5G Premium 20.0 ГБ" in html or "💰 5G Premium 20 ГБ" in html
-    assert "5G Premium пул, ГБ" in html
-    assert "Пакеты докупки ГБ — пул 5G Premium" in html
-    assert "LTE 💰" not in html or "5G Premium 💰" in html
+    host = html.split('data-host="Gamma"', 1)[1].split("</article>", 1)[0]
+    pid = database.get_plans_for_host("Gamma")[0]["plan_id"]
+    card = host.split('data-pane="plans"', 1)[1].split("</section>", 1)[0]
+    editor = host.split(f'data-pane="edit-{pid}"', 1)[1].split("</form>", 1)[0]
+    packages = host.split(f'data-pane="packages-{pid}"', 1)[1]
+    assert "5G Premium</dt><dd>20 ГБ</dd>" in card
+    assert "5G Premium, ГБ" in editor
+    assert "Трафик · 5G Premium" in packages
+    assert "Пакеты докупки · 5G Premium" in host
