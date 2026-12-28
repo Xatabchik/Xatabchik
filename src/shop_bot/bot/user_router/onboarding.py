@@ -170,6 +170,10 @@ def register_onboarding(user_router: Router) -> None:
 
         if not channel_url and (not terms_url or not privacy_url):
             set_terms_agreed(user_id)
+            await message.answer(
+                "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                reply_markup=keyboards.main_reply_keyboard,
+            )
             await show_main_menu(message)
             return
 
@@ -179,6 +183,10 @@ def register_onboarding(user_router: Router) -> None:
 
         if not show_welcome_screen:
             set_terms_agreed(user_id)
+            await message.answer(
+                "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                reply_markup=keyboards.main_reply_keyboard,
+            )
             await show_main_menu(message)
             return
 
@@ -295,6 +303,10 @@ def register_onboarding(user_router: Router) -> None:
                 if not channel_url and (not terms_url or not privacy_url):
                     set_terms_agreed(user_id)
                     # Переходим прямо в главное меню
+                    await message.answer(
+                        "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                        reply_markup=keyboards.main_reply_keyboard,
+                    )
                     await show_main_menu(message)
                 else:
                     # Показываем экран приветствия с согласием
@@ -303,6 +315,10 @@ def register_onboarding(user_router: Router) -> None:
                     
                     if not show_welcome_screen:
                         set_terms_agreed(user_id)
+                        await message.answer(
+                            "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                            reply_markup=keyboards.main_reply_keyboard,
+                        )
                         await show_main_menu(message)
                     else:
                         welcome_parts = ["<b>Добро пожаловать!</b>\n"]
@@ -378,6 +394,10 @@ def register_onboarding(user_router: Router) -> None:
 
                 if not channel_url and (not terms_url or not privacy_url):
                     set_terms_agreed(user_id)
+                    await callback.message.answer(
+                        "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                        reply_markup=keyboards.main_reply_keyboard,
+                    )
                     # Редактируем или отправляем главное меню
                     try:
                         await show_main_menu(callback.message, edit_message=True)
@@ -390,6 +410,10 @@ def register_onboarding(user_router: Router) -> None:
                     
                     if not show_welcome_screen:
                         set_terms_agreed(user_id)
+                        await callback.message.answer(
+                            "Кнопка «🏠 Главное меню» остаётся внизу чата.",
+                            reply_markup=keyboards.main_reply_keyboard,
+                        )
                         try:
                             await show_main_menu(callback.message, edit_message=True)
                         except Exception:

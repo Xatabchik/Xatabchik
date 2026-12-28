@@ -58,7 +58,8 @@ def _ru_days(n: int) -> str:
 
 main_reply_keyboard = ReplyKeyboardMarkup(
     keyboard=[[KeyboardButton(text="🏠 Главное меню")]],
-    resize_keyboard=True
+    resize_keyboard=True,
+    is_persistent=True,
 )
 
 def create_main_menu_keyboard(

@@ -444,6 +444,9 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     assert isinstance(request_keyboard, ReplyKeyboardMarkup)
     assert request_keyboard.keyboard[0][0].request_contact is True
     assert request_keyboard.keyboard[0][0].text == "Отправить мой телефон"
+    assert request_keyboard.keyboard[1][0].text == "🏠 Главное меню"
+    assert request_keyboard.one_time_keyboard is False
+    assert request_keyboard.is_persistent is True
 
     from shop_bot.bot.phone_ui import prompt_phone_request
 
@@ -454,6 +457,7 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     markup = message.answer.await_args.kwargs["reply_markup"]
     assert isinstance(markup, ReplyKeyboardMarkup)
     assert markup.keyboard[0][0].request_contact is True
+    assert markup.keyboard[1][0].text == "🏠 Главное меню"
     temp_db.set_user_phone(88003, "+79001112233")
     message.answer.reset_mock()
     assert asyncio.run(prompt_phone_request(message, 88003)) is False

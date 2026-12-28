@@ -41,10 +41,15 @@ def phone_prompt_text(phone: str = "") -> str:
 
 
 def phone_request_keyboard() -> ReplyKeyboardMarkup:
+    """Кнопка контакта стоит рядом с «Главное меню», чтобы меню не пропадало."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="Отправить мой телефон", request_contact=True)]],
+        keyboard=[
+            [KeyboardButton(text="Отправить мой телефон", request_contact=True)],
+            [KeyboardButton(text="🏠 Главное меню")],
+        ],
         resize_keyboard=True,
-        one_time_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=True,
     )
 
 
@@ -142,7 +147,10 @@ def register_phone(router) -> None:
         except ValueError as exc:
             await callback.message.answer(str(exc))
             return
-        await callback.message.answer("Телефон удалён.")
+        await callback.message.answer(
+            "Телефон удалён.",
+            reply_markup=phone_request_keyboard(),
+        )
         await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.callback_query(F.data.in_({"phone_cancel_profile", "phone_cancel_contest"}))
@@ -189,10 +197,16 @@ def register_phone(router) -> None:
 async def _save_contact(message, state: FSMContext):
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
-        await message.answer("Нужен ваш собственный контакт. Отправьте номер ещё раз.")
+        await message.answer(
+            "Нужен ваш собственный контакт. Отправьте номер ещё раз.",
+            reply_markup=phone_request_keyboard(),
+        )
         return
     if not await asyncio.to_thread(database.get_user, message.from_user.id):
-        await message.answer("Пожалуйста, для начала работы со мной, отправьте команду /start")
+        await message.answer(
+            "Пожалуйста, для начала работы со мной, отправьте команду /start",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
         return
     await _save_phone_message(message, state, contact.phone_number)
 
@@ -201,6 +215,6 @@ async def _save_phone_message(message, state: FSMContext, raw):
     try:
         phone = await asyncio.to_thread(database.set_user_phone, message.from_user.id, raw)
     except ValueError as exc:
-        await message.answer(str(exc))
+        await message.answer(str(exc), reply_markup=phone_request_keyboard())
         return
     await _finish_phone(message, state, phone)
