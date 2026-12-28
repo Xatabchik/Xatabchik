@@ -1,6 +1,8 @@
 from html import escape as html_escape
 from datetime import datetime
 
+from shop_bot.key_numbers import display_key_number
+
 CHOOSE_PLAN_MESSAGE = "Выберите подходящий тариф:"
 CHOOSE_PAYMENT_METHOD_MESSAGE = "Выберите удобный способ оплаты:"
 VPN_INACTIVE_TEXT = "❌ <b>Статус VPN:</b> Неактивен (срок истек)"
@@ -67,6 +69,7 @@ def get_key_info_text(
     tariff = plan_name or "—"
     limit = device_limit if device_limit is not None else "—"
 
+    key_number = display_key_number(key) or key_number
     text_parts = [
         f"<b>🔑 Ваш ключ: #{key_number}</b>\n",
     ]

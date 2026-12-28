@@ -11,6 +11,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from shop_bot.data_manager.remnawave_repository import get_setting
 from shop_bot.data_manager.database import get_button_configs, resolve_plan_lte_limit_bytes
+from shop_bot.key_numbers import display_key_number
 from shop_bot import contests
 
 logger = logging.getLogger(__name__)
@@ -842,15 +843,15 @@ def create_keys_management_keyboard(keys: list[dict], page: int = 0, gift_keys: 
     current_keys = keys[start_idx:end_idx]
 
     if current_keys:
-        for i, key in enumerate(current_keys):
-            num = len(keys) - (start_idx + i)  # oldest key = #1, newest = #N
+        for key in current_keys:
+            num = display_key_number(key)
             kid = key.get('key_id')
             expiry_date = datetime.fromisoformat(key['expiry_date'])
             status_icon = "✅" if expiry_date > datetime.now() else "❌"
 
             user_key_name = key.get('user_key_name')
             if user_key_name:
-                button_text = f"{status_icon} #{kid} {user_key_name}"
+                button_text = f"{status_icon} #{num} {user_key_name}"
             else:
                 host_name = key.get('host_name', 'Неизвестный хост')
                 button_text = f"{status_icon} Ключ #{num} ({host_name}) (до {expiry_date.strftime('%d.%m.%Y')})"
@@ -900,7 +901,7 @@ def create_sent_gifts_keyboard(gift_keys: list[dict], page: int = 0) -> InlineKe
                 button_text = f"{status_icon} 🎁 {user_key_name}"
             else:
                 host_name = key.get('host_name', '...')
-                button_text = f"{status_icon} 🎁 Подарок #{kid} ({host_name})"
+                button_text = f"{status_icon} 🎁 Подарок #{display_key_number(key)} ({host_name})"
             builder.button(text=button_text, callback_data=f"show_key_{kid}")
     else:
         builder.button(text="Нет отправленных подарков", callback_data="noop")
@@ -1696,15 +1697,15 @@ def create_search_keys_results_keyboard(keys: list, page: int = 0) -> InlineKeyb
     current_keys = keys[start_idx:end_idx]
 
     if current_keys:
-        for i, key in enumerate(current_keys):
-            num = start_idx + i + 1
+        for key in current_keys:
+            num = display_key_number(key)
             expiry_date = datetime.fromisoformat(key['expiry_date'])
             status_icon = "✅" if expiry_date > datetime.now() else "❌"
             
             # Если есть пользовательское название, показываем его
             user_key_name = key.get('user_key_name')
             if user_key_name:
-                button_text = f"{status_icon} #{key['key_id']} {user_key_name}"
+                button_text = f"{status_icon} #{num} {user_key_name}"
             else:
                 # Иначе показываем полную информацию как раньше
                 host_name = key.get('host_name', 'Неизвестный хост')
@@ -1789,9 +1790,9 @@ def create_gifts_management_keyboard(gifts: list, page: int = 0) -> InlineKeyboa
     current_gifts = gifts[start_idx:end_idx]
 
     if current_gifts:
-        for i, gift in enumerate(current_gifts):
-            num = start_idx + i + 1
+        for gift in current_gifts:
             gift_id = gift.get('gift_id')
+            num = display_key_number(gift) or gift_id
             host_name = gift.get('host_name', 'Неизвестный хост')
             is_activated = gift.get('is_activated', False)
             status_icon = "✅" if is_activated else "⏳"
