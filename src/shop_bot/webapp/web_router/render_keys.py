@@ -8,6 +8,7 @@
 import asyncio
 from typing import Any
 import html as html_lib
+from shop_bot.data_manager import device_quota
 from shop_bot.data_manager.remnawave_repository import get_setting, get_msk_time
 from datetime import datetime, timedelta
 import json
@@ -339,6 +340,9 @@ async def _enrich_keys_live(keys: list[dict]) -> None:
     targets = [k for k in (keys or []) if isinstance(k, dict) and k.get("key_id") is not None]
     if not targets:
         return
+    # Один и тот же словарь рендерится в списках ключей, продления и настройки.
+    for k in targets:
+        k["_device_quota"] = device_quota.card(k)
     try:
         details_results = await remnawave_api.gather_limited(
             [remnawave_api.get_key_details_from_host(k) for k in targets]
@@ -356,6 +360,8 @@ async def _enrich_keys_live(keys: list[dict]) -> None:
 
             if user.get("trafficLimitBytes") is not None:
                 k["limit_bytes"] = user.get("trafficLimitBytes")
+            if user.get("hwidDeviceLimit") is not None:
+                k["hwidDeviceLimit"] = user["hwidDeviceLimit"]
             if not k.get("email") and not k.get("key_email"):
                 api_email = user.get("username") or user.get("email") or ""
                 if api_email:
@@ -374,6 +380,8 @@ async def _enrich_keys_live(keys: list[dict]) -> None:
         for k, sub_res in zip(targets, sub_results):
             found_traffic = None
             if not isinstance(sub_res, Exception) and isinstance(sub_res, dict):
+                if sub_res.get("hwidDeviceLimit") is not None:
+                    k["hwidDeviceLimit"] = sub_res["hwidDeviceLimit"]
                 for name in ("usedTrafficBytes", "trafficUsedBytes", "traffic_used_bytes",
                              "usedBytes", "trafficUsed", "traffic", "used_traffic"):
                     val = sub_res.get(name)
@@ -468,23 +476,30 @@ def _process_key_data(key: dict) -> dict:
         except (ValueError, TypeError):
             traffic_str = "∞"
     
-    hwid_limit = key.get('limit_ips')
+    quota = key.get("_device_quota") or device_quota.card(key)
+    hwid_limit = quota["total"] or key.get("limit_ips")
+    show_device_topup = bool(quota["packages"])
+    if key.get("hwidDeviceLimit") is not None:
+        try:
+            hwid_limit = int(key["hwidDeviceLimit"])
+            show_device_topup = show_device_topup and hwid_limit == quota["total"]
+        except (TypeError, ValueError):
+            show_device_topup = False
     hwid_usage = key.get('used_ips')
     if hwid_usage is None:
         hwid_usage = "—"
     
-    limit_display = "∞"
-    if hwid_limit is not None:
-        try:
-            limit_val = int(hwid_limit)
-            if limit_val > 0 and limit_val < 99:
-                 limit_display = str(limit_val)
-            else:
-                 limit_display = "∞"
-        except (ValueError, TypeError):
-            limit_display = "∞"
+    try:
+        limit_val = int(hwid_limit or 0)
+    except (ValueError, TypeError):
+        limit_val = 0
+    limit_display = str(limit_val) if limit_val > 0 else "∞"
 
     hwid_str = f"{hwid_usage} / {limit_display}"
+    device_extra_info = ""
+    if quota["extra"]:
+        term = " · Ближайшее окончание: " if quota.get("multiple_expiries") else " до "
+        device_extra_info = f"По тарифу: {quota['base']} · Докуплено: +{quota['extra']}{term}{quota['until']}"
     
     # Safety: Created Date String
     created_date_str = created_dt.strftime("%d.%m.%Y")
@@ -519,6 +534,8 @@ def _process_key_data(key: dict) -> dict:
             f" (сброс {reset_txt})" if (reset_txt := format_next_traffic_reset_display(key.get("next_traffic_reset_at"))) else ""
         ), 
         "hwid_info": hwid_str,
+        "device_extra_info": device_extra_info,
+        "show_device_topup": show_device_topup,
         "status_text": status_text,
         "status_color": status_color,
         "status_bg": status_bg,
@@ -744,6 +761,26 @@ def _personal_action_html(key: dict, personal_key_id: int | None) -> str:
                      </button>'''
 
 
+def _device_limit_html(data: dict) -> str:
+    kid = int(data["key_id"])
+    return f'''
+        <div class="flex flex-wrap items-center gap-1.5 pt-1 opacity-90">
+            <span class="text-gray-400">📱 Устройства:</span>
+            <span class="text-gray-300 font-mono whitespace-nowrap" data-key-hwid="{kid}">{_esc_text(data['hwid_info'])}</span>
+        </div>
+        <div data-key-device-extra="{kid}" class="text-gray-300{' hidden' if not data['device_extra_info'] else ''}">{_esc_text(data['device_extra_info'])}</div>'''
+
+
+def _device_topup_button_html(data: dict) -> str:
+    if not data["show_device_topup"]:
+        return ""
+    return f'''<button type="button" data-key-action="device-topup" data-key-id="{int(data['key_id'])}"
+        class="w-full bg-primary/10 border border-primary/20 text-primary py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider hover:bg-primary/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1 mt-1">
+        <span class="material-symbols-rounded text-sm">devices</span>
+        <span>Докупить устройства</span>
+    </button>'''
+
+
 def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str = "", personal_key_id: int | None = None) -> str:
     """Render the full key-card block (used for regular keys and, with an extra
     badge/CTA, for not-yet-activated gift keys so both share the same UI)."""
@@ -804,17 +841,11 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
                         </div>
                         
                         <!-- Row 2: Limits -->
-                        <div class="flex justify-between items-center opacity-90">
-                            <div class="flex items-center gap-1.5">
-                                <span class="text-gray-500 whitespace-nowrap">🛰 Лимит:</span>
-                                <span class="text-gray-300 font-mono whitespace-nowrap">{data['traffic_info']}</span>
-                            </div>
-                            <div class="w-px h-3 bg-white/10 mx-1"></div>
-                            <div class="flex items-center gap-1.5">
-                                <span class="text-gray-500 whitespace-nowrap">📱 Лимит:</span>
-                                <span class="text-gray-300 font-mono whitespace-nowrap" data-key-hwid="{kid}">{data['hwid_info']}</span>
-                            </div>
+                        <div class="flex items-center gap-1.5 opacity-90">
+                            <span class="text-gray-500 whitespace-nowrap">🛰 Лимит:</span>
+                            <span class="text-gray-300 font-mono">{data['traffic_info']}</span>
                         </div>
+                        {_device_limit_html(data)}
                         {f'''<div class="flex items-center gap-1.5 pt-1 opacity-90">
                             <span class="text-amber-400/80 whitespace-nowrap">💰 {_esc_text(data.get("lte_label") or "LTE")}:</span>
                             <span class="text-gray-300 font-mono whitespace-nowrap">{data["lte_info"]}</span>
@@ -877,6 +908,7 @@ def _get_key_card_html(key: dict, badge_html: str = "", extra_content_html: str 
                              <span class="auto-renew-label">{'Авто: ВКЛ' if data['auto_renew'] else 'Авто: ВЫКЛ'}</span>
                          </button>
                      </div>
+                     {_device_topup_button_html(data)}
                      {f'''<button type="button" data-key-action="lte-topup" data-key-id="{kid}"
                         class="w-full bg-amber-500/10 border border-amber-500/20 text-amber-300 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider hover:bg-amber-500/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1 mt-1">
                          <span class="material-symbols-rounded text-sm">bolt</span>
@@ -1014,6 +1046,10 @@ def _get_setup_keys_html(keys: list) -> str:
                          <span class="material-symbols-rounded text-sm">bolt</span>
                          <span>Открыть инструкцию</span>
                      </button>
+                     <div class="flex flex-col gap-1 text-[10px]">
+                         {_device_limit_html(data)}
+                     </div>
+                     {_device_topup_button_html(data)}
                      
                      <div class="grid grid-cols-3 gap-2 mt-1">
                          <button type="button" data-key-action="devices" data-key-id="{kid}" data-host="{host_name}"

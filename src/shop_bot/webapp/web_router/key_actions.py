@@ -254,6 +254,8 @@ async def api_keys_live_state(req: KeysLiveStateRequest, request: Request):
                 "key_id": int(k["key_id"]),
                 "auto_renew": bool(data["auto_renew"]),
                 "hwid_info": data["hwid_info"],
+                "device_extra_info": data["device_extra_info"],
+                "show_device_topup": data["show_device_topup"],
             })
         return {"ok": True, "keys": states}
     except Exception as e:

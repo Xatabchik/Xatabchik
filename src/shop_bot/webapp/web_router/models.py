@@ -115,13 +115,25 @@ class CreateTopUpPaymentRequest(BaseModel):
     init_data: str | None = None
 
 
-class CreateLteTopUpPaymentRequest(BaseModel):
+class _PackagePaymentRequest(BaseModel):
     payment_method: str
     key_id: int
     package_id: int
     token: str | None = None
     user_id: int | None = None  # ignored; identity from token only
     init_data: str | None = None
+
+
+class CreateLteTopUpPaymentRequest(_PackagePaymentRequest):
+    pass
+
+
+class CreateDeviceTopUpPaymentRequest(_PackagePaymentRequest):
+    # Условия из окна подтверждения — только для сверки с новой ценой сервера.
+    price: float
+    devices: int
+    until: str
+    expires_at: int
 
 
 class ApplyPromoRequest(BaseModel):
@@ -251,6 +263,7 @@ __all__ = [
     "CreatePaymentRequest",
     "CreateTopUpPaymentRequest",
     "CreateLteTopUpPaymentRequest",
+    "CreateDeviceTopUpPaymentRequest",
     "ApplyPromoRequest",
     "RenameKeyRequest",
     "PersonalKeyRequest",
