@@ -106,7 +106,8 @@ async def api_referral_invitees(request: Request):
 async def api_referral_history(request: Request):
     return await _referral_page(
         request, fetch=tiers.history,
-        fields=("amount", "base_amount", "percentage", "level_name", "created_at", "kind"),
+        fields=("amount", "base_amount", "percentage", "level_name", "created_at", "kind",
+                "title", "status", "status_label", "request_id", "processed_at"),
     )
 
 

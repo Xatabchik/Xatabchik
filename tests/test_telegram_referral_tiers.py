@@ -101,17 +101,18 @@ def test_paginated_details_and_ranking_do_not_disclose_user_data(send, temp_db, 
     second = send("referral_invitees:2")
     assert "№ 1 ·" in second.text and "referral_invitees:1" in _actions(second.reply_markup)
     assert "referral_invitees:3" not in _actions(second.reply_markup)
-    assert "Начислений пока нет" in send("referral_history:1").text
+    assert "Операций пока нет" in send("referral_history:1").text
 
     def history(uid, page, limit):
         assert (uid, page, limit) == (UID, 2, 10)
         item = dict(private, created_at="2026-01-01 18:00:00", kind="topup", amount=15,
+                    title="Пополнение баланса рефералом", status_label="Выполнено", processed_at=None,
                     base_amount=100, percentage=15, level_name="A&B")
         return dict(page=2, has_more=True, items=[item, dict(item, percentage=None, base_amount=None, level_name=None)])
 
     monkeypatch.setattr(tiers, "history", history)
     details = send("referral_history:2")
-    assert "Пополнение баланса · 100.00 ₽ · 15% · A&amp;B" in details.text
+    assert "Пополнение баланса рефералом · 100.00 ₽ · 15% · A&amp;B" in details.text
     assert "21:00 МСК" in details.text and "None" not in details.text
     assert {"referral_history:1", "referral_history:3"} <= set(_actions(details.reply_markup))
     monkeypatch.setattr(tiers, "ranking", lambda uid: dict(
@@ -123,6 +124,27 @@ def test_paginated_details_and_ranking_do_not_disclose_user_data(send, temp_db, 
         assert all(str(value) not in screen.text for value in [UID, *private.values()])
         assert "show_referral_program" in _actions(screen.reply_markup)
     assert send("referral_history:1", group=True).show_alert
+
+
+def test_history_shows_confirmed_payout_and_transfer(send, temp_db):
+    temp_db.update_setting("referral_mode", "tiered")
+    temp_db.update_setting("referral_withdraw_enabled", "true")
+    temp_db.update_setting("referral_withdraw_sbp_enabled", "true")
+    temp_db.update_setting("minimum_withdrawal", "100")
+    assert temp_db.adjust_user_referral_balance(UID, 150)
+    ok, msg, method = temp_db.add_referral_payout_method(UID, "sbp", "+79001234567", bank_name="Сбер")
+    assert ok, msg
+    ok, msg, wid = temp_db.create_referral_withdrawal_request(UID, 100, method)
+    assert ok, msg
+    assert temp_db.update_referral_withdrawal_request_status(wid, "paid")[0]
+    send("referral_transfer_start")
+    assert "Переведено" in send(text="25").text
+    text = send("referral_history:1").text
+    assert "История операций" in text and "Начисление администратором" in text
+    assert "Перевод на основной баланс" in text and "-25.00 ₽" in text
+    assert f"Вывод · СБП · №{wid}" in text and "Выплачено" in text
+    assert text.count("-100.00 ₽") == 1 and "79001234567" not in text
+    assert "Запросы на вывод" in send("referral_withdraw_requests").text
 
 
 def test_disabled_program_keeps_only_earned_funds_access(send, temp_db):

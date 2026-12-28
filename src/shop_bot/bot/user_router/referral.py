@@ -97,19 +97,20 @@ def _tier_status(info: dict) -> list[str]:
 
 
 def _history_entry(item: dict) -> str:
-    kind = {"purchase": "Покупка", "start": "Регистрация", "topup": "Пополнение баланса"}.get(
-        item["kind"], "Бонус"
-    )
-    details = [kind]
+    details = [html_escape(item["title"])]
     if item["base_amount"] is not None:
         details.append(f"{item['base_amount']:.2f} ₽")
     if item["percentage"] is not None:
         details.append(f"{item['percentage']:g}%")
     if item["level_name"]:
         details.append(html_escape(item["level_name"]))
+    status = html_escape(item["status_label"])
+    if item["processed_at"]:
+        status += f" · {_date_msk(item['processed_at'])}"
+    sign = "🟢" if item["amount"] > 0 else "🔴"
     return (
-        f"{_date_msk(item['created_at'])} · <b>{item['amount']:+.2f} ₽</b>\n"
-        + " · ".join(details)
+        f"{sign} <b>{item['amount']:+.2f} ₽</b> · {_date_msk(item['created_at'])}\n"
+        + " · ".join(details) + f"\n{status}"
     )
 
 
@@ -205,7 +206,7 @@ def register_referral(user_router: Router) -> None:
         if tiered:
             builder.button(text="📈 Уровни и условия", callback_data="referral_levels:1")
             builder.button(text="👥 Мои приглашённые", callback_data="referral_invitees:1")
-            builder.button(text="🧮 История начислений", callback_data="referral_history:1")
+            builder.button(text="🧮 История операций", callback_data="referral_history:1")
         builder.button(text="🏆 Рейтинг", callback_data="show_referral_top")
         builder.button(text="🔄 Перевести на баланс", callback_data="referral_transfer_start")
         if can_withdraw_now:
@@ -269,10 +270,10 @@ def register_referral(user_router: Router) -> None:
                 lines.append("Приглашённых пока нет.")
         else:
             data = await to_thread(tiers.history, user_id, page=int(page), limit=_PAGE_SIZE)
-            lines = [f"🧮 <b>История начислений · стр. {data['page']}</b>"]
+            lines = [f"🧮 <b>История операций · стр. {data['page']}</b>"]
             lines.extend("\n" + _history_entry(item) for item in data["items"])
             if not data["items"]:
-                lines.append("\nНачислений пока нет.")
+                lines.append("\nОпераций пока нет.")
         await callback.message.edit_text(
             "\n".join(lines), reply_markup=_page_keyboard(section, data["page"], data["has_more"])
         )
@@ -386,9 +387,9 @@ def register_referral(user_router: Router) -> None:
                 label = _REF_METHOD_LABELS.get(r.get("method_type"), r.get("method_type"))
                 masked = _ref_mask(r)
                 extra = f" ({r.get('bank_name')})" if r.get("bank_name") else ""
-                created = r.get("created_at") or ""
+                created = _date_msk(r.get("created_at"))
                 lines.append(
-                    f"• <b>{amount:.2f} ₽</b> — {label}{extra} •{masked}\n"
+                    f"• №{r['id']} · <b>{amount:.2f} ₽</b> — {label}{html_escape(extra)} •{masked}\n"
                     f"  Статус: {status}\n"
                     f"  Дата: {created}"
                 )

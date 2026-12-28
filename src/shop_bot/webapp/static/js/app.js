@@ -3793,19 +3793,22 @@ function _referralListRow(item, invitees) {
         details.appendChild(_payoutDom('div', 'text-gray-400', `Регистрация: ${_referralDate(item.registered_at)}`));
         row.appendChild(_payoutDom('span', item.active ? 'text-primary' : 'text-gray-400', item.active ? 'Активен' : 'Неактивен'));
     } else {
-        const reason = { purchase: 'Покупка', start: 'Регистрация', topup: 'Пополнение' }[item.kind] || 'Бонус';
         const parts = [];
         if (item.percentage != null) parts.push(Number(item.percentage).toLocaleString('ru-RU') + '%');
         if (item.base_amount != null) parts.push('от ' + _referralMoney(item.base_amount));
-        details.appendChild(_payoutDom('div', 'font-bold text-white', [reason, item.level_name, parts.join(' ')].filter(Boolean).join(' · ')));
+        details.appendChild(_payoutDom('div', 'font-bold text-white', [item.title, item.level_name, parts.join(' ')].filter(Boolean).join(' · ')));
         details.appendChild(_payoutDom('div', 'text-gray-400', _referralDate(item.created_at, true)));
-        row.appendChild(_payoutDom('span', 'font-bold text-primary', _referralMoney(item.amount)));
+        const status = item.status_label + (item.processed_at ? ' · ' + _referralDate(item.processed_at, true) : '');
+        details.appendChild(_payoutDom('div', 'text-gray-300', status));
+        const credit = item.amount > 0;
+        const amount = (credit ? '+' : '−') + _referralMoney(Math.abs(item.amount));
+        row.appendChild(_payoutDom('span', 'font-bold ' + (credit ? 'text-primary' : 'text-red-400'), amount));
     }
     return row;
 }
 
 function _openReferralList(invitees, total) {
-    const modal = _openReferralActionModal(invitees ? 'Приглашённые' : 'История начислений');
+    const modal = _openReferralActionModal(invitees ? 'Приглашённые' : 'История операций');
     if (!modal) return;
     // Рисуем только внутри своего контейнера: запоздавший ответ не заменит другое окно.
     const list = _payoutDom('div', 'ref-list flex flex-col gap-2 text-[11px]');
@@ -3825,7 +3828,7 @@ function _openReferralList(invitees, total) {
             const data = await _referralData(endpoint, page);
             list.replaceChildren(...data.items.map(item => _referralListRow(item, invitees)));
             if (!data.items.length) {
-                list.appendChild(_payoutDom('div', 'text-center text-gray-400 py-3', invitees ? 'Пока нет приглашённых' : 'Начислений пока нет'));
+                list.appendChild(_payoutDom('div', 'text-center text-gray-400 py-3', invitees ? 'Пока нет приглашённых' : 'Операций пока нет'));
             }
             if (page > 1 || data.has_more) {
                 const nav = _payoutDom('div', 'flex items-center justify-between gap-2');
@@ -3900,7 +3903,7 @@ async function loadReferralInfo() {
         if (tiered) {
             const actions = _payoutDom('div', 'ref-actions');
             actions.append(_referralButton('Приглашённые', () => _openReferralList(true, d.total_count), 'group'),
-                _referralButton('Начисления', () => _openReferralList(false), 'receipt_long'));
+                _referralButton('История операций', () => _openReferralList(false), 'receipt_long'));
             card.appendChild(actions);
             content.replaceChildren(_referralLevelCard(d), card);
         } else {

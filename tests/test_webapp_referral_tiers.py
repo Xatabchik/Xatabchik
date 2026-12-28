@@ -58,7 +58,8 @@ def test_referral_summary_and_scoped_pages(app_client, temp_db, partner):
     assert not {"revision", "notifications", "grace_days"}.intersection(info)
     for path, keys, field, expected in [
         (INVITEES, {"number", "active", "registered_at"}, "number", [2, 1]),
-        (HISTORY, {"amount", "base_amount", "percentage", "level_name", "created_at", "kind"}, "amount", [13, 11]),
+        (HISTORY, {"amount", "base_amount", "percentage", "level_name", "created_at", "kind",
+                   "title", "status", "status_label", "request_id", "processed_at"}, "amount", [13, 11]),
     ]:
         for page, value in enumerate(expected, 1):
             response = app_client.post(path, json={"user_id": 89101, "page": page, "limit": 1})
@@ -71,6 +72,19 @@ def test_referral_summary_and_scoped_pages(app_client, temp_db, partner):
                 assert item["active"] is False
             assert "private-" not in response.text and "89103" not in response.text
         assert app_client.post(path, json={"page": 3, "limit": 1}).json()["items"] == []
+
+
+def test_history_only_shows_own_payout_without_requisites(app_client, temp_db, partner):
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("""INSERT INTO referral_withdrawal_requests
+            (id,user_id,amount,method_type,requisite_value,bank_name,status,processed_at)
+            VALUES (?,?,?,'sbp','private-phone','private-bank','paid',CURRENT_TIMESTAMP)""",
+            [(8, 89100, 100), (9, 89101, 500)])
+    resp = app_client.post(HISTORY, json={"token": partner, "user_id": 89101})
+    item, = resp.json()["items"]
+    assert item["amount"] == -100 and item["title"] == "Вывод · СБП · №8"
+    assert item["status"] == "paid" and item["processed_at"]
+    assert "private-" not in resp.text and "89101" not in resp.text
 
 
 def test_referral_list_bounds(app_client, partner):
@@ -144,7 +158,10 @@ const fetch = async (url, opts) => {
     const data = url.endsWith('referral-info') ? info : {
         ok: true, has_more: calls.at(-1)[1].page === 1,
         items: url.endsWith('invitees') ? [{ number: 1, active: true, registered_at: '2026-10-01 12:00:00' }]
-            : [{ kind: 'topup', amount: 10, level_name: '<unsafe>', percentage: 10, base_amount: 100 }]
+            : [{ kind: 'topup', title: 'Пополнение баланса рефералом', amount: 10, level_name: '<unsafe>',
+                 status_label: 'Выполнено', percentage: 10, base_amount: 100 },
+               { kind: 'withdrawal', title: 'Вывод · СБП · №8', amount: -100, status_label: 'Выплачено',
+                 created_at: '2026-12-28 17:07:57', processed_at: '2026-12-28 17:09:00' }]
     };
     return { json: async () => data };
 };
@@ -170,9 +187,10 @@ eval(slice('function _payoutDom(', 'function _payoutMethodLabel(')
     assert.deepEqual(calls.at(-1), ['/api/referral/invitees', {page: 1, init_data: 'signed-data'}]);
     all(modal).find(n => n.keydown).keydown({key: 'Escape'});
     assert.equal(closed, true);
-    await button(content, 'Начисления').click();
+    await button(content, 'История операций').click();
     assert.deepEqual(calls.at(-1), ['/api/referral/history', {page: 1, init_data: 'signed-data'}]);
     assert.match(text(modal), /Пополнение.*<unsafe>.*10% от 100 ₽/);
+    assert.match(text(modal), /\+10 ₽.*Вывод · СБП · №8.*20:07 МСК.*Выплачено.*20:09 МСК.*−100 ₽/);
     info.enabled = false;
     await loadReferralInfo();
     assert.match(text(content), /42,5 ₽.*приостановлены/);
