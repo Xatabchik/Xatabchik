@@ -1592,6 +1592,12 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "broadcast_campaigns", "filter_hosts", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "filter_plans", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "no_repeat", "INTEGER DEFAULT 0")
+    _ensure_table_column(cursor, "broadcast_campaigns", "target_mode", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "plan_ids", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_min_rub", "REAL")
+    _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
+    _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
+    _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
 
 
 def _ensure_key_write_tables(cursor: sqlite3.Cursor) -> None:

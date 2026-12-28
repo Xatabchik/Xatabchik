@@ -139,6 +139,7 @@ from shop_bot.data_manager.database import (
     update_broadcast_campaign, toggle_broadcast_campaign, delete_broadcast_campaign,
     get_pending_broadcast_recipients, record_broadcast_sends, mark_broadcast_run,
     get_broadcast_stats, broadcast_audience_label, normalize_broadcast_targeting,
+    broadcast_campaign_finished,
 )
 from shop_bot.data_manager.database import (
     list_referral_payout_methods, list_referral_withdrawal_requests,
@@ -1886,6 +1887,9 @@ def create_webhook_app(bot_controller_instance):
         c = get_broadcast_campaign(campaign_id)
         if not c:
             flash('Рассылка не найдена.', 'danger')
+            return redirect(url_for('analytics_broadcasts_page'))
+        if broadcast_campaign_finished(c):
+            flash('Эта разовая рассылка уже завершена и повторно не отправляется.', 'warning')
             return redirect(url_for('analytics_broadcasts_page'))
         interval_hours = int(c.get('interval_hours') or 72)
         recipients = get_pending_broadcast_recipients(campaign_id, interval_hours)

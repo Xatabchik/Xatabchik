@@ -1756,7 +1756,7 @@ async def check_broadcast_campaigns(bot: Bot):
     campaigns = rw_repo.get_broadcast_campaigns()
     now = datetime.now()
     for c in campaigns:
-        if not c.get("is_active"):
+        if not c.get("is_active") or rw_repo.broadcast_campaign_finished(c):
             continue
         interval_hours = int(c.get("interval_hours") or 72)
         last_run_raw = c.get("last_run_at")

@@ -16,6 +16,7 @@ __all__ = (
     "delete_broadcast_campaign",
     "get_inactive_subscribers",
     "list_broadcast_audience",
+    "broadcast_campaign_finished",
     "broadcast_audience_label",
     "normalize_broadcast_targeting",
     "record_broadcast_sends",
@@ -76,6 +77,12 @@ def _ensure_broadcast_targeting_columns(cursor) -> None:
         "filter_hosts": "TEXT",
         "filter_plans": "TEXT",
         "no_repeat": "INTEGER DEFAULT 0",
+        "target_mode": "TEXT",
+        "plan_ids": "TEXT",
+        "spend_min_rub": "REAL",
+        "spend_max_rub": "REAL",
+        "schedule_mode": "TEXT",
+        "status": "TEXT",
     }
     for column, definition in additions.items():
         if column not in columns:
@@ -336,17 +343,37 @@ def get_inactive_subscribers() -> list[int]:
         return []
 
 
+def broadcast_campaign_finished(campaign: dict | None) -> bool:
+    """Разовая кампания со старой схемы больше не отправляется после завершения."""
+    campaign = campaign or {}
+    return (
+        str(campaign.get("schedule_mode") or "").strip() == "once"
+        and str(campaign.get("status") or "").strip() == "completed"
+    )
+
+
 def list_broadcast_audience(campaign: dict) -> list[int]:
     """Пользователи, которым можно отправить кампанию с её условиями."""
     campaign = campaign or {}
+    if broadcast_campaign_finished(campaign):
+        return []
     segment = str(campaign.get("target_segment") or "inactive").strip()
+    target_mode = str(campaign.get("target_mode") or "").strip()
     compare = str(campaign.get("spend_compare") or "").strip()
     hosts = set(_json_text_list(campaign.get("filter_hosts")))
     plans = set(_json_int_list(campaign.get("filter_plans")))
+    if not plans:
+        plans = set(_json_int_list(campaign.get("plan_ids")))
     try:
         amount = float(campaign.get("spend_amount"))
     except (TypeError, ValueError):
         amount = None
+    spend_min = campaign.get("spend_min_rub")
+    spend_max = campaign.get("spend_max_rub")
+    if target_mode == "all":
+        segment = "all"
+    elif target_mode == "filtered" and segment not in {"all", "inactive"}:
+        segment = "all"
     try:
         with sqlite3.connect(DB_FILE) as conn:
             conn.row_factory = sqlite3.Row
@@ -373,6 +400,13 @@ def list_broadcast_audience(campaign: dict) -> list[int]:
             elif compare == "lt" and amount is not None:
                 sql += " AND COALESCE(u.total_spent, 0) < ?"
                 params.append(amount)
+            elif not compare:
+                if spend_min is not None:
+                    sql += " AND COALESCE(u.total_spent, 0) >= ?"
+                    params.append(float(spend_min))
+                if spend_max is not None:
+                    sql += " AND COALESCE(u.total_spent, 0) <= ?"
+                    params.append(float(spend_max))
             cursor.execute(sql, params)
             users = [dict(row) for row in cursor.fetchall()]
             if not hosts and not plans:

@@ -110,6 +110,24 @@ def test_broadcast_audience_filters(temp_db):
     assert 31003 not in inactive_ids
 
 
+def test_completed_once_campaign_is_not_sent_again(temp_db):
+    from shop_bot.data_manager import database
+
+    insert_user(database.DB_FILE, telegram_id=32001, username="once_user")
+    campaign_id = database.create_broadcast_campaign("once", "<b>hi</b>", 72, "all")
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute(
+            """UPDATE broadcast_campaigns
+               SET schedule_mode='once', status='completed', target_mode='all', target_segment='none'
+               WHERE id=?""",
+            (campaign_id,),
+        )
+        conn.commit()
+    campaign = database.get_broadcast_campaign(campaign_id)
+    assert database.broadcast_campaign_finished(campaign) is True
+    assert database.get_pending_broadcast_recipients(campaign_id, 72) == []
+
+
 def test_admin_broadcast_form_shows_targeting(temp_db):
     from shop_bot.webhook_server.app import create_webhook_app
     from unittest.mock import Mock
