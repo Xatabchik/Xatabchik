@@ -28,12 +28,143 @@ from shop_bot.config import (
     get_purchase_success_text,
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
-from shop_bot.data_manager import database
+from shop_bot.data_manager import database, device_quota
 from shop_bot.key_numbers import display_key_number
 from shop_bot.modules import remnawave_api
 from shop_bot.data_manager.database import delete_key_by_id
 
-__all__: list[str] = []
+__all__ = ["_build_key_card"]
+
+
+async def _build_key_card(key_data: dict, details: dict) -> dict:
+    """Общая карточка при открытии ключа и после изменений."""
+    key_id = key_data["key_id"]
+    connection_string = details['connection_string']
+
+    user_payload = details.get('user')
+    devices_connected = await _get_connected_devices_count(key_data, user_payload)
+    devices_list = await _get_devices_list(key_data, user_payload)
+    plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
+    quota = device_quota.card(key_data)
+    panel_limit = user_payload.get("hwidDeviceLimit") if isinstance(user_payload, dict) else None
+    if panel_limit is not None:
+        try:
+            panel_limit = int(panel_limit)
+        except (TypeError, ValueError):
+            panel_limit = None
+    if quota["total"] > 0:
+        device_limit = quota["total"]
+        plan_group = f"{quota['base']} по тарифу"
+        if quota["extra"]:
+            plan_group += f" +{quota['extra']} оплачено дополнительно"
+            if quota["until"]:
+                label = " · ближайшее окончание" if quota.get("multiple_expiries") else " до"
+                plan_group += f"{label} {html_escape(quota['until'])}"
+    elif panel_limit == 0:
+        plan_group = "Без ограничения числа устройств"
+
+    # Фактический лимит берём с панели. Не продаём места, пока он расходится с расчётом.
+    if panel_limit is not None and panel_limit >= 0:
+        device_limit = panel_limit or "∞"
+    show_device_topup = bool(quota["packages"]) and panel_limit in (None, quota["total"])
+
+    # Получаем информацию о подарке, если это подарок
+    gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
+    domain = (get_setting("domain") or "").strip()
+
+    # Определяем, доступна ли докупка ГБ (тариф ключа имеет ограничение трафика)
+    show_traffic_topup = False
+    plan_traffic_limit_bytes = 0
+    plan_lte_limit_bytes = 0
+    plan_main_reset_price = 0.0
+    plan_for_key = None
+    try:
+        plan_id_for_key = _resolve_plan_id_for_key(key_data)
+        if plan_id_for_key:
+            plan_for_key = get_plan_by_id(plan_id_for_key)
+            if plan_for_key:
+                plan_traffic_limit_bytes = int(plan_for_key.get('traffic_limit_bytes') or 0)
+                plan_lte_limit_bytes = database.resolve_plan_lte_limit_bytes(plan_for_key)
+                plan_main_reset_price = float(plan_for_key.get('main_reset_price_rub') or 0)
+                if plan_traffic_limit_bytes > 0:
+                    show_traffic_topup = True
+    except Exception:
+        show_traffic_topup = False
+
+    # Объём использованного трафика и дата ближайшего ежемесячного сброса
+    # (если тариф лимитирован по ГБ и/или LTE).
+    traffic_info_text = None
+    next_reset_display = database.format_next_traffic_reset_display(
+        key_data.get('next_traffic_reset_at')
+    )
+    try:
+        if plan_traffic_limit_bytes > 0:
+            used_bytes = _extract_traffic_used_bytes(user_payload)
+            boost_bytes = int(key_data.get('traffic_boost_bytes') or 0)
+            total_limit_bytes = plan_traffic_limit_bytes + boost_bytes
+            used_gb_txt = _format_bytes_gb(used_bytes)
+            total_gb_txt = _format_bytes_gb(total_limit_bytes)
+            traffic_info_text = f"♾ Основной: {used_gb_txt} ГБ / {total_gb_txt} ГБ"
+            if next_reset_display:
+                traffic_info_text += f" (сброс {next_reset_display})"
+    except Exception:
+        traffic_info_text = None
+
+    # Показываем блок LTE-пула (💰 premium-ноды), если у тарифа есть отдельный LTE-лимит
+    # И у хоста ключа реально настроен активный сквад класса 'lte' (host_squads).
+    show_lte_topup = False
+    lte_display_label = "LTE"
+    # Сброс основного трафика доступен только тарифам с лимитом основного трафика и заданной ценой
+    show_main_reset = show_traffic_topup and plan_main_reset_price > 0
+    try:
+        host_name_for_lte = key_data.get('host_name')
+        if database.should_account_lte_traffic(plan_for_key, host_name_for_lte):
+            lte_squad_cfg = database.get_squad_by_class(host_name_for_lte, 'lte')
+            show_lte_topup = True
+            lte_display_label = database.squad_display_label(lte_squad_cfg)
+            # LTE-пул принадлежит КЛЮЧУ: докупка на одном ключе не расходуется
+            # на других ключах того же пользователя.
+            lte_state = database.get_key_lte_state(key_id)
+            lte_used = int(lte_state.get('lte_used_bytes') or 0)
+            # Та же формула, что энфорсит планировщик (лимит тарифа + докупленный
+            # буст) — раньше показанный лимит и проверяемый расходились.
+            lte_total = database.resolve_lte_limit_bytes(lte_state, plan_lte_limit_bytes)
+            lte_used_txt = _format_bytes_gb(lte_used)
+            lte_total_txt = _format_bytes_gb(lte_total)
+            # Названия хостов/нод в карточке ключа не показываем: пользователю
+            # достаточно суммарного LTE-лимита, а разбивка по нодам доступна
+            # администратору в веб-панели (key_node_usage_snapshots).
+            lte_line = f"💰 {html_escape(lte_display_label)}: {lte_used_txt} ГБ / {lte_total_txt} ГБ"
+            if next_reset_display:
+                lte_line += f" (сброс {next_reset_display})"
+            traffic_info_text = f"{traffic_info_text}\n{lte_line}" if traffic_info_text else lte_line
+    except Exception:
+        pass
+
+    final_text = get_key_info_text(
+        key_data,
+        devices_connected=f"{devices_connected} / {device_limit}",
+        plan_group=plan_group,
+        plan_name=plan_name,
+        device_limit=device_limit,
+        gift_code=gift_code,
+        domain=domain,
+        traffic_info_text=traffic_info_text,
+    )
+
+    return dict(
+        text=final_text,
+        reply_markup=keyboards.create_key_info_keyboard(
+            key_id, connection_string, devices_list=devices_list,
+            gift_code=gift_code, gift_id=gift_id,
+            show_device_topup=show_device_topup,
+            show_traffic_topup=show_traffic_topup,
+            show_lte_topup=show_lte_topup,
+            show_main_reset=show_main_reset,
+            auto_renew=bool(int(key_data.get("auto_renew") or 0)),
+            lte_label=lte_display_label,
+        )
+    )
 
 
 def register_key_view(user_router: Router) -> None:
@@ -225,111 +356,7 @@ def register_key_view(user_router: Router) -> None:
                 await callback.message.edit_text("❌ Ошибка на сервере. Не удалось получить данные ключа.")
                 return
 
-            connection_string = details['connection_string']
-            expiry_date = datetime.fromisoformat(key_data['expiry_date'])
-            created_date = datetime.fromisoformat(key_data['created_date'])
-            
-            user_payload = details.get('user') if isinstance(details, dict) else None
-            devices_connected = await _get_connected_devices_count(key_data, user_payload)
-            devices_list = await _get_devices_list(key_data, user_payload)
-            plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
-            
-            # Получаем информацию о подарке, если это подарок
-            gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id_to_show)
-            domain = (get_setting("domain") or "").strip()
-            
-            # Определяем, доступна ли докупка ГБ (тариф ключа имеет ограничение трафика)
-            show_traffic_topup = False
-            plan_traffic_limit_bytes = 0
-            plan_lte_limit_bytes = 0
-            plan_main_reset_price = 0.0
-            plan_for_key = None
-            try:
-                plan_id_for_key = _resolve_plan_id_for_key(key_data)
-                if plan_id_for_key:
-                    plan_for_key = get_plan_by_id(plan_id_for_key)
-                    if plan_for_key:
-                        plan_traffic_limit_bytes = int(plan_for_key.get('traffic_limit_bytes') or 0)
-                        plan_lte_limit_bytes = database.resolve_plan_lte_limit_bytes(plan_for_key)
-                        plan_main_reset_price = float(plan_for_key.get('main_reset_price_rub') or 0)
-                        if plan_traffic_limit_bytes > 0:
-                            show_traffic_topup = True
-            except Exception:
-                show_traffic_topup = False
-
-            # Объём использованного трафика и дата ближайшего ежемесячного сброса
-            # (если тариф лимитирован по ГБ и/или LTE).
-            traffic_info_text = None
-            next_reset_display = database.format_next_traffic_reset_display(
-                key_data.get('next_traffic_reset_at')
-            )
-            try:
-                if plan_traffic_limit_bytes > 0:
-                    used_bytes = _extract_traffic_used_bytes(user_payload)
-                    boost_bytes = int(key_data.get('traffic_boost_bytes') or 0)
-                    total_limit_bytes = plan_traffic_limit_bytes + boost_bytes
-                    used_gb_txt = _format_bytes_gb(used_bytes)
-                    total_gb_txt = _format_bytes_gb(total_limit_bytes)
-                    traffic_info_text = f"♾ Основной: {used_gb_txt} ГБ / {total_gb_txt} ГБ"
-                    if next_reset_display:
-                        traffic_info_text += f" (сброс {next_reset_display})"
-            except Exception:
-                traffic_info_text = None
-
-            # Показываем блок LTE-пула (💰 premium-ноды), если у тарифа есть отдельный LTE-лимит
-            # И у хоста ключа реально настроен активный сквад класса 'lte' (host_squads).
-            show_lte_topup = False
-            lte_display_label = "LTE"
-            # Сброс основного трафика доступен только тарифам с лимитом основного трафика и заданной ценой
-            show_main_reset = show_traffic_topup and plan_main_reset_price > 0
-            try:
-                host_name_for_lte = key_data.get('host_name')
-                if database.should_account_lte_traffic(plan_for_key, host_name_for_lte):
-                    lte_squad_cfg = database.get_squad_by_class(host_name_for_lte, 'lte')
-                    show_lte_topup = True
-                    lte_display_label = database.squad_display_label(lte_squad_cfg)
-                    # LTE-пул принадлежит КЛЮЧУ: докупка на одном ключе не расходуется
-                    # на других ключах того же пользователя.
-                    lte_state = database.get_key_lte_state(key_id_to_show)
-                    lte_used = int(lte_state.get('lte_used_bytes') or 0)
-                    # Та же формула, что энфорсит планировщик (лимит тарифа + докупленный
-                    # буст) — раньше показанный лимит и проверяемый расходились.
-                    lte_total = database.resolve_lte_limit_bytes(lte_state, plan_lte_limit_bytes)
-                    lte_used_txt = _format_bytes_gb(lte_used)
-                    lte_total_txt = _format_bytes_gb(lte_total)
-                    # Названия хостов/нод в карточке ключа не показываем: пользователю
-                    # достаточно суммарного LTE-лимита, а разбивка по нодам доступна
-                    # администратору в веб-панели (key_node_usage_snapshots).
-                    lte_line = f"💰 {html_escape(lte_display_label)}: {lte_used_txt} ГБ / {lte_total_txt} ГБ"
-                    if next_reset_display:
-                        lte_line += f" (сброс {next_reset_display})"
-                    traffic_info_text = f"{traffic_info_text}\n{lte_line}" if traffic_info_text else lte_line
-            except Exception:
-                pass
-
-            final_text = get_key_info_text(
-                key_data,
-                devices_connected=devices_connected,
-                plan_group=plan_group,
-                plan_name=plan_name,
-                device_limit=device_limit,
-                gift_code=gift_code,
-                domain=domain,
-                traffic_info_text=traffic_info_text,
-            )
-            
-            await callback.message.edit_text(
-                text=final_text,
-                reply_markup=keyboards.create_key_info_keyboard(
-                    key_id_to_show, connection_string, devices_list=devices_list,
-                    gift_code=gift_code, gift_id=gift_id,
-                    show_traffic_topup=show_traffic_topup,
-                    show_lte_topup=show_lte_topup,
-                    show_main_reset=show_main_reset,
-                    auto_renew=bool(int(key_data.get("auto_renew") or 0)),
-                    lte_label=lte_display_label,
-                )
-            )
+            await callback.message.edit_text(**await _build_key_card(key_data, details))
         except Exception as e:
             logger.error(f"Error showing key {key_id_to_show}: {e}")
             await callback.message.edit_text("❌ Произошла ошибка при получении данных ключа.")
@@ -491,30 +518,7 @@ def register_key_view(user_router: Router) -> None:
                 updated_key = rw_repo.get_key_by_id(key_id)
                 details = await remnawave_api.get_key_details_from_host(updated_key)
                 if details and details.get('connection_string'):
-                    connection_string = details['connection_string']
-                    expiry_date = datetime.fromisoformat(updated_key['expiry_date'])
-                    created_date = datetime.fromisoformat(updated_key['created_date'])
-                    user_payload = details.get('user') if isinstance(details, dict) else None
-                    devices_connected = await _get_connected_devices_count(updated_key, user_payload)
-                    plan_group, plan_name, device_limit = _get_tariff_info_for_key(updated_key, user_payload)
-                    
-                    # Получаем информацию о подарке, если это подарок
-                    gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
-                    domain = (get_setting("domain") or "").strip()
-                    
-                    final_text = get_key_info_text(
-                        updated_key,
-                        devices_connected=devices_connected,
-                        plan_group=plan_group,
-                        plan_name=plan_name,
-                        device_limit=device_limit,
-                        gift_code=gift_code,
-                        domain=domain,
-                    )
-                    await callback.message.edit_text(
-                        text=final_text,
-                        reply_markup=keyboards.create_key_info_keyboard(key_id, connection_string, gift_code=gift_code, gift_id=gift_id)
-                    )
+                    await callback.message.edit_text(**await _build_key_card(updated_key, details))
                 else:
 
                     await callback.message.edit_text(
@@ -618,32 +622,8 @@ def register_key_view(user_router: Router) -> None:
                 # Обновляем экран с информацией о ключе
                 try:
                     details = await remnawave_api.get_key_details_from_host(key_data)
-                    if details and isinstance(details.get('user'), dict):
-                        user_payload = details['user']
-                        devices_list = await _get_devices_list(key_data, user_payload)
-                        devices_connected = await _get_connected_devices_count(key_data, user_payload)
-                        
-                        plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
-                        
-                        # Получаем информацию о подарке, если это подарок
-                        gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
-                        domain = (get_setting("domain") or "").strip()
-                        
-                        final_text = get_key_info_text(
-                            key_data,
-                            devices_connected=devices_connected,
-                            plan_group=plan_group,
-                            plan_name=plan_name,
-                            device_limit=device_limit,
-                            gift_code=gift_code,
-                            domain=domain,
-                        )
-                        
-                        # Обновляем сообщение
-                        await callback.message.edit_text(
-                            text=final_text,
-                            reply_markup=keyboards.create_key_info_keyboard(key_id, devices_list=devices_list, gift_code=gift_code, gift_id=gift_id)
-                        )
+                    if details and details.get('connection_string'):
+                        await callback.message.edit_text(**await _build_key_card(key_data, details))
                 except Exception as e:
                     logger.warning(f"Could not refresh key info after device deletion: {e}")
                     # Всё равно уведомляем пользователя о успехе

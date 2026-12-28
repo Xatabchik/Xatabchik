@@ -11,7 +11,6 @@ from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from shop_bot.bot import keyboards
 from shop_bot.data_manager.remnawave_repository import get_user_keys
-from shop_bot.config import get_key_info_text
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.modules import remnawave_api
 
@@ -266,28 +265,7 @@ def register_key_manage(user_router: Router) -> None:
             details = await remnawave_api.get_key_details_from_host(key_data)
             
             if details and details.get('connection_string'):
-                connection_string = details['connection_string']
-                
-                user_payload = details.get('user') if isinstance(details, dict) else None
-                devices_connected = await _get_connected_devices_count(key_data, user_payload)
-                devices_list = await _get_devices_list(key_data, user_payload)
-                plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
-                
-                gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
-                
-                final_text = get_key_info_text(
-                    key_data,
-                    devices_connected=devices_connected,
-                    plan_group=plan_group,
-                    plan_name=plan_name,
-                    device_limit=device_limit,
-                    gift_code=gift_code,
-                )
-                
-                await message.answer(
-                    text=final_text,
-                    reply_markup=keyboards.create_key_info_keyboard(key_id, connection_string, devices_list=devices_list, gift_code=gift_code, gift_id=gift_id)
-                )
+                await message.answer(**await _build_key_card(key_data, details))
             else:
                 await message.answer(
                     "Название обновлено, но не удалось загрузить детали ключа.",
@@ -338,28 +316,7 @@ def register_key_manage(user_router: Router) -> None:
             details = await remnawave_api.get_key_details_from_host(key_data)
             
             if details and details.get('connection_string'):
-                connection_string = details['connection_string']
-                
-                user_payload = details.get('user') if isinstance(details, dict) else None
-                devices_connected = await _get_connected_devices_count(key_data, user_payload)
-                devices_list = await _get_devices_list(key_data, user_payload)
-                plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
-                
-                gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
-                
-                final_text = get_key_info_text(
-                    key_data,
-                    devices_connected=devices_connected,
-                    plan_group=plan_group,
-                    plan_name=plan_name,
-                    device_limit=device_limit,
-                    gift_code=gift_code,
-                )
-                
-                await callback.message.answer(
-                    text=final_text,
-                    reply_markup=keyboards.create_key_info_keyboard(key_id, connection_string, devices_list=devices_list, gift_code=gift_code, gift_id=gift_id)
-                )
+                await callback.message.answer(**await _build_key_card(key_data, details))
             else:
                 await callback.message.answer(
                     "Название удалено!",
@@ -398,28 +355,7 @@ def register_key_manage(user_router: Router) -> None:
             details = await remnawave_api.get_key_details_from_host(key_data)
             
             if details and details.get('connection_string'):
-                connection_string = details['connection_string']
-                
-                user_payload = details.get('user') if isinstance(details, dict) else None
-                devices_connected = await _get_connected_devices_count(key_data, user_payload)
-                devices_list = await _get_devices_list(key_data, user_payload)
-                plan_group, plan_name, device_limit = _get_tariff_info_for_key(key_data, user_payload)
-                
-                gift_id, gift_code = rw_repo.get_gift_info_by_key_id(key_id)
-                
-                final_text = get_key_info_text(
-                    key_data,
-                    devices_connected=devices_connected,
-                    plan_group=plan_group,
-                    plan_name=plan_name,
-                    device_limit=device_limit,
-                    gift_code=gift_code,
-                )
-                
-                await callback.message.edit_text(
-                    text=final_text,
-                    reply_markup=keyboards.create_key_info_keyboard(key_id, connection_string, devices_list=devices_list, gift_code=gift_code, gift_id=gift_id)
-                )
+                await callback.message.edit_text(**await _build_key_card(key_data, details))
             else:
                 await callback.message.edit_text(
                     "❌ Не удалось загрузить данные ключа",

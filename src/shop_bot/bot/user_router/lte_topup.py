@@ -1,5 +1,4 @@
-"""Докупка LTE-трафика и оплата этой докупки.
-"""
+"""Докупка LTE-трафика и общая оплата пакетов LTE и устройств."""
 
 import uuid
 from html import escape as html_escape
@@ -18,6 +17,7 @@ from aiogram import (
     types,
 )
 from aiogram.types import LabeledPrice
+from aiogram.filters import and_f, or_f
 from aiogram.fsm.context import FSMContext
 from shop_bot.bot import keyboards
 from shop_bot.bot.user_router.formatting import build_yookassa_receipt
@@ -33,6 +33,76 @@ from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database
 
 __all__: list[str] = []
+
+
+def _pay(*methods: str):
+    """Кнопка из другого сценария оплаты не должна использовать текущий расчёт."""
+    return or_f(
+        and_f(LteGbTopUp.waiting_for_method, F.data.in_({f"ltegb_pay_{m}" for m in methods})),
+        and_f(DeviceTopUp.waiting_for_method, F.data.startswith(tuple(f"device_pay_{m}:" for m in methods))),
+    )
+
+
+async def _checkout(callback: types.CallbackQuery, state: FSMContext, method: str) -> dict | None:
+    data = await state.get_data()
+    user_id = callback.from_user.id
+    if (getattr(callback, "data", "") or "").startswith("device_pay_"):
+        button, _, token = callback.data.partition(":")
+        shown = data.get("device_quote")
+        if not token or token != data.get("device_token") or not shown or shown["user_id"] != user_id:
+            await callback.answer("Этот расчёт устарел. Выберите пакет заново.", show_alert=True)
+            return None
+        provider = button.removeprefix("device_pay_")
+        if provider not in ("balance", "referral_balance") and not _get_payment_methods().get(provider):
+            await callback.answer("Способ оплаты недоступен.", show_alert=True)
+            return None
+        try:
+            metadata = _requote_devices(user_id, shown)
+        except ValueError as exc:
+            await state.clear()
+            await callback.answer()
+            await callback.message.edit_text(
+                f"❌ {html_escape(str(exc))}",
+                reply_markup=keyboards.create_device_packages_keyboard(shown["key_id"], []),
+            )
+            return None
+    else:
+        metadata = {
+            "user_id": user_id,
+            "price": float(data.get("lte_package_price", 0)),
+            "action": "lte_gb_topup",
+            "key_id": data.get("lte_key_id"),
+            "package_id": data.get("lte_package_id"),
+            "size_gb": data.get("lte_package_size_gb"),
+        }
+    if metadata["price"] <= 0:
+        await callback.answer("Некорректная цена пакета.", show_alert=True)
+        await state.clear()
+        return None
+    payment_id = str(uuid.uuid4())
+    if method in ("Balance", "ReferralBalance"):
+        prefix = "balance" if method == "Balance" else "referral_balance"
+        payment_id = f"{prefix}:{user_id}:{payment_id}"
+    else:
+        await callback.answer("Готовлю счёт...")
+    return {**metadata, "payment_method": method, "payment_id": payment_id}
+
+
+def _description(metadata: dict) -> str:
+    if metadata["action"] == "device_topup":
+        return f"Дополнительные устройства: +{metadata['devices']} до {metadata['until']}"
+    return f"Докупка {metadata['size_gb']} ГБ LTE-трафика"
+
+
+async def _save_pending(callback: types.CallbackQuery, state: FSMContext, metadata: dict) -> bool:
+    try:
+        if create_payload_pending(metadata["payment_id"], metadata["user_id"], metadata["price"], metadata):
+            return True
+    except Exception:
+        logger.exception("Не удалось сохранить счёт %s", metadata["payment_id"])
+    await state.clear()
+    await callback.message.edit_text("❌ Не удалось сохранить счёт. Попробуйте позже.")
+    return False
 
 
 def register_lte_topup(user_router: Router) -> None:
@@ -143,62 +213,39 @@ def register_lte_topup(user_router: Router) -> None:
         )
         await state.set_state(LteGbTopUp.waiting_for_method)
 
-    def _lte_gb_metadata(data: dict, user_id: int, payment_method: str, payment_id: str) -> dict:
-        price = float(data.get('lte_package_price', 0))
-        return {
-            "user_id": int(user_id),
-            "price": price,
-            "action": "lte_gb_topup",
-            "key_id": data.get('lte_key_id'),
-            "package_id": data.get('lte_package_id'),
-            "size_gb": data.get('lte_package_size_gb'),
-            "payment_method": payment_method,
-            "payment_id": payment_id,
-        }
-
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_balance")
+    @user_router.callback_query(_pay("balance", "referral_balance"))
     async def ltegb_pay_balance_handler(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
-        await callback.answer()
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = float(data.get('lte_package_price', 0))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+        referral = callback.data.partition(":")[0].endswith("_referral_balance")
+        metadata = await _checkout(callback, state, "ReferralBalance" if referral else "Balance")
+        if not metadata:
             return
-        if not deduct_from_balance(user_id, price):
-            await callback.answer("Недостаточно средств на балансе.", show_alert=True)
+        deduct = deduct_from_referral_balance if referral else deduct_from_balance
+        if not deduct(metadata["user_id"], metadata["price"]):
+            balance = "реферальном балансе" if referral else "балансе"
+            await callback.answer(f"Недостаточно средств на {balance}.", show_alert=True)
             return
-        payment_id = f"balance:{user_id}:{uuid.uuid4()}"
-        metadata = _lte_gb_metadata(data, user_id, "Balance", payment_id)
         metadata["chat_id"] = callback.message.chat.id
         metadata["message_id"] = callback.message.message_id
-        await state.clear()
-        await process_successful_payment(bot, metadata)
-
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_referral_balance")
-    async def ltegb_pay_referral_balance_handler(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
-        await callback.answer()
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = float(data.get('lte_package_price', 0))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
+        try:
             await state.clear()
-            return
-        if not deduct_from_referral_balance(user_id, price):
-            await callback.answer("Недостаточно средств на реферальном балансе.", show_alert=True)
-            return
-        payment_id = f"referral_balance:{user_id}:{uuid.uuid4()}"
-        metadata = _lte_gb_metadata(data, user_id, "ReferralBalance", payment_id)
-        metadata["chat_id"] = callback.message.chat.id
-        metadata["message_id"] = callback.message.message_id
-        await state.clear()
-        await process_successful_payment(bot, metadata)
+            await callback.answer()
+        except Exception:
+            logger.warning("Не удалось закрыть экран оплаты %s", metadata["payment_id"], exc_info=True)
+        result = await process_successful_payment(bot, metadata)
+        # При False обработчик выдачи сам уведомляет пользователя о возврате или сверке.
+        # Успешная докупка LTE может вернуть None.
+        if result is False and metadata["action"] == "device_topup":
+            logger.warning("Докупка устройств не подтверждена: %s", metadata["payment_id"])
+            await callback.message.answer(
+                "Увеличение лимита пока не подтверждено. Проверьте статус ключа.",
+                reply_markup=keyboards.create_device_packages_keyboard(metadata["key_id"], []),
+            )
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_yookassa")
+    @user_router.callback_query(_pay("yookassa"))
     async def ltegb_pay_yookassa_handler(callback: types.CallbackQuery, state: FSMContext):
-        await callback.answer("Создаю ссылку на оплату...")
+        metadata = await _checkout(callback, state, "YooKassa")
+        if not metadata:
+            return
         yookassa_shop_id = get_setting("yookassa_shop_id")
         yookassa_secret_key = get_setting("yookassa_secret_key")
         if not yookassa_shop_id or not yookassa_secret_key:
@@ -208,17 +255,9 @@ def register_lte_topup(user_router: Router) -> None:
         Configuration.account_id = yookassa_shop_id
         Configuration.secret_key = yookassa_secret_key
 
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = Decimal(str(data.get('lte_package_price', 0)))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
-            return
-        size_gb = data.get('lte_package_size_gb')
-        description = f"Докупка {size_gb} ГБ LTE-трафика"
-        payment_id = str(uuid.uuid4())
-        price_str = f"{price:.2f}"
+        description = _description(metadata)
+        payment_id = metadata["payment_id"]
+        price_str = f"{metadata['price']:.2f}"
         receipt = build_yookassa_receipt(get_setting("receipt_email"), description, price_str)
         if not receipt:
             await callback.message.answer(
@@ -226,11 +265,8 @@ def register_lte_topup(user_router: Router) -> None:
             )
             await state.clear()
             return
-        metadata = _lte_gb_metadata(data, user_id, "YooKassa", payment_id)
-        try:
-            create_payload_pending(payment_id, user_id, float(price), metadata)
-        except Exception as e:
-            logger.warning(f"YooKassa lte-gb: не удалось создать pending: {e}")
+        if not await _save_pending(callback, state, metadata):
+            return
         try:
             payment_payload = {
                 "amount": {"value": price_str, "currency": "RUB"},
@@ -244,179 +280,106 @@ def register_lte_topup(user_router: Router) -> None:
             try:
                 provider_payment_id = getattr(payment, "id", None)
                 if provider_payment_id:
-                    metadata2 = dict(metadata)
-                    metadata2["yookassa_payment_id"] = str(provider_payment_id)
-                    create_payload_pending(payment_id, user_id, float(price), metadata2)
+                    database.patch_pending_metadata(payment_id, {"yookassa_payment_id": str(provider_payment_id)})
             except Exception as e:
-                logger.warning(f"YooKassa lte-gb: не удалось сохранить provider id: {e}")
+                logger.warning(f"YooKassa: не удалось сохранить provider id: {e}")
             await state.clear()
             await callback.message.edit_text(
                 "Нажмите на кнопку ниже для оплаты:",
                 reply_markup=keyboards.create_yookassa_payment_keyboard(payment.confirmation.confirmation_url, payment_id)
             )
         except Exception as e:
-            logger.error(f"Failed to create YooKassa lte-gb payment: {e}", exc_info=True)
+            logger.error(f"Failed to create YooKassa payment: {e}", exc_info=True)
             await callback.message.answer("Не удалось создать ссылку на оплату.")
             await state.clear()
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_platega")
+    @user_router.callback_query(_pay("platega"))
     async def ltegb_pay_platega_handler(callback: types.CallbackQuery, state: FSMContext):
-        user_id = callback.from_user.id
-        await callback.answer("Создаю ссылку Platega...")
+        metadata = await _checkout(callback, state, "Platega")
+        if not metadata:
+            return
         if not _platega_is_enabled():
             await callback.message.edit_text("❌ Platega временно недоступен.")
             await state.clear()
             return
-        data = await state.get_data()
-        price = Decimal(str(data.get('lte_package_price', 0)))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+        if not await _save_pending(callback, state, metadata):
             return
-        size_gb = data.get('lte_package_size_gb')
-        payment_id = str(uuid.uuid4())
-        metadata = _lte_gb_metadata(data, user_id, "Platega", payment_id)
-        create_payload_pending(payment_id, user_id, float(price), metadata)
-        pay_url, txid = await _create_platega_payment_link(amount_rub=price, payment_id=payment_id, description=f"Докупка {size_gb} ГБ LTE")
+        payment_id = metadata["payment_id"]
+        pay_url, txid = await _create_platega_payment_link(
+            amount_rub=Decimal(str(metadata["price"])), payment_id=payment_id, description=_description(metadata),
+        )
         if not pay_url:
             await callback.message.edit_text("❌ Не удалось создать ссылку Platega. Попробуйте позже.")
             await state.clear()
             return
-        try:
-            metadata2 = dict(metadata)
-            metadata2["platega_transaction_id"] = txid
-            create_payload_pending(payment_id, user_id, float(price), metadata2)
-        except Exception:
-            pass
+        database.patch_pending_metadata(payment_id, {"platega_transaction_id": txid})
         await callback.message.edit_text(
             "Нажмите на кнопку ниже для оплаты:",
             reply_markup=keyboards.create_platega_payment_keyboard(pay_url, payment_id)
         )
         await state.clear()
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_rollypay")
+    @user_router.callback_query(_pay("rollypay"))
     async def ltegb_pay_rollypay_handler(callback: types.CallbackQuery, state: FSMContext):
-        user_id = callback.from_user.id
-        await callback.answer("Создаю ссылку на оплату...")
+        metadata = await _checkout(callback, state, "RollyPay")
+        if not metadata:
+            return
         if not _rollypay_is_enabled():
             await callback.message.edit_text("❌ Оплата по СБП временно недоступна.")
             await state.clear()
             return
-        data = await state.get_data()
-        price = Decimal(str(data.get('lte_package_price', 0)))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+        if not await _save_pending(callback, state, metadata):
             return
-        size_gb = data.get('lte_package_size_gb')
-        payment_id = str(uuid.uuid4())
-        metadata = _lte_gb_metadata(data, user_id, "RollyPay", payment_id)
-        create_payload_pending(payment_id, user_id, float(price), metadata)
+        payment_id = metadata["payment_id"]
         pay_url, provider_id = await _create_rollypay_payment_link(
-            amount_rub=price, payment_id=payment_id, description=f"Докупка {size_gb} ГБ LTE",
-            customer_id=str(user_id),
+            amount_rub=Decimal(str(metadata["price"])), payment_id=payment_id, description=_description(metadata),
+            customer_id=str(metadata["user_id"]),
         )
         if not pay_url:
             await callback.message.edit_text("❌ Не удалось создать ссылку. Попробуйте позже.")
             await state.clear()
             return
-        try:
-            metadata2 = dict(metadata)
-            metadata2["rollypay_payment_id"] = provider_id
-            create_payload_pending(payment_id, user_id, float(price), metadata2)
-        except Exception:
-            pass
+        database.patch_pending_metadata(payment_id, {"rollypay_payment_id": provider_id})
         await callback.message.edit_text(
             "Нажмите на кнопку ниже для оплаты:",
             reply_markup=keyboards.create_rollypay_payment_keyboard(pay_url, payment_id)
         )
         await state.clear()
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_heleket")
-    async def ltegb_pay_heleket_handler(callback: types.CallbackQuery, state: FSMContext):
-        await callback.answer("Создаю счёт...")
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = float(data.get('lte_package_price', 0))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+    @user_router.callback_query(_pay("heleket", "cryptobot"))
+    async def addon_pay_crypto_handler(callback: types.CallbackQuery, state: FSMContext):
+        cryptobot = callback.data.partition(":")[0].endswith("_cryptobot")
+        metadata = await _checkout(callback, state, "CryptoBot" if cryptobot else "Heleket")
+        if not metadata:
             return
-        state_data = {
-            "action": "lte_gb_topup",
-            "customer_email": None,
-            "plan_id": None,
-            "package_id": data.get('lte_package_id'),
-            "host_name": None,
-            "key_id": data.get('lte_key_id'),
+        invoice = {
+            "user_id": metadata["user_id"],
+            "months": 0,
+            "host_name": metadata.get("host_name") or "",
+            "state_data": metadata,
         }
         try:
-            pay_url = await _create_heleket_payment_request(
-                user_id=user_id,
-                price=price,
-                months=0,
-                host_name="",
-                state_data=state_data
-            )
-            if pay_url:
-                await callback.message.edit_text(
-                    "Нажмите на кнопку ниже для оплаты:",
-                    reply_markup=keyboards.create_payment_keyboard(pay_url)
-                )
-                await state.clear()
+            if cryptobot:
+                result = await _create_cryptobot_invoice(price_rub=metadata["price"], **invoice)
+                markup = keyboards.create_cryptobot_payment_keyboard(*result) if result else None
             else:
-                await callback.message.edit_text("❌ Не удалось создать счёт. Попробуйте другой способ оплаты.")
-        except Exception as e:
-            logger.error(f"Failed to create lte-gb Heleket invoice: {e}", exc_info=True)
-            await callback.message.edit_text("❌ Не удалось создать счёт. Попробуйте другой способ оплаты.")
-            await state.clear()
-
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_cryptobot")
-    async def ltegb_pay_cryptobot_handler(callback: types.CallbackQuery, state: FSMContext):
-        await callback.answer("Создаю счёт в Crypto Pay...")
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = float(data.get('lte_package_price', 0))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+                url = await _create_heleket_payment_request(price=metadata["price"], **invoice)
+                markup = keyboards.create_payment_keyboard(url) if url else None
+        except Exception:
+            logger.exception("Не удалось создать счёт %s", metadata["payment_method"])
+            markup = None
+        if not markup:
+            await callback.message.answer("❌ Не удалось создать счёт. Попробуйте другой способ оплаты.")
             return
-        state_data = {
-            "action": "lte_gb_topup",
-            "customer_email": None,
-            "plan_id": None,
-            "package_id": data.get('lte_package_id'),
-            "host_name": None,
-            "key_id": data.get('lte_key_id'),
-        }
-        try:
-            result = await _create_cryptobot_invoice(
-                user_id=user_id,
-                price_rub=price,
-                months=0,
-                host_name="",
-                state_data=state_data,
-            )
-            if result:
-                pay_url, invoice_id = result
-                await callback.message.edit_text(
-                    "Нажмите на кнопку ниже для оплаты:",
-                    reply_markup=keyboards.create_cryptobot_payment_keyboard(pay_url, invoice_id)
-                )
-                await state.clear()
-            else:
-                await callback.message.edit_text("❌ Не удалось создать счёт в CryptoBot. Попробуйте другой способ оплаты.")
-        except Exception as e:
-            logger.error(f"Failed to create lte-gb CryptoBot invoice: {e}", exc_info=True)
-            await callback.message.edit_text("❌ Не удалось создать счёт в CryptoBot. Попробуйте другой способ оплаты.")
-            await state.clear()
+        await callback.message.edit_text("Нажмите на кнопку ниже для оплаты:", reply_markup=markup)
+        await state.clear()
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_yoomoney")
+    @user_router.callback_query(_pay("yoomoney"))
     async def ltegb_pay_yoomoney_handler(callback: types.CallbackQuery, state: FSMContext):
-        await callback.answer("Готовлю YooMoney...")
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = Decimal(str(data.get('lte_package_price', 0)))
+        metadata = await _checkout(callback, state, "YooMoney")
+        if not metadata:
+            return
+        price = Decimal(str(metadata["price"]))
         wallet = get_setting("yoomoney_wallet")
         secret = get_setting("yoomoney_secret")
         if not wallet or not secret or price <= 0:
@@ -432,9 +395,9 @@ def register_lte_topup(user_router: Router) -> None:
             await callback.message.edit_text("❌ Минимальная сумма перевода YooMoney — 1 RUB.")
             await state.clear()
             return
-        payment_id = str(uuid.uuid4())
-        metadata = _lte_gb_metadata(data, user_id, "YooMoney", payment_id)
-        create_payload_pending(payment_id, user_id, float(price), metadata)
+        payment_id = metadata["payment_id"]
+        if not await _save_pending(callback, state, metadata):
+            return
         pay_url = _build_yoomoney_link(wallet, price, payment_id)
         await callback.message.edit_text(
             "Нажмите на кнопку ниже для оплаты:",
@@ -442,16 +405,12 @@ def register_lte_topup(user_router: Router) -> None:
         )
         await state.clear()
 
-    @user_router.callback_query(LteGbTopUp.waiting_for_method, F.data == "ltegb_pay_stars")
+    @user_router.callback_query(_pay("stars"))
     async def ltegb_pay_stars_handler(callback: types.CallbackQuery, state: FSMContext):
-        await callback.answer("Готовлю счёт в Telegram Stars...")
-        data = await state.get_data()
-        user_id = callback.from_user.id
-        price = Decimal(str(data.get('lte_package_price', 0)))
-        if price <= 0:
-            await callback.message.edit_text("❌ Некорректная цена пакета.")
-            await state.clear()
+        metadata = await _checkout(callback, state, "Telegram Stars")
+        if not metadata:
             return
+        price = Decimal(str(metadata["price"]))
         try:
             stars_ratio = Decimal(get_setting("stars_per_rub") or '0')
         except Exception:
@@ -461,23 +420,22 @@ def register_lte_topup(user_router: Router) -> None:
             await state.clear()
             return
         stars_amount = int((price * stars_ratio).quantize(Decimal('1'), rounding=ROUND_HALF_UP)) or 1
-        payment_id = str(uuid.uuid4())
-        metadata = _lte_gb_metadata(data, user_id, "Telegram Stars", payment_id)
-        try:
-            create_payload_pending(payment_id, user_id, float(price), metadata)
-        except Exception as e:
-            logger.error(f"lte-gb Stars: не удалось создать pending: {e}", exc_info=True)
-        size_gb = data.get('lte_package_size_gb')
+        title = "Докупка устройств" if metadata["action"] == "device_topup" else "Докупка LTE"
+        if metadata["action"] == "device_topup":
+            metadata["payment_id"] = f"device:{metadata['payment_id']}"
+            metadata["stars_amount"] = stars_amount
+        if not await _save_pending(callback, state, metadata):
+            return
         try:
             await callback.message.answer_invoice(
-                title="Докупка LTE",
-                description=f"Докупка {size_gb} ГБ LTE-трафика",
-                prices=[LabeledPrice(label="Докупка LTE", amount=stars_amount)],
-                payload=payment_id,
+                title=title,
+                description=_description(metadata),
+                prices=[LabeledPrice(label=title, amount=stars_amount)],
+                payload=metadata["payment_id"],
                 currency="XTR",
             )
             await state.clear()
         except Exception as e:
-            logger.error(f"Failed to create lte-gb Stars invoice: {e}")
+            logger.error(f"Failed to create Stars invoice: {e}")
             await callback.message.edit_text("❌ Не удалось создать счёт в Stars.")
             await state.clear()
