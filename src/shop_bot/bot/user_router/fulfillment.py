@@ -1248,6 +1248,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 key_id,
                 remnawave_user_uuid=result['client_uuid'],
                 expire_at_ms=result['expiry_timestamp_ms'],
+                missing_from_server_at=None,
                 traffic_limit_bytes=result.get('traffic_limit_bytes'),
                 traffic_limit_strategy=result.get('traffic_limit_strategy'),
                 tag=origin_tag,
@@ -1287,7 +1288,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 plan_id=plan_id or None,
             )
             await _settle_referral(bot, payment_id, user_id, price, payment_method, action,
-                                   key_id=key_id, days=days_to_add)
+                                   key_id=key_id, days=days_to_add,
+                                   delivered_until_ms=result.get("expiry_timestamp_ms") if action != "gift" else None)
         pm = (payment_method or '').strip().lower()
         spent_for_stats = 0.0 if pm in ('balance', 'referralbalance') else price
         # статистика в месяцах: для тарифов в днях округляем вверх до месяцев

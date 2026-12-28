@@ -289,7 +289,7 @@ def refresh_for_user(user_id):
                 _resolve(conn, uid, cfg, _count(conn, uid), _now(conn))
 
 
-def settle(payment_id, user_id, price, method, action, *, key_id=None, days=None):
+def settle(payment_id, user_id, price, method, action, *, key_id=None, days=None, delivered_until_ms=None):
     """Учитывать успешно выданный оплаченный срок перед выбором процента.
 
     Комиссия с денег, зачисленных на баланс, возникает при пополнении, не при
@@ -314,7 +314,8 @@ def settle(payment_id, user_id, price, method, action, *, key_id=None, days=None
             return None
         now = _now(conn)
         if action in ("new", "extend") and method in referral_periods.PAID_METHODS:
-            referral_periods.record(conn, payment_id=pid, user_id=user_id, key_id=key_id, days=days, now=now)
+            referral_periods.record(conn, payment_id=pid, user_id=user_id, key_id=key_id, days=days,
+                                    now=now, delivered_until_ms=delivered_until_ms)
         uid = _partner(conn, user_id)
         if not uid or not cfg["enabled"]:
             return None

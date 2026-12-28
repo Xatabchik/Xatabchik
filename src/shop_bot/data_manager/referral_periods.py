@@ -88,7 +88,8 @@ def _insert(conn, payment_id, user_id, key_id, start, end) -> bool:
 
 
 def record(
-    conn: sqlite3.Connection, *, payment_id: str, user_id: int, key_id: int, days: int, now: str
+    conn: sqlite3.Connection, *, payment_id: str, user_id: int, key_id: int, days: int, now: str,
+    delivered_until_ms: int | None = None,
 ) -> bool:
     """Call only for a delivered, positive paid new/extend (including main Balance).
 
@@ -107,9 +108,14 @@ def record(
     if not row:
         return False
     try:
-        end = datetime.fromisoformat(row[0])
+        # Another renewal may already have changed the local key. Bind this
+        # payment to the panel response; the active query still checks the key.
+        if delivered_until_ms is not None:
+            end = datetime.fromtimestamp(int(delivered_until_ms) // 1000, timezone.utc).replace(tzinfo=None)
+        else:
+            end = datetime.fromisoformat(row[0])
         start = max(datetime.fromisoformat(now), end - timedelta(days=days))
-    except (ValueError, OverflowError):
+    except (ValueError, TypeError, OverflowError, OSError):
         return False
     return _insert(conn, pid, user_id, key_id, start, end)
 

@@ -220,6 +220,33 @@ def test_real_fulfillment_and_scheduler_dispatch_once(temp_db, monkeypatch):
     assert uid == REFERRER and "Серебро" in message and "12.5%" in message
 
 
+@pytest.mark.parametrize("restored", [False, True])
+def test_renewal_uses_its_delivered_period_even_if_key_changes(temp_db, monkeypatch, restored):
+    from test_referral_reward_idempotent import _setup, _meta, _run, REFERRER
+    from shop_bot.bot.user_router import fulfillment
+
+    plan, key = _setup(temp_db, monkeypatch)
+    cfg = tiers.config()
+    cfg["levels"][1].update(threshold=1, percentage=12.5)
+    tiers.save_config({**cfg, "mode": "tiered"})
+    if restored:
+        with sqlite3.connect(temp_db.DB_FILE) as conn:
+            conn.execute("UPDATE vpn_keys SET missing_from_server_at=CURRENT_TIMESTAMP WHERE key_id=?", (key,))
+
+    async def next_renewal(*args, **kwargs):
+        # Вторая выдача успела продлить тот же ключ до расчёта первой комиссии.
+        with sqlite3.connect(temp_db.DB_FILE) as conn:
+            conn.execute("UPDATE vpn_keys SET expire_at=datetime(expire_at,'+30 days') WHERE key_id=?", (key,))
+
+    monkeypatch.setattr(fulfillment, "award_after_payment", next_renewal)
+    assert _run(_meta(plan, key, "first"))
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        assert conn.execute("""SELECT p.ends_at=datetime(k.expire_at,'-30 days'), k.missing_from_server_at
+            FROM referral_paid_periods p JOIN vpn_keys k USING(key_id)
+            WHERE p.payment_id='first'""").fetchone() == (1, None)
+    assert tiers.summary(REFERRER)["earned"] == 12.5
+
+
 def test_only_applied_auto_renewal_counts_without_paying_twice(partner):
     from shop_bot.data_manager import auto_renew_ledger
     with sqlite3.connect(partner.DB_FILE) as conn:
