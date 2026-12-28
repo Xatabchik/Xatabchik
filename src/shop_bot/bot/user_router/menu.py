@@ -4,6 +4,7 @@
 
 from html import escape as html_escape
 from functools import wraps
+from shop_bot.data_manager import referral_tiers
 from shop_bot.data_manager.attribution import credit_start_bonus
 from aiogram import (
     Bot,
@@ -274,7 +275,7 @@ async def _maybe_pay_referral_start_bonus(bot: Bot, user_id: int, referrer_id: i
     if not referrer_id or referrer_id == user_id:
         return
     start_bonus = paid if paid is not None else credit_start_bonus(user_id, referrer_id)
-    if not start_bonus:
+    if not start_bonus or not referral_tiers.notifications_enabled():
         return
     user_data = get_user(user_id) or {}
     try:

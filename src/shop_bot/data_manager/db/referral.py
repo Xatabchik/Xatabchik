@@ -5,7 +5,10 @@ API по-прежнему предоставляет фасад `shop_bot.data_m
 """
 import sqlite3
 import logging
+import math
 import re
+
+from .. import referral_operations
 
 __all__ = (
     "claim_referral_start_bonus",
@@ -324,23 +327,38 @@ def get_referral_rank_and_count(user_id: int) -> tuple[int | None, int]:
         logging.error(f"Failed to get referral rank for user {user_id}: {e}")
         return None, 0
 
-def add_to_referral_balance(user_id: int, amount: float) -> bool:
+def _change_referral_balance(user_id, delta, kind):
+    delta = float(delta)
+    if not math.isfinite(delta):
+        return False
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET referral_balance = referral_balance + ? WHERE telegram_id = ?", (amount, user_id))
-            conn.commit()
-            return cursor.rowcount > 0
+            updated = conn.execute("""UPDATE users SET referral_balance=COALESCE(referral_balance,0)+?
+                WHERE telegram_id=?""", (delta, user_id))
+            if not updated.rowcount:
+                return False
+            referral_operations.record(conn, user_id, kind, delta)
+        return True
     except sqlite3.Error as e:
-        logging.error(f"Failed to add to referral balance for user {user_id}: {e}")
+        logging.error(f"Failed to change referral balance for user {user_id}: {e}")
         return False
 
+
+def add_to_referral_balance(user_id: int, amount: float) -> bool:
+    """Возврат на реферальный баланс при неудачной выдаче услуги."""
+    return _change_referral_balance(user_id, amount, "refund")
+
+
 def set_referral_balance(user_id: int, value: float):
+    if not math.isfinite(value):
+        return
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET referral_balance = ? WHERE telegram_id = ?", (value, user_id))
-            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT referral_balance FROM users WHERE telegram_id=?", (user_id,)).fetchone()
+            if row:
+                conn.execute("UPDATE users SET referral_balance = ? WHERE telegram_id = ?", (value, user_id))
+                referral_operations.record(conn, user_id, "admin", value - (row[0] or 0))
     except sqlite3.Error as e:
         logging.error(f"Failed to set referral balance for user {user_id}: {e}")
 
@@ -370,6 +388,25 @@ REFERRAL_REWARD_ALREADY = "already"
 REFERRAL_REWARD_FAILED = "failed"
 
 
+def credit_reward(conn, payment_id, kind, referrer_id, amount, *, invitee_id=None,
+                  base_amount=None, percentage=None, level_name=None):
+    """Вызывается в пишущей транзакции вместе с расчётом уровня."""
+    cur = conn.execute("""
+        INSERT INTO referral_rewards
+        (payment_id,kind,referrer_id,amount,invitee_id,base_amount,percentage,level_name)
+        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(payment_id,kind) DO NOTHING
+    """, (payment_id, kind, referrer_id, amount, invitee_id, base_amount, percentage, level_name))
+    if not cur.rowcount:
+        return REFERRAL_REWARD_ALREADY
+    upd = conn.execute("""
+        UPDATE users SET referral_balance = COALESCE(referral_balance, 0) + ?,
+            referral_balance_all = COALESCE(referral_balance_all, 0) + ? WHERE telegram_id = ?
+    """, (amount, amount, referrer_id))
+    if not upd.rowcount:
+        raise sqlite3.IntegrityError("Referral partner not found")
+    return REFERRAL_REWARD_ACCRUED
+
+
 def accrue_referral_reward_once(payment_id: str, referrer_id: int, amount: float, kind: str = "purchase") -> str:
     """Начислить реферальное вознаграждение за платёж ровно один раз.
 
@@ -390,55 +427,15 @@ def accrue_referral_reward_once(payment_id: str, referrer_id: int, amount: float
         referrer_i = int(referrer_id)
     except (TypeError, ValueError):
         return REFERRAL_REWARD_FAILED
-    if amount_f <= 0:
+    if not math.isfinite(amount_f) or amount_f <= 0:
         return REFERRAL_REWARD_FAILED
-    conn = None
     try:
-        conn = sqlite3.connect(DB_FILE, timeout=30.0, isolation_level=None)
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS referral_rewards (
-                payment_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                referrer_id INTEGER NOT NULL,
-                amount REAL NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (payment_id, kind)
-            )
-            """
-        )
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO referral_rewards (payment_id, kind, referrer_id, amount) VALUES (?, ?, ?, ?)",
-                (pid, kind, referrer_i, amount_f),
-            )
-            if cur.rowcount == 0:
-                conn.execute("COMMIT")
-                return REFERRAL_REWARD_ALREADY
-            upd = conn.execute(
-                "UPDATE users SET referral_balance = COALESCE(referral_balance, 0) + ?, "
-                "referral_balance_all = COALESCE(referral_balance_all, 0) + ? WHERE telegram_id = ?",
-                (amount_f, amount_f, referrer_i),
-            )
-            if upd.rowcount == 0:
-                conn.execute("ROLLBACK")
-                return REFERRAL_REWARD_FAILED
-            conn.execute("COMMIT")
-            return REFERRAL_REWARD_ACCRUED
-        except BaseException:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            raise
+        with sqlite3.connect(DB_FILE, timeout=30.0) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return credit_reward(conn, pid, kind, referrer_i, amount_f)
     except sqlite3.Error as e:
         logging.error(f"Failed to accrue referral reward for payment {pid}: {e}")
         return REFERRAL_REWARD_FAILED
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def get_referral_balance_all(user_id: int) -> float:
@@ -465,18 +462,12 @@ def get_referral_balance(user_id: int) -> float:
 
 def adjust_user_referral_balance(user_id: int, delta: float) -> bool:
     """Скорректировать реферальный баланс пользователя на указанную дельту (может быть отрицательной)."""
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET referral_balance = COALESCE(referral_balance, 0) + ? WHERE telegram_id = ?", (float(delta), user_id))
-            conn.commit()
-            return cursor.rowcount > 0
-    except sqlite3.Error as e:
-        logging.error(f"Failed to adjust referral balance for user {user_id}: {e}")
-        return False
+    return _change_referral_balance(user_id, delta, "admin")
 
 def deduct_from_referral_balance(user_id: int, amount: float) -> bool:
     """Атомарное списание с реферального баланса при достаточности средств."""
+    if not math.isfinite(amount):
+        return False
     if amount <= 0:
         return True
     try:
@@ -490,6 +481,7 @@ def deduct_from_referral_balance(user_id: int, amount: float) -> bool:
                 conn.rollback()
                 return False
             cursor.execute("UPDATE users SET referral_balance = referral_balance - ? WHERE telegram_id = ?", (amount, user_id))
+            referral_operations.record(conn, user_id, "spend", -float(amount))
             conn.commit()
             return True
     except sqlite3.Error as e:

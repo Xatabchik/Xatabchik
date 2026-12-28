@@ -1,0 +1,151 @@
+{% extends "referral_program/_page.html" %}
+{% set heading = 'Уровни и проценты' %}
+{% set form = draft or program %}
+
+{% macro level_row(level) %}
+<div class="row g-2 align-items-end mb-3" data-tier>
+  <input type="hidden" name="level_id" value="{{ level.id or '' }}">
+  <div class="col-3 col-md-2">
+    <label class="form-label">Значок
+      <input class="form-control mt-1" name="level_emoji" maxlength="12" value="{{ level.emoji }}">
+    </label>
+  </div>
+  <div class="col-9 col-md-4">
+    <label class="form-label">Название
+      <input class="form-control mt-1" name="level_name" maxlength="40" value="{{ level.name }}" required>
+    </label>
+  </div>
+  <div class="col-5 col-md-3">
+    <label class="form-label">Активных от
+      <input class="form-control mt-1" name="level_threshold" type="number" min="0" value="{{ level.threshold }}" required>
+    </label>
+  </div>
+  <div class="col-5 col-md-2">
+    <label class="form-label">Ставка, %
+      <input class="form-control mt-1" name="level_percentage" type="number" step="0.01" min="0" max="100" value="{{ level.percentage }}" required>
+    </label>
+  </div>
+  <div class="col-2 col-md-1 mb-2">
+    <button type="button" class="btn btn-icon btn-outline-danger" data-remove title="Удалить уровень" aria-label="Удалить уровень">
+      <i class="ti ti-trash"></i>
+    </button>
+  </div>
+</div>
+{% endmacro %}
+
+{% block report %}
+{% if preview %}
+<div class="card mb-3" id="tier-preview">
+  <div class="card-header"><h2 class="card-title">Предпросмотр · изменения ещё не сохранены</h2></div>
+  <div class="card-body">
+    Режим: {{ modes[program.mode] }} → {{ modes[form.mode] }}.
+    Распределение рассчитано по активным оплаченным подпискам, без отсрочки понижения.
+    Платежей без подтверждённого срока при переносе: <strong>{{ preview.unverified }}</strong>.
+    Они не учитываются при определении активности.
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Уровень</th><th>Порог</th><th>Ставка</th><th>Партнёров</th><th>Из них с личным %</th></tr></thead>
+      <tbody>
+        {% for row in preview.changes %}
+        <tr>
+          <td>{{ row.old.name if row.old else 'Новый' }} → {{ row.new.name if row.new else 'Удалён' }}</td>
+          <td>{{ row.old.threshold if row.old else '—' }} → {{ row.new.threshold if row.new else '—' }}</td>
+          <td>{{ rate(row.old.percentage) if row.old else '—' }} → {{ rate(row.new.percentage) if row.new else '—' }}</td>
+          <td>{{ row.before }} → {{ row.partners }}</td><td>{{ row.overrides }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% if error %}
+<div class="alert alert-danger" role="alert">
+  <div>{{ error }} <a href="{{ url_for('referral_program_tiers_page') }}">Загрузить сохранённые настройки</a></div>
+</div>
+{% endif %}
+<form method="post" action="{{ url_for('referral_program_tiers_save') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="revision" value="{{ form.revision }}">
+  <div class="card mb-3">
+    <div class="card-header"><h2 class="card-title">Режим начислений</h2></div>
+    <div class="card-body">
+      <label class="form-check form-switch mb-3">
+        <input class="form-check-input" name="enabled" type="checkbox" {% if form.enabled %}checked{% endif %}>
+        <span class="form-check-label">Включить реферальную программу</span>
+      </label>
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label class="form-label" for="mode">Режим</label>
+          <select class="form-select" name="mode" id="mode">
+            {% for key, title in modes.items() %}
+            <option value="{{ key }}" {% if form.mode == key %}selected{% endif %}>{{ title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4" id="base-rate">
+          <label class="form-label" for="percentage">Общая ставка, %</label>
+          <input id="percentage" class="form-control" name="percentage" type="number" step="0.01" min="0" max="100" value="{{ form.percentage }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="grace">Дней до понижения уровня</label>
+          <input class="form-control" id="grace" name="grace_days" type="number" min="0" max="365" value="{{ form.grace_days }}" required>
+          <div class="form-text">0 — понижать сразу после проверки.</div>
+        </div>
+      </div>
+      <div class="form-text my-3">
+        В классическом режиме действует <a href="{{ url_for('referral_program_settings_page') }}">выбранный тип бонуса</a>.
+        Единый процент заменяет фиксированные бонусы. В режиме «По уровням» ставка зависит от числа активных рефералов,
+        а личный процент партнёра имеет приоритет.
+      </div>
+      <label class="form-check form-switch mb-0">
+        <input class="form-check-input" name="notifications" type="checkbox" {% if form.notifications %}checked{% endif %}>
+        <span class="form-check-label">Уведомлять партнёров о начислениях, изменениях уровня и риске понижения</span>
+      </label>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Уровни партнёров</h2></div>
+    <div class="card-body">
+      <p class="text-secondary">Первый порог — 0. Пороги не должны повторяться, ставки не должны уменьшаться.
+        При сохранении уровни упорядочатся по порогу. Изменение порогов пересчитает уровни без изменения прошлых начислений.</p>
+      <div id="ladder">{% for level in form.levels %}{{ level_row(level) }}{% endfor %}</div>
+      <template id="new-tier">{{ level_row({}) }}</template>
+      <button type="button" class="btn btn-outline-primary" id="add-tier"><i class="ti ti-plus me-1"></i>Добавить уровень</button>
+    </div>
+    <div class="card-footer d-flex gap-2 flex-wrap justify-content-end">
+      <a href="{{ url_for('referral_program_tiers_page') }}" class="btn">Отменить</a>
+      <button class="btn btn-outline-primary" type="submit" name="action" value="preview">Предпросмотр</button>
+      <button class="btn btn-primary" type="submit" name="action" value="save">Сохранить изменения</button>
+    </div>
+  </div>
+</form>
+<script>
+(() => {
+  const ladder = document.getElementById('ladder');
+  const mode = document.getElementById('mode');
+  const preview = document.getElementById('tier-preview');
+  mode.form.addEventListener('input', () => preview?.remove());
+  function updateMode() {
+    const rate = document.getElementById('percentage');
+    if (mode.value === 'tiered' && !rate.validity.valid) rate.value = {{ program.percentage|tojson }};
+    document.getElementById('base-rate').hidden = mode.value === 'tiered';
+  }
+  updateMode();
+  mode.addEventListener('change', updateMode);
+  document.getElementById('add-tier').addEventListener('click', () => {
+    preview?.remove();
+    ladder.append(document.getElementById('new-tier').content.cloneNode(true));
+    ladder.lastElementChild.querySelector('[name="level_name"]').focus();
+  });
+  ladder.addEventListener('click', event => {
+    const button = event.target.closest('[data-remove]');
+    if (button) {
+      preview?.remove();
+      button.closest('[data-tier]').remove();
+    }
+  });
+})();
+</script>
+{% endblock %}

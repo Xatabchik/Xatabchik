@@ -1,0 +1,73 @@
+{% extends "referral_program/_page.html" %}
+{% set heading = 'Партнёр ' ~ user.telegram_id %}
+{% block report %}
+<div class="row row-deck g-3 mb-3">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">{{ heading }}{% if user.username %} · @{{ user.username }}{% endif %}</h2>
+        <div class="card-actions"><a href="{{ url_for('referral_program_partners_page') }}">Все партнёры</a></div>
+      </div>
+      <div class="card-body">
+        <div class="h2">{{ stats.level.emoji }} {{ stats.level.name }}
+          <span class="text-secondary">· ставка уровня {{ rate(stats.level.percentage) }}</span>
+        </div>
+        {% if stats.mode != 'legacy' and stats.enabled %}
+        <div>Действующая ставка: <strong>{{ rate(stats.percentage) }}</strong></div>
+        {% endif %}
+        <div>Активных рефералов: <strong>{{ stats.active_count }}</strong> из {{ stats.total_count }}.</div>
+        {% if stats.grace_until %}
+        <div class="text-warning">Уровень сохранён до {{ msk(stats.grace_until) }} МСК.</div>
+        {% elif stats.next_level %}
+        <div class="text-secondary">До уровня «{{ stats.next_level.name }}»: ещё {{ stats.next_level.threshold - stats.active_count }} активных.</div>
+        {% endif %}
+        <div class="row g-3 mt-1">
+          {% for text, amount in [('За месяц', stats.earned_month), ('Всего начислено', stats.earned), ('Выведено', stats.withdrawn), ('Доступно', stats.available)] %}
+          <div class="col-6 col-md-3"><div class="subheader">{{ text }}</div><strong>{{ money(amount) }}</strong></div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="card-footer">
+        <a href="{{ url_for('referral_program_rewards_page', partner=user.telegram_id) }}">Все начисления партнёра →</a>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">Личный процент</h2></div>
+      <form class="card-body" method="post" action="{{ url_for('referral_program_override', user_id=user.telegram_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label" for="personal">Ставка партнёра в режиме «По уровням», %</label>
+        <input class="form-control" type="number" name="percentage" id="personal" step="0.01" min="0" max="100"
+               required placeholder="По уровню" value="{{ stats.override if stats.override is not none else '' }}">
+        <p class="form-text">Личный процент заменяет ставку уровня. Значение 0 отключает вознаграждение у партнёра.
+          Сброс вернёт ставку уровня.</p>
+        <button type="submit" name="action" value="set" class="btn btn-primary">Сохранить</button>
+        {% if stats.override is not none %}
+        <button type="submit" name="action" value="clear" formnovalidate class="btn btn-outline-danger">Сбросить</button>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <div class="card-header"><h2 class="card-title">История изменений</h2></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Дата (МСК)</th><th>Событие</th><th>Было</th><th>Стало</th><th>Активных</th><th>Ставка</th></tr></thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr>
+          <td>{{ msk(row.created_at) }}</td><td>{{ events.get(row.event, row.event) }}</td>
+          <td>{{ row.old_level or '—' }}</td><td>{{ row.new_level or '—' }}</td>
+          <td>{{ row.active_count }}</td><td>{{ rate(row.percentage) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-secondary py-4">Изменений пока нет.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager() }}
+</div>
+{% endblock %}

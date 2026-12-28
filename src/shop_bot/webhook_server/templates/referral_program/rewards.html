@@ -1,0 +1,54 @@
+{% extends "referral_program/_page.html" %}
+{% set heading = 'Начисления' %}
+{% block report %}
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Журнал начислений</h2></div>
+  <div class="card-body">
+    <form class="row g-2 align-items-end" method="get">
+      {% for key, label, type in [('start', 'С (МСК)', 'date'), ('end', 'По (МСК)', 'date'), ('partner', 'ID партнёра', 'text'),
+                                 ('invitee', 'ID реферала', 'text'), ('payment', 'ID платежа', 'text')] %}
+      <div class="col-6 col-md-4 col-xl-2">
+        <label class="form-label" for="{{ key }}">{{ label }}</label>
+        <input class="form-control" type="{{ type }}" name="{{ key }}" id="{{ key }}" value="{{ filters[key] }}">
+      </div>
+      {% endfor %}
+      <div class="col-6 col-md-4 col-xl-2">
+        <label class="form-label" for="kind">Операция</label>
+        <select class="form-select" id="kind" name="kind">
+          <option value="">Все операции</option>
+          {% for key, label in kinds.items() %}<option value="{{ key }}" {% if key == filters.kind %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-12 mt-3">
+        <button class="btn btn-primary" type="submit">Показать</button>
+        <a class="btn" href="{{ url_for('referral_program_rewards_page') }}">Сбросить</a>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr>
+        <th>Дата (МСК)</th><th>Партнёр</th><th>Реферал</th><th>Операция</th>
+        <th>Сумма платежа</th><th>Уровень</th><th>Ставка</th><th>Начислено</th><th>ID платежа</th>
+      </tr></thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr>
+          <td class="text-nowrap">{{ msk(row.created_at) }}</td>
+          <td><a href="{{ url_for('referral_program_partner_page', user_id=row.referrer_id) }}">{{ row.referrer_id }}</a>
+            {% if row.username %}<div class="text-secondary">@{{ row.username }}</div>{% endif %}</td>
+          <td>{{ row.invitee_id or '—' }}</td><td>{{ kinds.get(row.kind, row.kind) }}</td>
+          <td>{{ money(row.base_amount) }}</td><td>{{ row.level_name or '—' }}</td>
+          <td>{{ rate(row.percentage) }}</td><td class="fw-bold">{{ money(row.amount) }}</td>
+          <td class="text-break">{{ row.payment_id }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-center text-secondary py-4">Начислений не найдено.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager() }}
+  <div class="card-footer text-secondary">Для старых начислений часть данных не сохранялась. Такие поля отмечены прочерком.</div>
+</div>
+{% endblock %}

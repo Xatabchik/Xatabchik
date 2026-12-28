@@ -1,9 +1,11 @@
 """Реферальная программа: статистика, реквизиты выплат и заявки на вывод.
 """
 
-import uuid
-import json
+from asyncio import to_thread
+from datetime import datetime, timedelta, timezone
+from functools import wraps
 from html import escape as html_escape
+from math import isfinite
 from ..callback_safety import (
     fast_callback_answer,
     catch_callback_errors,
@@ -15,15 +17,10 @@ from aiogram import (
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from shop_bot.data_manager import referral_operations, referral_tiers as tiers
 from shop_bot.data_manager.remnawave_repository import (
-    add_to_balance,
     get_setting,
-    get_user,
     get_balance,
-    get_referral_count,
-    add_to_referral_balance,
-    deduct_from_referral_balance,
-    get_referral_balance_all,
     get_referral_balance,
     list_referral_payout_methods,
     add_referral_payout_method,
@@ -31,13 +28,102 @@ from shop_bot.data_manager.remnawave_repository import (
     get_referral_payout_method,
     create_referral_withdrawal_request,
     list_referral_withdrawal_requests,
-    get_referral_top_rich,
-    get_referral_rank_and_count,
-    log_transaction,
 )
 from shop_bot.data_manager import remnawave_repository as rw_repo
 
 __all__: list[str] = []
+
+_MSK = timezone(timedelta(hours=3))
+_DISABLED = "Реферальная программа временно недоступна."
+_PAGE_SIZE = 10
+
+
+def _private_chat(handler):
+    """Не выводить данные участника и реквизиты в общие чаты."""
+    @wraps(handler)
+    async def checked(event, *args, **kwargs):
+        is_callback = isinstance(event, types.CallbackQuery)
+        message = event.message if is_callback else event
+        if message and message.chat.id == event.from_user.id:
+            return await handler(event, *args, **kwargs)
+        reason = "Откройте раздел в личном чате с ботом."
+        if is_callback:
+            await event.answer(reason, show_alert=True)
+        else:
+            await event.answer(reason)
+
+    return checked
+
+
+def _date_msk(value: str, *, date_only: bool = False) -> str:
+    try:
+        date = datetime.fromisoformat(value)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return date.astimezone(_MSK).strftime("%d.%m.%Y" if date_only else "%d.%m.%Y %H:%M МСК")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _level_title(level: dict) -> str:
+    return html_escape(f"{level['emoji']} {level['name']}".strip())
+
+
+def _active_label(count: int) -> str:
+    singular = count % 10 == 1 and count % 100 != 11
+    return f"{count} активный участник" if singular else f"{count} активных участников"
+
+
+def _tier_status(info: dict) -> list[str]:
+    lines = [f"Ваш уровень: <b>{_level_title(info['level'])}</b>"]
+    if info["grace_until"]:
+        lines.append(
+            f"Уровень сохранён до {_date_msk(info['grace_until'])}. "
+            f"Порог для сохранения — {_active_label(info['level']['threshold'])}."
+        )
+    following = info["next_level"]
+    if following:
+        target = following["threshold"]
+        active = info["active_count"]
+        filled = min(10, 10 * active // target)
+        lines.append(f"<code>{'█' * filled}{'░' * (10 - filled)}</code> {active}/{target}")
+        lines.append(
+            f"До уровня {_level_title(following)} ({following['percentage']:g}%): "
+            f"ещё {_active_label(max(0, target - active))}."
+        )
+    else:
+        lines.append("Вы на максимальном уровне.")
+    return lines
+
+
+def _history_entry(item: dict) -> str:
+    details = [html_escape(item["title"])]
+    if item["base_amount"] is not None:
+        details.append(f"{item['base_amount']:.2f} ₽")
+    if item["percentage"] is not None:
+        details.append(f"{item['percentage']:g}%")
+    if item["level_name"]:
+        details.append(html_escape(item["level_name"]))
+    status = html_escape(item["status_label"])
+    if item["processed_at"]:
+        status += f" · {_date_msk(item['processed_at'])}"
+    sign = "🟢" if item["amount"] > 0 else "🔴"
+    return (
+        f"{sign} <b>{item['amount']:+.2f} ₽</b> · {_date_msk(item['created_at'])}\n"
+        + " · ".join(details) + f"\n{status}"
+    )
+
+
+def _page_keyboard(section: str, page: int = 1, has_more: bool = False) -> types.InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if page > 1:
+        builder.button(text="← Предыдущая", callback_data=f"{section}:{page - 1}")
+    if has_more:
+        builder.button(text="Следующая →", callback_data=f"{section}:{page + 1}")
+    builder.adjust(2)
+    builder.row(types.InlineKeyboardButton(text="⬅️ К программе", callback_data="show_referral_program"))
+    builder.row(types.InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main_menu"))
+    return builder.as_markup()
 
 
 def register_referral(user_router: Router) -> None:
@@ -45,63 +131,27 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "show_referral_program")
     @registration_required
+    @_private_chat
     async def referral_program_handler(callback: types.CallbackQuery):
-        await callback.answer()
         user_id = callback.from_user.id
-        user_data = get_user(user_id)
-        bot_username = (await callback.bot.get_me()).username
-
-        webapp_link, referral_link = _build_referral_links(user_id, bot_username)
-        referral_count = get_referral_count(user_id)
-        try:
-            total_ref_earned = float(get_referral_balance_all(user_id))
-        except Exception:
-            total_ref_earned = 0.0
-        try:
-            available_ref_balance = float(get_referral_balance(user_id))
-        except Exception:
-            available_ref_balance = 0.0
-
-        # Referral bonuses text is driven by admin settings
-        def _to_float_setting(key: str, default: float) -> float:
-            raw = str(get_setting(key) or str(default)).strip()
-            try:
-                raw = raw.replace(",", ".")
-                return float(raw)
-            except Exception:
-                return float(default)
-
-        def _is_true_setting(key: str, default: bool = False) -> bool:
-            raw = str(get_setting(key) or ("true" if default else "false")).strip().lower()
-            return raw in {"1", "true", "yes", "on", "y"}
-
-        reward_type = (get_setting("referral_reward_type") or "percent_purchase").strip() or "percent_purchase"
-        percent = _to_float_setting("referral_percentage", 10.0)
-        fixed_amount = _to_float_setting("fixed_referral_bonus_amount", 50.0)
-        start_bonus = _to_float_setting("referral_on_start_referrer_amount", 20.0)
-        days_bonus_enabled = _is_true_setting("enable_referral_days_bonus", default=True)
-
-        def _fmt_num(x: float, decimals: int = 2) -> str:
-            try:
-                s = f"{x:.{decimals}f}"
-                return s.rstrip("0").rstrip(".")
-            except Exception:
-                return str(x)
-
-        if reward_type == "fixed_purchase":
-            main_bonus = f"{_fmt_num(fixed_amount, 2)} ₽ бонуса"
-        elif reward_type == "fixed_start_referrer":
-            main_bonus = f"{_fmt_num(start_bonus, 2)} ₽ бонуса при старте"
-        else:
-            main_bonus = f"{_fmt_num(percent, 2)}% бонуса"
-
-        extra_bonus = " +1 день подписки" if days_bonus_enabled else ""
-        bonuses_line = f"<b>🏆 Бонусы за приглашения:</b>🌟 {main_bonus}{extra_bonus}"
-
+        await callback.answer()
+        info = await to_thread(tiers.summary, user_id)
+        available_ref_balance = info["available"]
         withdraw_enabled = _ref_withdraw_enabled()
         min_withdraw = _ref_float_setting("minimum_withdrawal", 100.0)
         can_withdraw_now = withdraw_enabled and available_ref_balance >= min_withdraw
 
+        # Как и в веб-кабинете, уже заработанными средствами можно распоряжаться.
+        if not info["enabled"]:
+            await callback.message.edit_text(
+                f"{_DISABLED}\n\n💼 Реферальный баланс: <b>{available_ref_balance:.2f} ₽</b>",
+                reply_markup=_kb_my_balance(withdraw_enabled, can_withdraw_now, back_to_menu=True),
+            )
+            return
+
+        bot_username = (await callback.bot.get_me()).username
+        webapp_link, referral_link = _build_referral_links(user_id, bot_username)
+        tiered = info["mode"] == "tiered"
         text_lines = [
             "👥 <b>Реферальная программа</b>",
             "",
@@ -112,16 +162,30 @@ def register_referral(user_router: Router) -> None:
         if webapp_link:
             text_lines.append(f"<b>Ссылка на сайт:</b>\n<code>{html_escape(webapp_link)}</code>")
             text_lines.append("")
+        if tiered:
+            text_lines.extend(_tier_status(info))
+        reward = (get_setting("referral_reward_type") or "").strip() if info["mode"] == "legacy" else ""
+        if reward == "fixed_purchase":
+            bonus = f"{_ref_float_setting('fixed_referral_bonus_amount', 50):g} ₽ за покупку"
+        elif reward == "fixed_start_referrer":
+            bonus = f"{_ref_float_setting('referral_on_start_referrer_amount', 20):g} ₽ за регистрацию"
+        else:
+            personal = " (персональная ставка)" if tiered and info["override"] is not None else ""
+            bonus = f"{info['percentage']:g}% от покупок{personal}"
+        text_lines.append(f"🎁 <b>Ваш бонус:</b> {bonus}")
+        if info["mode"] == "legacy" and _ref_is_true("enable_referral_days_bonus", default=True):
+            text_lines.append("+1 день подписки за активацию пробного периода другом.")
+        text_lines.extend(["", f"👥 Приглашено: <b>{info['total_count']}</b>"])
+        if tiered:
+            text_lines.extend([
+                f"С активной оплаченной подпиской: <b>{info['active_count']}</b>",
+                f"Неактивных: <b>{max(0, info['total_count'] - info['active_count'])}</b>",
+                f"Начислено за месяц: {info['earned_month']:.2f} ₽",
+                f"Выведено: {info['withdrawn']:.2f} ₽",
+            ])
         text_lines.extend([
-            "<b>🤝 Приглашайте друзей и получайте бонусы на каждом уровне! 💰</b>",
-            "",
-            bonuses_line,
-            "",
-            "<b>📊 Статистика приглашений:</b>",
-            f"<b>👥 Приглашено пользователей:</b> {referral_count}",
-            "",
-            f"<b>💰 Заработано по рефералке (всего):</b> {total_ref_earned:.2f} ₽",
-            f"<b>💼 Доступно к выводу:</b> {available_ref_balance:.2f} ₽",
+            f"Начислено всего: {info['earned']:.2f} ₽",
+            f"💼 <b>Реферальный баланс: {available_ref_balance:.2f} ₽</b>",
         ])
         if withdraw_enabled:
             text_lines.append(f"<b>ℹ️ Минимальная сумма для вывода:</b> {min_withdraw:.0f} ₽")
@@ -139,13 +203,17 @@ def register_referral(user_router: Router) -> None:
         if webapp_link:
             share_web = _telegram_share_url(webapp_link, share_text)
             builder.button(text="🌐 Поделиться (сайт)", url=share_web)
+        if tiered:
+            builder.button(text="📈 Уровни и условия", callback_data="referral_levels:1")
+            builder.button(text="👥 Мои приглашённые", callback_data="referral_invitees:1")
+            builder.button(text="🧮 История операций", callback_data="referral_history:1")
+        builder.button(text="🏆 Рейтинг", callback_data="show_referral_top")
         builder.button(text="🔄 Перевести на баланс", callback_data="referral_transfer_start")
         if can_withdraw_now:
             builder.button(text="💸 Вывести", callback_data="referral_withdraw_start")
         if withdraw_enabled:
             builder.button(text="🧾 Способы получения", callback_data="referral_payout_methods")
             builder.button(text="📋 Запросы на вывод", callback_data="referral_withdraw_requests")
-        builder.button(text="🏆 Топ-5", callback_data="show_referral_top")
         builder.button(text="⬅️ Назад", callback_data="back_to_main_menu")
         builder.adjust(1)
         await callback.message.edit_text(
@@ -153,54 +221,85 @@ def register_referral(user_router: Router) -> None:
         )
 
 
-    
-    @user_router.callback_query(F.data == "show_referral_top")
+    @user_router.callback_query(F.data.regexp(r"^referral_levels:[1-9][0-9]{0,8}$"))
     @registration_required
-    async def referral_top_handler(callback: types.CallbackQuery):
+    @_private_chat
+    async def referral_levels(callback: types.CallbackQuery):
+        info = await to_thread(tiers.summary, callback.from_user.id)
+        if not info["enabled"] or info["mode"] != "tiered":
+            await callback.answer("Уровни сейчас недоступны.", show_alert=True)
+            return
         await callback.answer()
-        user_id = callback.from_user.id
-
-        rank, personal_count = get_referral_rank_and_count(user_id)
-        top_users = get_referral_top_rich(5)
-
-        lines: list[str] = []
-        lines.append(
-            "Здесь можно увидеть топ людей, которые пригласили "
-            "наибольшее количество рефералов в сервис.\n"
-            "Учитываются те богачи, которые пополнили баланс хотя бы раз.\n"
+        levels = info["levels"]
+        pages = max(1, (len(levels) + _PAGE_SIZE - 1) // _PAGE_SIZE)
+        page = min(int(callback.data.split(":")[1]), pages)
+        start = (page - 1) * _PAGE_SIZE
+        lines = [f"📈 <b>Уровни программы · стр. {page}/{pages}</b>", "", *_tier_status(info)]
+        lines.append(f"С активной оплаченной подпиской: {info['active_count']}")
+        if info["override"] is not None:
+            lines.append(f"Вместо ставки уровня действует персональная: {info['percentage']:g}%.")
+        lines.append("\n<b>Уровень · активные приглашённые · ставка</b>")
+        for level in levels[start:start + _PAGE_SIZE]:
+            mark = "✓ " if level["id"] == info["level"]["id"] else ""
+            lines.append(
+                f"{mark}{_level_title(level)} · от {level['threshold']} · {level['percentage']:g}%"
+            )
+        await callback.message.edit_text(
+            "\n".join(lines), reply_markup=_page_keyboard("referral_levels", page, page < pages)
         )
 
-        lines.append("\n<b>Твоё место в рейтинге:</b>")
-        if rank is not None and personal_count > 0:
-            lines.append(f"\n{rank}. <code>{user_id}</code> - {personal_count} чел.")
+    @user_router.callback_query(F.data.regexp(r"^referral_(invitees|history):[1-9][0-9]{0,8}$"))
+    @registration_required
+    @_private_chat
+    async def referral_page(callback: types.CallbackQuery):
+        config = await to_thread(tiers.config)
+        if not config["enabled"] or config["mode"] != "tiered":
+            await callback.answer("Статистика сейчас недоступна.", show_alert=True)
+            return
+        await callback.answer()
+        section, page = callback.data.split(":")
+        user_id = callback.from_user.id
+        if section == "referral_invitees":
+            data = await to_thread(tiers.invitees, user_id, page=int(page), limit=_PAGE_SIZE)
+            lines = [f"👥 <b>Мои приглашённые · стр. {data['page']}</b>", ""]
+            for item in data["items"]:
+                status = "🟢 активен" if item["active"] else "⚪ неактивен"
+                date = _date_msk(item["registered_at"], date_only=True)
+                lines.append(f"№ {item['number']} · {date} · {status}")
+            if not data["items"]:
+                lines.append("Приглашённых пока нет.")
         else:
-            lines.append(
-                "\nПока ты не участвуешь в рейтинге. "
-                "Пригласи пользователей, которые пополнят баланс, "
-                "и появишься здесь."
-            )
+            data = await to_thread(tiers.history, user_id, page=int(page), limit=_PAGE_SIZE)
+            lines = [f"🧮 <b>История операций · стр. {data['page']}</b>"]
+            lines.extend("\n" + _history_entry(item) for item in data["items"])
+            if not data["items"]:
+                lines.append("\nОпераций пока нет.")
+        await callback.message.edit_text(
+            "\n".join(lines), reply_markup=_page_keyboard(section, data["page"], data["has_more"])
+        )
 
-        lines.append("\n\n<b>🏆 Топ-5 пригласивших:</b>\n")
-        if top_users:
-            for index, row in enumerate(top_users, start=1):
-                uid = row.get("telegram_id") or row.get("referred_by")
-                count = int(row.get("rich_referrals") or row.get("ref_count") or 0)
-                uid_str = str(uid)
-                if len(uid_str) > 5:
-                    masked = uid_str[:5] + "*****"
-                else:
-                    masked = uid_str + "*****"
-                lines.append(f"<blockquote>{index}. {masked} - {count} чел.</blockquote>")
+    @user_router.callback_query(F.data == "show_referral_top")
+    @registration_required
+    @_private_chat
+    async def referral_top_handler(callback: types.CallbackQuery):
+        config = await to_thread(tiers.config)
+        if not config["enabled"]:
+            await callback.answer(_DISABLED, show_alert=True)
+            return
+        await callback.answer()
+        ranking = await to_thread(tiers.ranking, callback.from_user.id)
+        lines = ["🏆 <b>Рейтинг по активным приглашённым</b>", ""]
+        if ranking["rank"] is not None:
+            lines.append(f"Ваше место: <b>{ranking['rank']}</b> · Активных: {ranking['count']}")
         else:
-            lines.append("\n\nПока ещё нет пользователей, которые попали бы в рейтинг.")
-
-        text = "\n".join(lines)
-
-        builder = InlineKeyboardBuilder()
-        builder.button(text="⬅️ Назад", callback_data="show_referral_program")
-        builder.button(text="🏠 Главное меню", callback_data="back_to_main_menu")
-        builder.adjust(1, 1)
-        await callback.message.edit_text(text, reply_markup=builder.as_markup())
+            lines.append("Вы пока не участвуете в рейтинге.")
+        lines.append("")
+        if ranking["top"]:
+            for index, row in enumerate(ranking["top"], 1):
+                lines.append(f"{index}. {html_escape(row['name'])} — {row['count']}")
+        else:
+            lines.append("В рейтинге пока нет участников.")
+        await callback.message.edit_text("\n".join(lines), reply_markup=_page_keyboard("show_referral_top"))
 
 
     # =============================
@@ -234,32 +333,27 @@ def register_referral(user_router: Router) -> None:
 
     _REF_METHOD_LABELS = {"sbp": "СБП", "card": "Номер карты", "usdt_trc20": "USDT TRC20"}
 
-    def _ref_mask(value: str) -> str:
-        s = (value or "").strip()
-        digits = "".join(ch for ch in s if ch.isdigit())
-        if not digits:
-            return html_escape(s)
-        last4 = digits[-4:]
-        return "*" * max(0, len(digits) - 4) + last4
+    def _ref_mask(item: dict) -> str:
+        return rw_repo.mask_referral_requisite(item.get("requisite_value"), item.get("method_type"))
 
-    def _kb_my_balance(withdraw_enabled: bool, can_withdraw_now: bool = False) -> types.InlineKeyboardMarkup:
+    def _kb_my_balance(
+        withdraw_enabled: bool, can_withdraw_now: bool = False, *, back_to_menu: bool = False
+    ) -> types.InlineKeyboardMarkup:
         b = InlineKeyboardBuilder()
         b.button(text="🔄 Перевести на баланс", callback_data="referral_transfer_start")
-        if can_withdraw_now:
+        if withdraw_enabled and can_withdraw_now:
             b.button(text="💸 Вывести", callback_data="referral_withdraw_start")
         if withdraw_enabled:
             b.button(text="🧾 Способы получения", callback_data="referral_payout_methods")
             b.button(text="📋 Запросы на вывод", callback_data="referral_withdraw_requests")
-        b.button(text="⬅️ Назад", callback_data="show_referral_program")
+        b.button(text="⬅️ Назад", callback_data="back_to_main_menu" if back_to_menu else "show_referral_program")
         b.adjust(1)
         return b.as_markup()
 
     @user_router.callback_query(F.data == "referral_my_balance")
-    @registration_required
     async def referral_my_balance(callback: types.CallbackQuery, state: FSMContext):
         # Оставлено для обратной совместимости со старыми сообщениями/кнопками —
         # теперь баланс отображается прямо на экране "Реферальная программа".
-        await callback.answer()
         try:
             await state.clear()
         except Exception:
@@ -275,6 +369,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "referral_withdraw_requests")
     @catch_callback_errors
+    @_private_chat
     async def referral_withdraw_requests(cb: types.CallbackQuery, state: FSMContext):
         try:
             await state.clear()
@@ -290,11 +385,11 @@ def register_referral(user_router: Router) -> None:
                 status = _REF_STATUS_LABELS.get(r.get("status"), r.get("status"))
                 amount = float(r.get("amount") or 0.0)
                 label = _REF_METHOD_LABELS.get(r.get("method_type"), r.get("method_type"))
-                masked = _ref_mask(str(r.get("requisite_value") or ""))
+                masked = _ref_mask(r)
                 extra = f" ({r.get('bank_name')})" if r.get("bank_name") else ""
-                created = r.get("created_at") or ""
+                created = _date_msk(r.get("created_at"))
                 lines.append(
-                    f"• <b>{amount:.2f} ₽</b> — {label}{extra} •{masked}\n"
+                    f"• №{r['id']} · <b>{amount:.2f} ₽</b> — {label}{html_escape(extra)} •{masked}\n"
                     f"  Статус: {status}\n"
                     f"  Дата: {created}"
                 )
@@ -309,6 +404,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "referral_transfer_start")
     @catch_callback_errors
+    @_private_chat
     async def referral_transfer_start(cb: types.CallbackQuery, state: FSMContext):
         try:
             await state.clear()
@@ -333,6 +429,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.message(ReferralWithdraw.waiting_transfer_amount)
     @registration_required
+    @_private_chat
     async def referral_transfer_amount(message: types.Message, state: FSMContext):
         user_id = message.from_user.id
         raw = (message.text or "").replace(",", ".").strip()
@@ -341,41 +438,19 @@ def register_referral(user_router: Router) -> None:
         except Exception:
             await message.answer("Не понял сумму. Пришлите число, например 100.")
             return
-        if amount <= 0:
+        if not isfinite(amount) or amount <= 0:
             await message.answer("Сумма должна быть больше нуля.")
             return
         current = float(get_referral_balance(user_id) or 0.0)
         if amount > current:
             await message.answer(f"На реферальном балансе недостаточно средств. Доступно: {current:.2f} ₽.")
             return
-        if not deduct_from_referral_balance(user_id, amount):
-            await message.answer("❌ Не удалось списать средства с реферального баланса. Попробуйте позже.")
-            return
-        ok = add_to_balance(user_id, amount)
+        ok = await to_thread(
+            referral_operations.transfer_to_main, user_id, amount, message.from_user.username or f"@{user_id}"
+        )
         if not ok:
-            # Откатываем списание, если зачисление не удалось
-            try:
-                add_to_referral_balance(user_id, amount)
-            except Exception:
-                logger.error(f"Не удалось откатить перевод реферального баланса для {user_id} после неудачного зачисления.")
             await message.answer("❌ Не удалось зачислить средства на основной баланс. Попробуйте позже.")
             return
-        try:
-            log_username = message.from_user.username or f"@{user_id}"
-            log_transaction(
-                username=log_username,
-                transaction_id=None,
-                payment_id=str(uuid.uuid4()),
-                user_id=user_id,
-                status='paid',
-                amount_rub=amount,
-                amount_currency=None,
-                currency_name=None,
-                payment_method='ReferralTransfer',
-                metadata=json.dumps({"action": "referral_transfer"})
-            )
-        except Exception as e:
-            logger.warning(f"Не удалось залогировать перевод реферального баланса для {user_id}: {e}")
         try:
             await state.clear()
         except Exception:
@@ -400,7 +475,7 @@ def register_referral(user_router: Router) -> None:
             if mid <= 0:
                 continue
             label = _REF_METHOD_LABELS.get(m.get("method_type"), m.get("method_type"))
-            masked = _ref_mask(str(m.get("requisite_value") or ""))
+            masked = _ref_mask(m)
             extra = f" ({m.get('bank_name')})" if m.get("bank_name") else ""
             b.button(text=f"🗑 {label}{extra} •{masked}", callback_data=f"rpm_delete:{mid}")
         b.button(text="⬅️ Назад", callback_data="referral_my_balance")
@@ -409,6 +484,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "referral_payout_methods")
     @catch_callback_errors
+    @_private_chat
     async def referral_payout_methods(cb: types.CallbackQuery, state: FSMContext):
         try:
             await state.clear()
@@ -426,7 +502,7 @@ def register_referral(user_router: Router) -> None:
         else:
             for i, m in enumerate(items, 1):
                 label = _REF_METHOD_LABELS.get(m.get("method_type"), m.get("method_type"))
-                masked = _ref_mask(str(m.get("requisite_value") or ""))
+                masked = _ref_mask(m)
                 extra = f" ({m.get('bank_name')})" if m.get("bank_name") else ""
                 lines.append(f"{i}. {label}{extra}: <code>{masked}</code>")
         await cb.message.edit_text(
@@ -448,6 +524,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "referral_payout_method_add")
     @catch_callback_errors
+    @_private_chat
     async def referral_payout_method_add(cb: types.CallbackQuery, state: FSMContext):
         if not _ref_withdraw_enabled():
             await cb.answer("Недоступно.", show_alert=True)
@@ -470,6 +547,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data.startswith("rpm_add_type:"))
     @catch_callback_errors
+    @_private_chat
     async def referral_payout_method_add_type(cb: types.CallbackQuery, state: FSMContext):
         method_type = (cb.data or "").split(":", 1)[1]
         if not _ref_method_enabled(method_type):
@@ -492,6 +570,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data.startswith("rpm_bank:"), ReferralWithdraw.waiting_method_bank)
     @catch_callback_errors
+    @_private_chat
     async def referral_payout_method_bank_choice(cb: types.CallbackQuery, state: FSMContext):
         data = await state.get_data()
         banks = data.get("rpm_banks") or []
@@ -510,6 +589,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.message(ReferralWithdraw.waiting_method_value)
     @registration_required
+    @_private_chat
     async def referral_payout_method_value(message: types.Message, state: FSMContext):
         data = await state.get_data()
         method_type = data.get("rpm_type")
@@ -529,13 +609,14 @@ def register_referral(user_router: Router) -> None:
         lines = ["🧾 <b>Способы получения</b>", ""]
         for i, m in enumerate(items, 1):
             label = _REF_METHOD_LABELS.get(m.get("method_type"), m.get("method_type"))
-            masked = _ref_mask(str(m.get("requisite_value") or ""))
+            masked = _ref_mask(m)
             extra = f" ({m.get('bank_name')})" if m.get("bank_name") else ""
             lines.append(f"{i}. {label}{extra}: <code>{masked}</code>")
         await message.answer("\n".join(lines), reply_markup=_kb_payout_methods(items, withdraw_enabled))
 
     @user_router.callback_query(F.data.startswith("rpm_delete:"))
     @catch_callback_errors
+    @_private_chat
     async def referral_payout_method_delete(cb: types.CallbackQuery, state: FSMContext):
         try:
             mid = int((cb.data or "").split(":", 1)[1])
@@ -552,7 +633,7 @@ def register_referral(user_router: Router) -> None:
         else:
             for i, m in enumerate(items, 1):
                 label = _REF_METHOD_LABELS.get(m.get("method_type"), m.get("method_type"))
-                masked = _ref_mask(str(m.get("requisite_value") or ""))
+                masked = _ref_mask(m)
                 extra = f" ({m.get('bank_name')})" if m.get("bank_name") else ""
                 lines.append(f"{i}. {label}{extra}: <code>{masked}</code>")
         await cb.message.edit_text(
@@ -562,6 +643,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data == "referral_withdraw_start")
     @catch_callback_errors
+    @_private_chat
     async def referral_withdraw_start(cb: types.CallbackQuery, state: FSMContext):
         try:
             await state.clear()
@@ -593,7 +675,7 @@ def register_referral(user_router: Router) -> None:
         for m in items[:20]:
             mid = int(m.get("id") or 0)
             label = _REF_METHOD_LABELS.get(m.get("method_type"), m.get("method_type"))
-            masked = _ref_mask(str(m.get("requisite_value") or ""))
+            masked = _ref_mask(m)
             extra = f" ({m.get('bank_name')})" if m.get("bank_name") else ""
             b.button(text=f"{label}{extra} •{masked}", callback_data=f"rwd_method:{mid}")
         b.button(text="❌ Отмена", callback_data="referral_my_balance")
@@ -607,6 +689,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.callback_query(F.data.startswith("rwd_method:"), ReferralWithdraw.waiting_withdraw_choose_method)
     @catch_callback_errors
+    @_private_chat
     async def referral_withdraw_choose_method(cb: types.CallbackQuery, state: FSMContext):
         try:
             mid = int((cb.data or "").split(":", 1)[1])
@@ -633,6 +716,7 @@ def register_referral(user_router: Router) -> None:
 
     @user_router.message(ReferralWithdraw.waiting_withdraw_amount)
     @registration_required
+    @_private_chat
     async def referral_withdraw_amount(message: types.Message, state: FSMContext):
         if not _ref_withdraw_enabled():
             await message.answer("Вывод средств временно недоступен.")
@@ -650,7 +734,7 @@ def register_referral(user_router: Router) -> None:
         except Exception:
             await message.answer(f"Не понял сумму. Пришлите число, например {min_withdraw:.0f}.")
             return
-        if amount < min_withdraw:
+        if not isfinite(amount) or amount < min_withdraw:
             await message.answer(f"Минимальная сумма для вывода: {min_withdraw:.0f} ₽.")
             return
         ok, msg, new_id = create_referral_withdrawal_request(message.from_user.id, amount, int(method_id))

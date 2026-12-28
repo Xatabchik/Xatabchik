@@ -46,7 +46,7 @@ async def show_payment_options(message: types.Message, state: FSMContext):
     discount_applied = False
     message_text = CHOOSE_PAYMENT_METHOD_MESSAGE
 
-    if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0:
+    if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
         discount_percentage_str = get_setting("referral_discount") or "0"
         discount_percentage = Decimal(discount_percentage_str)
         

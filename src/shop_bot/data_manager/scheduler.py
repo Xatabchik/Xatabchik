@@ -16,6 +16,7 @@ from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import backup_manager
 from shop_bot.data_manager import auto_renew_ledger
+from shop_bot.data_manager import referral_tiers
 from shop_bot.data_manager import key_write_guard
 
 from shop_bot.modules import remnawave_api
@@ -1875,6 +1876,34 @@ def _maybe_auto_close_idle_tickets() -> None:
         logger.error("Scheduler: ошибка автозакрытия тикетов: %s", e, exc_info=True)
 
 
+async def check_referral_tiers(bot: Bot | None):
+    await asyncio.to_thread(referral_tiers.refresh)
+    if not bot:
+        return
+    for event in await asyncio.to_thread(referral_tiers.claim_notifications):
+        uid = event["user_id"]
+        try:
+            user = await asyncio.to_thread(database.get_user, uid)
+            if not user or not can_receive_telegram(user):
+                continue
+            level = event["new_level"]
+            title = {
+                "up": f"🎉 Вы достигли уровня «{level}»!",
+                "down": f"Ваш уровень снижен до «{level}».",
+                "restored": f"✅ Уровень «{level}» сохранён. Понижение отменено.",
+                "warning": f"⚠️ Для сохранения уровня «{level}» не хватает активных рефералов.",
+            }[event["event"]]
+            if event["grace_until"]:
+                deadline = datetime.fromisoformat(event["grace_until"]) + timedelta(hours=3)
+                title += f"\nПересмотр: {deadline:%d.%m.%Y в %H:%M} МСК."
+            await bot.send_message(uid, (
+                f"{title}\nАктивных платящих рефералов: {event['active_count']}."
+                f"\nВаш процент: {event['percentage']:g}%."
+            ), parse_mode=None)
+        except Exception:
+            logger.warning("Не удалось доставить событие уровня %s", event["id"], exc_info=True)
+
+
 async def periodic_subscription_check(bot_controller: BotController):
     logger.info("Scheduler: Планировщик фоновых задач запущен.")
     await asyncio.sleep(10)
@@ -1898,6 +1927,10 @@ async def periodic_subscription_check(bot_controller: BotController):
 
             bot = bot_controller.get_bot_instance() if bot_controller.get_status().get("is_running") else None
             await _maybe_collect_resource_metrics(bot)
+            try:
+                await check_referral_tiers(bot)
+            except Exception:
+                logger.exception("Не удалось проверить партнёрские уровни")
 
             if bot_controller.get_status().get("is_running"):
                 bot = bot_controller.get_bot_instance()

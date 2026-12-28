@@ -71,7 +71,7 @@ def register_payment_create(user_router: Router) -> None:
         base_price = Decimal(str(plan['price']))
         price_rub = base_price
 
-        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0:
+        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
             discount_percentage_str = get_setting("referral_discount") or "0"
             discount_percentage = Decimal(discount_percentage_str)
             if discount_percentage > 0:
@@ -198,7 +198,7 @@ def register_payment_create(user_router: Router) -> None:
         # финальная цена (учитывает рефералку/промокод)
         base_price = Decimal(str(plan['price']))
         user_data = get_user(callback.from_user.id) or {}
-        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0:
+        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
             try:
                 discount_percentage = Decimal(str(get_setting("referral_discount") or "0"))
             except Exception:
@@ -285,7 +285,7 @@ def register_payment_create(user_router: Router) -> None:
 
         base_price = Decimal(str(plan['price']))
         user_data = get_user(callback.from_user.id) or {}
-        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0:
+        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
             try:
                 discount_percentage = Decimal(str(get_setting("referral_discount") or "0"))
             except Exception:
@@ -394,7 +394,7 @@ def register_payment_create(user_router: Router) -> None:
         base_price = Decimal(str(plan['price']))
         price_rub_decimal = base_price
 
-        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0:
+        if user_data.get('referred_by') and user_data.get('total_spent', 0) == 0 and get_setting("enable_referrals") == "true":
             discount_percentage_str = get_setting("referral_discount") or "0"
             discount_percentage = Decimal(discount_percentage_str)
             if discount_percentage > 0:

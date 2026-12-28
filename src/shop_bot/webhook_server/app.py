@@ -50,6 +50,7 @@ from shop_bot.support_bot_controller import SupportBotController
 from shop_bot.data_manager import speedtest_runner
 from shop_bot.data_manager import resource_monitor
 from shop_bot.data_manager import backup_manager
+from shop_bot.data_manager import referral_tiers
 from shop_bot.data_manager.payment_flow_log import log_dispatch_done, log_payment_stage
 from shop_bot.data_manager.yookassa_link import decide_yookassa_link
 from shop_bot.data_manager import remnawave_repository as rw_repo
@@ -393,8 +394,6 @@ ALL_SETTINGS_KEYS = [
     "rollypay_signing_secret",
     "rollypay_payment_method",
     "domain",
-    "referral_percentage",
-    "referral_discount",
     "ton_wallet_address",
     "tonapi_key",
     "force_subscription",
@@ -403,12 +402,6 @@ ALL_SETTINGS_KEYS = [
     "trial_traffic_limit_gb",
     "trial_device_limit",
     "trial_default_host",
-    "enable_referrals",
-    "minimum_withdrawal",
-    "enable_fixed_referral_bonus",
-    "fixed_referral_bonus_amount",
-    "referral_reward_type",
-    "referral_on_start_referrer_amount",
     "support_forum_chat_id",
     "ticket_auto_close_days",
     "support_bot_token",
@@ -861,7 +854,7 @@ def create_webhook_app(bot_controller_instance):
     def login_required(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            if 'logged_in' not in session:
+            if session.get('logged_in') is not True:
                 return redirect(url_for('login_page'))
             return f(*args, **kwargs)
         return decorated_function
@@ -1610,6 +1603,23 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/referral-program/settings', methods=['POST'])
     @login_required
     def referral_program_settings_route():
+        shared_keys = ("minimum_withdrawal", "referral_discount")
+        config = referral_tiers.config()
+        revision = request.form.get("referral_revision", type=int)
+        if "referral_revision" in request.form and revision != config["revision"]:
+            flash("Условия уже изменились. Проверьте актуальные настройки.", "warning")
+            return redirect(url_for("referral_program_settings_page"))
+        if config["mode"] == "legacy":
+            keys = (*shared_keys, "referral_reward_type", "fixed_referral_bonus_amount",
+                    "referral_on_start_referrer_amount")
+            changes = {key: request.form[key] for key in keys if key in request.form}
+            if changes and not referral_tiers.update_legacy(changes, revision):
+                flash("Условия уже изменились. Проверьте актуальные настройки.", "warning")
+                return redirect(url_for("referral_program_settings_page"))
+        else:
+            for key in shared_keys:
+                if key in request.form:
+                    update_setting(key, request.form[key])
         checkbox_keys = [
             "referral_withdraw_enabled",
             "referral_withdraw_sbp_enabled",
@@ -1617,15 +1627,16 @@ def create_webhook_app(bot_controller_instance):
             "referral_withdraw_usdt_enabled",
         ]
         for key in checkbox_keys:
-            values = request.form.getlist(key) or ['off']
+            # Each withdrawal switch already posts a hidden "off" value.
+            # A partial settings form must not disable unrelated methods.
+            values = request.form.getlist(key)
+            if not values:
+                continue
             raw = values[-1]
             update_setting(key, 'true' if str(raw).lower() in ('on', 'true', '1', 'yes') else 'false')
 
-        for key in ("referral_reward_type", "minimum_withdrawal", "referral_percentage",
-                    "fixed_referral_bonus_amount", "referral_on_start_referrer_amount",
-                    "referral_discount", "referral_withdraw_sbp_banks"):
-            if key in request.form:
-                update_setting(key, request.form.get(key))
+        if "referral_withdraw_sbp_banks" in request.form:
+            update_setting("referral_withdraw_sbp_banks", request.form["referral_withdraw_sbp_banks"])
 
         flash('Настройки реферальной программы сохранены.', 'success')
         return redirect(url_for('referral_program_settings_page'))
@@ -4828,7 +4839,6 @@ def create_webhook_app(bot_controller_instance):
 
             
             checkbox_keys = [
-                "enable_referrals",
                 "enable_referral_days_bonus",
                 "force_subscription",
                 "key_info_show_connect_device",
@@ -4851,6 +4861,12 @@ def create_webhook_app(bot_controller_instance):
                 values = request.form.getlist(checkbox_key) or ['off']
                 raw = values[-1]
                 value = 'true' if str(raw).lower() in ('on','true','1','yes') else 'false'
+                if checkbox_key == "enable_referral_days_bonus":
+                    if checkbox_key in request.form and value != get_setting(checkbox_key):
+                        revision = request.form.get("referral_revision", type=int)
+                        if not referral_tiers.update_legacy({checkbox_key: value}, revision):
+                            flash("Настройка бонуса не сохранена: условия программы изменились.", "warning")
+                    continue
                 update_setting(checkbox_key, value)
 
             try:
@@ -7852,9 +7868,11 @@ def create_webhook_app(bot_controller_instance):
 
     from shop_bot.webhook_server.npd_admin import register_npd_admin
     from shop_bot.webhook_server.contest_admin import register_contest_admin
+    from shop_bot.webhook_server.referral_admin import register_referral_admin
 
     register_npd_admin(flask_app, login_required)
     register_contest_admin(flask_app, login_required, get_common_template_data)
+    register_referral_admin(flask_app, login_required, get_common_template_data)
 
     return flask_app
 

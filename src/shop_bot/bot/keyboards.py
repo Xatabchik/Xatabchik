@@ -45,6 +45,11 @@ def _get_notifications_support_url() -> str:
     return custom or SUPPORT_URL
 
 
+def _referrals_enabled() -> bool:
+    value = get_setting("enable_referrals")
+    return value is None or str(value).strip().lower() in {"true", "1", "yes", "on", "y"}
+
+
 def _ru_days(n: int) -> str:
     """Русское склонение слова "день".
 
@@ -122,7 +127,8 @@ def create_main_menu_keyboard(
 
     builder.button(text="💼 Мой баланс", callback_data="referral_my_balance")
 
-    builder.button(text=(get_setting("btn_referral_text") or "🤝 Реферальная программа"), callback_data="show_referral_program")
+    if _referrals_enabled():
+        builder.button(text=(get_setting("btn_referral_text") or "🤝 Реферальная программа"), callback_data="show_referral_program")
 
     # Franchise: create clone bot
     if show_create_bot:
@@ -145,7 +151,7 @@ def create_main_menu_keyboard(
     
 
     # Делаем адаптивную сетку: 2 кнопки в ряд, одиночные — отдельной строкой.
-    buttons_total = len(builder.buttons)
+    buttons_total = sum(1 for _ in builder.buttons)
     if trial_available:
         buttons_total -= 1
     if is_admin:
@@ -302,6 +308,14 @@ def create_admin_payment_detail_keyboard(provider: str, *, flags: dict | None = 
 def create_admin_payments_cancel_keyboard(back_callback: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="❌ Отмена", callback_data=back_callback)
+    return builder.as_markup()
+
+
+def create_admin_referral_summary_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="🔄 Обновить", callback_data="admin_referral")
+    builder.button(text="⬅️ Назад", callback_data="admin_settings_menu")
+    builder.adjust(1)
     return builder.as_markup()
 
 
@@ -2369,6 +2383,7 @@ def create_dynamic_keyboard(
         keys_count = len(regular_keys)
         buy_text_setting = (get_setting("btn_buy_key_text") or "🛒 Купить ключ")
         replaced_my_keys_with_buy = False
+        has_balance = any(btn.get("callback_data") == "referral_my_balance" for btn in button_configs)
         
 
         rows: dict[int, list[dict]] = {}
@@ -2403,6 +2418,13 @@ def create_dynamic_keyboard(
 
                 if contests.ui_hidden() and contests.is_contest_callback(callback_data):
                     continue
+
+                if callback_data == "show_referral_program" and not _referrals_enabled():
+                    if has_balance:
+                        continue
+                    # Доступ к уже начисленным средствам остаётся и после отключения.
+                    text, callback_data = "💼 Мой баланс", "referral_my_balance"
+                    has_balance = True
 
 
                 # Если ключей нет — меняем «Мои ключи» (по id или по action) на «Купить ключ»
@@ -2443,9 +2465,9 @@ def create_dynamic_keyboard(
 
             has_wide = any(int(b.get('button_width', 1) or 1) > 1 for b in included_row)
             if has_wide and row_buttons_objs:
-
-                builder.row(row_buttons_objs[0])
-                layout.append(1)
+                # В стандартном меню подарок и рефералка делят одну широкую строку.
+                builder.row(*row_buttons_objs, width=1)
+                layout.extend([1] * len(row_buttons_objs))
             else:
 
                 if len(row_buttons_objs) >= 2:

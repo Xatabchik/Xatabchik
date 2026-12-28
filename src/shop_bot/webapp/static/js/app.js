@@ -3668,47 +3668,203 @@ function toggleSection(id) {
 }
 
 // ── Referral info ────────────────────────────────────────────────
+function _referralMoney(value) {
+    return Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
+}
+
+async function _referralData(endpoint, page) {
+    // apiFetch передаёт Bearer или HttpOnly cookie. В Mini App без сессии
+    // сервер может проверить подписанные данные Telegram.
+    const response = await window.apiFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ page, init_data: window.getTgInitData?.() || undefined })
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error('Не удалось загрузить данные программы.');
+    return data;
+}
+
+function _referralDate(utc, withTime = false) {
+    if (!utc) return '—';
+    const date = new Date(utc.replace(' ', 'T') + 'Z');
+    if (Number.isNaN(date.getTime())) return '—';
+    const opts = { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric' };
+    if (!withTime) return date.toLocaleDateString('ru-RU', opts);
+    return date.toLocaleString('ru-RU', { ...opts, hour: '2-digit', minute: '2-digit' }) + ' МСК';
+}
+
+function _referralButton(label, handler, icon) {
+    const button = _payoutDom('button', 'bg-primary/10 text-primary hover:bg-primary/20 rounded-xl text-[11px] font-bold px-3 py-2');
+    button.type = 'button';
+    if (icon) {
+        const symbol = _payoutDom('span', 'material-symbols-rounded text-sm', icon);
+        symbol.setAttribute('aria-hidden', 'true');
+        button.appendChild(symbol);
+    }
+    button.appendChild(_payoutDom('span', '', label));
+    button.addEventListener('click', handler);
+    return button;
+}
+
+function _referralLevelCard(stats) {
+    const label = level => [level.emoji, level.name].filter(Boolean).join(' ');
+    const rate = percent => Number(percent).toLocaleString('ru-RU') + '%';
+    const activeCount = count => new Intl.PluralRules('ru-RU').select(count) === 'one'
+        ? `${count} активный участник` : `${count} активных участников`;
+    const card = _payoutDom('section', 'ref-tier glass-card border border-white/10 rounded-2xl p-4 flex flex-col gap-2 text-xs');
+    const header = _payoutDom('div', 'flex items-center justify-between gap-3');
+    const level = _payoutDom('div', 'min-w-0');
+    level.appendChild(_payoutDom('div', 'text-gray-400', 'Ваш уровень'));
+    level.appendChild(_payoutDom('h2', 'text-lg font-bold text-white', label(stats.level)));
+    const reward = _payoutDom('div', 'text-right shrink-0');
+    reward.appendChild(_payoutDom('div', 'text-gray-400', stats.override != null ? 'Личная ставка' : 'Ваша ставка'));
+    reward.appendChild(_payoutDom('div', 'text-xl font-black text-primary', rate(stats.percentage)));
+    header.append(level, reward);
+    card.appendChild(header);
+    const counts = _payoutDom('dl', 'grid grid-cols-3 gap-2 text-center');
+    const inactive = Math.max(0, stats.total_count - stats.active_count);
+    for (const [name, value] of [['Приглашено', stats.total_count], ['Активных', stats.active_count], ['Неактивных', inactive]]) {
+        const cell = _payoutDom('div', 'min-w-0');
+        cell.append(_payoutDom('dt', 'text-[10px] text-gray-400', name), _payoutDom('dd', 'text-sm font-bold', value));
+        counts.appendChild(cell);
+    }
+    card.appendChild(counts);
+
+    const next = stats.next_level;
+    if (next) {
+        const progress = _payoutDom('progress');
+        progress.max = Math.max(1, next.threshold);
+        progress.value = stats.active_count;
+        progress.setAttribute('aria-label', 'Активные приглашённые до следующего уровня');
+        card.appendChild(progress);
+        const left = Math.max(0, next.threshold - stats.active_count);
+        card.appendChild(_payoutDom('div', 'text-gray-300', `До уровня «${next.name}» (${rate(next.percentage)}) — ещё ${activeCount(left)}.`));
+    } else {
+        card.appendChild(_payoutDom('div', 'text-primary font-bold', 'Достигнут максимальный уровень'));
+    }
+    if (stats.grace_until) {
+        card.appendChild(_payoutDom('p', 'text-yellow-400', `Уровень сохранится до ${_referralDate(stats.grace_until, true)}. Порог для сохранения — ${activeCount(stats.level.threshold)}.`));
+    }
+
+    const details = _payoutDom('details', 'border-t border-white/10');
+    details.appendChild(_payoutDom('summary', 'text-primary font-bold', 'Все уровни и ставки'));
+    details.appendChild(_payoutDom('p', 'text-gray-400 mb-1', 'Активными считаются приглашённые с действующей оплаченной подпиской. Ставка — ваша доля от их оплат.'));
+    if (stats.override != null) {
+        details.appendChild(_payoutDom('p', 'text-primary', 'Для вас действует личная ставка независимо от уровня.'));
+    }
+    for (const tier of stats.levels) {
+        const row = _payoutDom('div', 'flex items-center gap-2 py-2');
+        const current = tier.id === stats.level.id;
+        row.appendChild(_payoutDom('span', 'flex-1 font-bold ' + (current ? 'text-primary' : 'text-white'), label(tier)));
+        row.appendChild(_payoutDom('span', 'text-gray-400', `от ${tier.threshold}`));
+        row.appendChild(_payoutDom('span', 'font-bold text-white', rate(tier.percentage)));
+        if (current) row.setAttribute('aria-current', 'true');
+        details.appendChild(row);
+    }
+    card.appendChild(details);
+    return card;
+}
+
+function _referralStats(stats, tiered) {
+    const grid = _payoutDom('div', tiered ? 'ref-stats' : 'grid grid-cols-3 gap-2 mb-1');
+    const metric = (label, value, highlight = false) => {
+        const tile = _payoutDom('div', 'bg-white/5 rounded-xl p-2 text-center');
+        tile.appendChild(_payoutDom('div', 'text-[10px] text-gray-400 font-bold mb-1', label));
+        tile.appendChild(_payoutDom('div', 'text-sm font-black ' + (highlight ? 'text-primary' : 'text-white'), value));
+        grid.appendChild(tile);
+    };
+    if (!tiered) metric('Рефералы', stats.count);
+    metric('Заработано', _referralMoney(stats.earned));
+    if (tiered) {
+        metric('За месяц', _referralMoney(stats.earned_month));
+        metric('Выведено', _referralMoney(stats.withdrawn));
+    }
+    metric('Доступно', _referralMoney(stats.available), true);
+    return grid;
+}
+
+function _referralListRow(item, invitees) {
+    const row = _payoutDom('div', 'flex items-center gap-2 bg-white/5 rounded-xl p-3');
+    const details = _payoutDom('div', 'flex-1 min-w-0');
+    row.appendChild(details);
+    if (invitees) {
+        details.appendChild(_payoutDom('div', 'font-bold text-white', `Участник №${item.number}`));
+        details.appendChild(_payoutDom('div', 'text-gray-400', `Регистрация: ${_referralDate(item.registered_at)}`));
+        row.appendChild(_payoutDom('span', item.active ? 'text-primary' : 'text-gray-400', item.active ? 'Активен' : 'Неактивен'));
+    } else {
+        const parts = [];
+        if (item.percentage != null) parts.push(Number(item.percentage).toLocaleString('ru-RU') + '%');
+        if (item.base_amount != null) parts.push('от ' + _referralMoney(item.base_amount));
+        details.appendChild(_payoutDom('div', 'font-bold text-white', [item.title, item.level_name, parts.join(' ')].filter(Boolean).join(' · ')));
+        details.appendChild(_payoutDom('div', 'text-gray-400', _referralDate(item.created_at, true)));
+        const status = item.status_label + (item.processed_at ? ' · ' + _referralDate(item.processed_at, true) : '');
+        details.appendChild(_payoutDom('div', 'text-gray-300', status));
+        const credit = item.amount > 0;
+        const amount = (credit ? '+' : '−') + _referralMoney(Math.abs(item.amount));
+        row.appendChild(_payoutDom('span', 'font-bold ' + (credit ? 'text-primary' : 'text-red-400'), amount));
+    }
+    return row;
+}
+
+function _openReferralList(invitees, total) {
+    const modal = _openReferralActionModal(invitees ? 'Приглашённые' : 'История операций');
+    if (!modal) return;
+    // Рисуем только внутри своего контейнера: запоздавший ответ не заменит другое окно.
+    const list = _payoutDom('div', 'ref-list flex flex-col gap-2 text-[11px]');
+    list.setAttribute('aria-live', 'polite');
+    list.tabIndex = -1;
+    list.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeActionModal();
+    });
+    modal.replaceChildren(list);
+    if (invitees) modal.prepend(_payoutDom('p', 'text-xs text-gray-400 mb-2', `Всего приглашённых: ${total}`));
+    const endpoint = invitees ? '/api/referral/invitees' : '/api/referral/history';
+    async function load(page) {
+        modal.scrollTop = 0;
+        list.focus({ preventScroll: true });
+        list.replaceChildren(_payoutDom('div', 'text-center text-gray-400 py-3', 'Загрузка…'));
+        try {
+            const data = await _referralData(endpoint, page);
+            list.replaceChildren(...data.items.map(item => _referralListRow(item, invitees)));
+            if (!data.items.length) {
+                list.appendChild(_payoutDom('div', 'text-center text-gray-400 py-3', invitees ? 'Пока нет приглашённых' : 'Операций пока нет'));
+            }
+            if (page > 1 || data.has_more) {
+                const nav = _payoutDom('div', 'flex items-center justify-between gap-2');
+                const back = _referralButton('Назад', () => load(page - 1));
+                const forward = _referralButton('Далее', () => load(page + 1));
+                back.disabled = page <= 1;
+                forward.disabled = !data.has_more;
+                nav.append(back, _payoutDom('span', 'text-gray-400', `Страница ${page}`), forward);
+                list.appendChild(nav);
+            }
+        } catch {
+            list.replaceChildren(_payoutDom('p', 'text-center text-gray-400 py-3', 'Не удалось загрузить список.'),
+                _referralButton('Повторить', () => load(page)));
+        }
+    }
+    return load(1);
+}
+
 async function loadReferralInfo() {
-    const token = window.getAuthToken();
-    const userId = window._currentUserId;
-    if (!token && !userId) return;
+    const loading = document.getElementById('referral-info-loading');
+    const content = document.getElementById('referral-info-content');
+    if (!content) return;
     try {
-        const resp = await fetch('/api/user/referral-info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token, user_id: userId })
-        });
-        const d = await resp.json();
-        const loading = document.getElementById('referral-info-loading');
-        const content = document.getElementById('referral-info-content');
-        if (loading) loading.style.display = 'none';
-        if (!d.ok || !content) return;
-        content.classList.remove('hidden');
+        const d = await _referralData('/api/user/referral-info');
         window._referralAvailableBalance = parseFloat(d.available) || 0;
         if (typeof d.has_open_request === 'boolean') {
             window._referralHasOpenWithdraw = d.has_open_request;
         }
         _refreshWithdrawButtonState();
 
-        const botLink = d.bot_link || '';
-        const webLink = d.webapp_link || '';
+        const tiered = d.enabled && d.mode === 'tiered';
+        const botLink = d.enabled === false ? '' : d.bot_link || '';
+        const webLink = d.enabled === false ? '' : d.webapp_link || '';
         const shareText = d.share_text || '🌐Обход глушилок и блокировок на любом устройстве! 😊';
-        content.innerHTML = `
-        <div class="glass-card border border-white/10 rounded-2xl p-4 flex flex-col gap-3">
-            <div class="grid grid-cols-3 gap-2 mb-1">
-                <div class="bg-white/5 rounded-xl p-2 text-center">
-                    <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Рефералы</div>
-                    <div class="text-sm font-black text-white">${d.count}</div>
-                </div>
-                <div class="bg-white/5 rounded-xl p-2 text-center">
-                    <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Заработано</div>
-                    <div class="text-sm font-black text-white truncate">${d.earned.toFixed(0)} ₽</div>
-                </div>
-                <div class="bg-white/5 rounded-xl p-2 text-center">
-                    <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Доступно</div>
-                    <div class="text-sm font-black text-primary truncate">${d.available.toFixed(0)} ₽</div>
-                </div>
-            </div>
+        const card = _payoutDom('div', 'glass-card border border-white/10 rounded-2xl p-4 flex flex-col gap-3');
+        card.innerHTML = `
             ${botLink ? `
             <div>
                 <div class="text-[9px] text-gray-500 uppercase font-bold tracking-wider mb-1">Ссылка в Telegram</div>
@@ -3720,7 +3876,7 @@ async function loadReferralInfo() {
                     <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(botLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
                         QR
                     </button>
-                    <a href="https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
+                    <a href="https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}" target="_blank" rel="noopener noreferrer" aria-label="Поделиться ссылкой на бота"
                        class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
@@ -3737,15 +3893,31 @@ async function loadReferralInfo() {
                     <button type="button" data-qr-action="link" data-url="${escapeHtmlAttr(webLink)}" title="QR-код ссылки" aria-label="QR-код ссылки" class="link-action-btn shrink-0 bg-primary/20 text-primary rounded-lg text-[10px] font-bold hover:bg-primary/30 active:scale-95 transition-all">
                         QR
                     </button>
-                    <a href="https://t.me/share/url?url=${encodeURIComponent(webLink)}&text=${encodeURIComponent(shareText)}" target="_blank"
+                    <a href="https://t.me/share/url?url=${encodeURIComponent(webLink)}&text=${encodeURIComponent(shareText)}" target="_blank" rel="noopener noreferrer" aria-label="Поделиться ссылкой на сайт"
                        class="link-action-btn shrink-0 bg-[#0088cc]/20 text-[#00aaff] rounded-lg hover:bg-[#0088cc]/30 active:scale-95 transition-all">
                         <span class="material-symbols-rounded text-sm">send</span>
                     </a>
                 </div>
-            </div>` : ''}
-        </div>`;
-    } catch (e) {
-        console.error('Referral info error:', e);
+            </div>` : ''}`;
+        card.prepend(_referralStats(d, tiered));
+        if (tiered) {
+            const actions = _payoutDom('div', 'ref-actions');
+            actions.append(_referralButton('Приглашённые', () => _openReferralList(true, d.total_count), 'group'),
+                _referralButton('История операций', () => _openReferralList(false), 'receipt_long'));
+            card.appendChild(actions);
+            content.replaceChildren(_referralLevelCard(d), card);
+        } else {
+            if (d.enabled === false) {
+                card.appendChild(_payoutDom('p', 'text-xs text-gray-400', 'Новые начисления приостановлены. Заработанные средства остаются на балансе.'));
+            }
+            content.replaceChildren(card);
+        }
+    } catch {
+        content.replaceChildren(_payoutDom('p', 'text-center text-xs text-gray-400', 'Не удалось загрузить данные.'),
+            _referralButton('Повторить', window._loadReferralPage));
+    } finally {
+        if (loading) loading.style.display = 'none';
+        content.classList.remove('hidden');
     }
 }
 
@@ -3769,15 +3941,10 @@ window._loadHomeStats = async function () {
         await refreshBalance({ silent: true });
     } catch (e) { /* silent */ }
     try {
-        const token = window.getAuthToken();
-        const resp = await fetch('/api/user/referral-info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token, user_id: window._currentUserId })
-        });
-        const d = await resp.json();
         const refEl = document.getElementById('home-referral');
-        if (refEl && d.ok) refEl.textContent = d.available.toFixed(0) + ' ₽';
+        if (!refEl) return;
+        const d = await _referralData('/api/user/referral-info');
+        refEl.textContent = _referralMoney(d.available);
     } catch (e) { /* silent */ }
 };
 

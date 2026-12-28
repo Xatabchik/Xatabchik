@@ -6,6 +6,7 @@ import logging
 import sqlite3
 
 from . import database as db
+from . import referral_operations
 from .db.gifts import _transfer_gift
 from .db.users import _register_user
 
@@ -37,8 +38,11 @@ def _credit(cur, uid, rid):
         return None
     settings = dict(cur.execute("""
         SELECT key, value FROM bot_settings
-        WHERE key IN ('referral_reward_type', 'referral_on_start_referrer_amount')
+        WHERE key IN ('referral_reward_type', 'referral_on_start_referrer_amount',
+                      'referral_mode', 'enable_referrals')
     """).fetchall())
+    if settings.get("referral_mode", "legacy") != "legacy" or settings.get("enable_referrals") != "true":
+        return None
     if (settings.get("referral_reward_type") or "").strip() != "fixed_start_referrer":
         return None
     try:
@@ -60,6 +64,7 @@ def _credit(cur, uid, rid):
                          referral_balance_all = COALESCE(referral_balance_all, 0) + ?
         WHERE telegram_id = ?
     """, (float(amount), float(amount), rid))
+    referral_operations.record(cur, rid, "start", float(amount))
     return amount
 
 
