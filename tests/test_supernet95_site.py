@@ -230,11 +230,15 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     mini_page = mini_cabinet.get("/")
     assert mini_page.status_code == 200
     assert 'id="home-page"' in mini_page.text
-    assert 'id="notifications-page"' not in mini_page.text
-    assert "site-desk-heading" not in mini_page.text
-    assert 'id="settings-page"' not in mini_page.text
-    assert 'id="contest-page"' not in mini_page.text
-    assert "/static/js/site-cabinet.js" not in mini_page.text
+    assert 'id="notifications-page"' in mini_page.text
+    assert "site-desk-heading" in mini_page.text
+    assert 'id="settings-page"' in mini_page.text
+    assert 'id="contest-page"' in mini_page.text
+    assert "/static/js/site-cabinet.js" in mini_page.text
+    assert "miniapp-cabinet" in mini_page.text
+    assert mini_cabinet.get("/api/site/notifications").status_code == 200
+    assert mini_cabinet.get("/api/site/settings").status_code == 200
+    assert mini_cabinet.get("/api/site/contest").status_code == 200
     assert "Xatab VPN" in cabinet.text
     assert "SuperNet95" not in cabinet.text
     assert "{{ panel_brand_title }}" not in cabinet.text

@@ -1,6 +1,10 @@
-/* Website cabinet sections transferred from the public-site cabinet. */
+/* Cabinet sections shared by the public site and the Mini App. */
 (function () {
     if (!document.body.classList.contains('website-cabinet')) return;
+
+    function loginUrl() {
+        return document.body.classList.contains('miniapp-cabinet') ? '/' : '/login';
+    }
 
     const SITE_HASHES = ['contest', 'notifications', 'settings'];
     const MINI_PAGES = [
@@ -489,7 +493,7 @@
         try {
             const response = await window.apiFetch('/api/site/contest?page=' + contestPage);
             if (response.status === 401) {
-                window.location.href = '/login';
+                window.location.href = loginUrl();
                 return;
             }
             const data = await response.json();
@@ -510,7 +514,7 @@
         try {
             const response = await window.apiFetch('/api/site/notifications');
             if (response.status === 401) {
-                window.location.href = '/login';
+                window.location.href = loginUrl();
                 return;
             }
             const data = await response.json();
@@ -881,7 +885,7 @@
         });
         const logout = () => {
             window.removeAuthToken();
-            window.location.href = '/login';
+            window.location.href = loginUrl();
         };
         document.getElementById('site-settings-logout')?.addEventListener('click', logout);
         document.getElementById('site-nav-logout')?.addEventListener('click', logout);

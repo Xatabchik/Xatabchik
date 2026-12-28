@@ -37,7 +37,7 @@ def _open_contest(**overrides):
     return contests.save(None, data, True)
 
 
-def test_site_contest_requires_session_and_stays_out_of_mini_app(temp_db):
+def test_site_contest_requires_session_and_is_shown_in_mini_app(temp_db):
     insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
     site = _site()
     assert site.get("/api/site/contest").status_code == 401
@@ -63,8 +63,10 @@ def test_site_contest_requires_session_and_stays_out_of_mini_app(temp_db):
     mini.cookies.set("auth_token", issue_auth_token(OWNER))
     page = mini.get("/")
     assert page.status_code == 200
-    assert 'id="contest-page"' not in page.text
-    assert 'id="nav-contest"' not in page.text
+    assert 'id="contest-page"' in page.text
+    assert 'id="nav-contest"' in page.text
+    assert "miniapp-cabinet" in page.text
+    assert mini.get("/api/site/contest").status_code == 200
 
 
 def test_site_contest_returns_own_tickets_and_hides_other_users(temp_db):

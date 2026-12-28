@@ -138,5 +138,6 @@ __all__ = [
     "_resolve_authenticated_user",
     "_unauthorized",
     "_require_authenticated_user",
+    "_set_webapp_auth_cookie",
     "_legacy_auth_token_redirect",
 ]

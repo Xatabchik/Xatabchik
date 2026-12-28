@@ -118,7 +118,7 @@ def _without_contest_ui(content: str) -> str:
     return content
 
 
-def _inject_website_cabinet(content: str) -> str:
+def _inject_website_cabinet(content: str, *, miniapp: bool = False) -> str:
     contest_hidden = contests.ui_hidden()
     site_nav = _SITE_NAV
     if contest_hidden:
@@ -135,12 +135,13 @@ def _inject_website_cabinet(content: str) -> str:
         '<link rel="stylesheet" href="/static/css/site.css" />\n</head>',
         1,
     )
+    cabinet_class = "website-cabinet miniapp-cabinet" if miniapp else "website-cabinet"
+    if contest_hidden:
+        cabinet_class += " contest-ui-hidden"
     content = content.replace(
         'class="bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">',
         (
-            'class="website-cabinet contest-ui-hidden bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
-            if contest_hidden
-            else 'class="website-cabinet bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
+            f'class="{cabinet_class} bg-background-light dark:bg-background-dark text-gray-900 dark:text-gray-100 h-screen [height:100dvh] flex justify-center antialiased selection:bg-primary selection:text-white transition-colors duration-300">'
         ),
         1,
     )
@@ -392,8 +393,7 @@ async def _render_main_page(user_id: int, *, website: bool = False):
     }
     
     content = _process_template_placeholders(content, user_id, webapp_settings, context)
-    if website:
-        content = _inject_website_cabinet(content)
+    content = _inject_website_cabinet(content, miniapp=not website)
     return HTMLResponse(content=content)
 
 

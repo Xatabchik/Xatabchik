@@ -28,6 +28,14 @@ def test_cabinet_notifications_include_broadcast(temp_db):
     other = TestClient(app, base_url="https://shop.example")
     other.cookies.set("auth_token", issue_auth_token(44002))
     assert other.get("/api/site/notifications").json() == {"notifications": []}
+    from shop_bot.webapp.handlers import app as mini_app
+
+    mini = TestClient(mini_app)
+    assert mini.get("/api/site/notifications").status_code == 401
+    mini.cookies.set("auth_token", token)
+    mini_payload = mini.get("/api/site/notifications").json()
+    assert mini_payload["notifications"][0]["id"] == f"broadcast-{note_id}"
+    assert mini_payload["notifications"][0]["message"] == "Текст рассылки"
 
 
 def test_html_broadcast_becomes_plain_email():
