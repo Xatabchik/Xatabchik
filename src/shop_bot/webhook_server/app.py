@@ -138,7 +138,7 @@ from shop_bot.data_manager.database import (
     create_broadcast_campaign, get_broadcast_campaigns, get_broadcast_campaign,
     update_broadcast_campaign, toggle_broadcast_campaign, delete_broadcast_campaign,
     get_pending_broadcast_recipients, record_broadcast_sends, mark_broadcast_run,
-    get_broadcast_stats,
+    get_broadcast_stats, broadcast_audience_label, normalize_broadcast_targeting,
 )
 from shop_bot.data_manager.database import (
     list_referral_payout_methods, list_referral_withdrawal_requests,
@@ -1755,11 +1755,30 @@ def create_webhook_app(bot_controller_instance):
         campaigns = get_broadcast_campaigns()
         for c in campaigns:
             c['stats'] = get_broadcast_stats(c['id'])
+            c['audience_label'] = broadcast_audience_label(c)
+            try:
+                c['selected_hosts'] = json.loads(c.get('filter_hosts') or '[]')
+            except (TypeError, ValueError):
+                c['selected_hosts'] = []
+            try:
+                c['selected_plans'] = [int(item) for item in json.loads(c.get('filter_plans') or '[]')]
+            except (TypeError, ValueError):
+                c['selected_plans'] = []
+        hosts = []
+        for host in get_all_hosts() or []:
+            host_name = str(host.get('host_name') or '').strip()
+            if not host_name:
+                continue
+            hosts.append({
+                'host_name': host_name,
+                'plans': get_plans_for_host(host_name) or [],
+            })
         common_data = get_common_template_data()
         return render_template(
             'analytics/broadcasts.html',
             active_tab='broadcasts',
             campaigns=campaigns,
+            broadcast_hosts=hosts,
             **common_data,
         )
 
@@ -1769,7 +1788,6 @@ def create_webhook_app(bot_controller_instance):
         name = (request.form.get('name') or '').strip()
         text_html = (request.form.get('text_html') or '').strip()
         interval_hours = request.form.get('interval_hours', '72')
-        target_segment = request.form.get('target_segment', 'inactive')
         if not name or not text_html:
             flash('Заполните название и текст рассылки.', 'danger')
             return redirect(url_for('analytics_broadcasts_page'))
@@ -1777,7 +1795,29 @@ def create_webhook_app(bot_controller_instance):
             interval_hours = max(1, int(interval_hours))
         except (ValueError, TypeError):
             interval_hours = 72
-        cid = create_broadcast_campaign(name, text_html, interval_hours, target_segment)
+        try:
+            targeting = normalize_broadcast_targeting(
+                request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''),
+                spend_amount=request.form.get('spend_amount', ''),
+                filter_hosts=request.form.getlist('filter_hosts'),
+                filter_plans=request.form.getlist('filter_plans'),
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('analytics_broadcasts_page'))
+        cid = create_broadcast_campaign(
+            name,
+            text_html,
+            interval_hours,
+            targeting['target_segment'],
+            spend_compare=targeting['spend_compare'],
+            spend_amount=targeting['spend_amount'],
+            filter_hosts=targeting['filter_hosts'],
+            filter_plans=targeting['filter_plans'],
+            no_repeat=bool(targeting['no_repeat']),
+        )
         if cid:
             flash(f'Рассылка «{name}» создана.', 'success')
         else:
@@ -1797,7 +1837,30 @@ def create_webhook_app(bot_controller_instance):
             interval_hours = max(1, int(interval_hours))
         except (ValueError, TypeError):
             interval_hours = 72
-        ok = update_broadcast_campaign(campaign_id, name=name, text_html=text_html, interval_hours=interval_hours)
+        try:
+            targeting = normalize_broadcast_targeting(
+                request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''),
+                spend_amount=request.form.get('spend_amount', ''),
+                filter_hosts=request.form.getlist('filter_hosts'),
+                filter_plans=request.form.getlist('filter_plans'),
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('analytics_broadcasts_page'))
+        ok = update_broadcast_campaign(
+            campaign_id,
+            name=name,
+            text_html=text_html,
+            interval_hours=interval_hours,
+            target_segment=targeting['target_segment'],
+            spend_compare=targeting['spend_compare'],
+            spend_amount=targeting['spend_amount'],
+            filter_hosts=targeting['filter_hosts'],
+            filter_plans=targeting['filter_plans'],
+            no_repeat=bool(targeting['no_repeat']),
+        )
         flash('Рассылка обновлена.' if ok else 'Ошибка при обновлении.', 'success' if ok else 'danger')
         return redirect(url_for('analytics_broadcasts_page'))
 
@@ -1828,7 +1891,7 @@ def create_webhook_app(bot_controller_instance):
         recipients = get_pending_broadcast_recipients(campaign_id, interval_hours)
         mark_broadcast_run(campaign_id)
         if not recipients:
-            flash('Нет пользователей для отправки (все уже получили или нет неактивных).', 'warning')
+            flash('Нет пользователей для отправки: никто не подходит под условия или все уже получили сообщение.', 'warning')
             return redirect(url_for('analytics_broadcasts_page'))
         text = c.get('text_html') or ''
         sent = 0

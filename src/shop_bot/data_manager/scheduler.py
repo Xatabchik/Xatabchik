@@ -1752,7 +1752,7 @@ async def check_auto_renewals(bot: Bot):
 
 
 async def check_broadcast_campaigns(bot: Bot):
-    """Send queued broadcast campaigns to inactive subscribers."""
+    """Send queued broadcast campaigns to users who match each campaign."""
     campaigns = rw_repo.get_broadcast_campaigns()
     now = datetime.now()
     for c in campaigns:

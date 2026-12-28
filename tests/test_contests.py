@@ -644,5 +644,157 @@ def test_admin_can_message_user_by_bot_and_email(temp_db, monkeypatch):
     assert sent_email == [("writer@example.test", "Сообщение от администратора", "Привет <друг>")]
 
 
+def test_save_keeps_start_seconds_when_form_posts_the_same_minute(temp_db):
+    now = int(time.time())
+    starts_at = now - 50
+    contest_id = contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "starts_at": starts_at,
+            "ends_at": now + 3600,
+            "draw_at": now + 7200,
+            "invite_tickets": 0,
+        },
+        True,
+    )
+    assert contests.award("minute-pay", 901, "new", 100, subscription_days=30, now=now) == 1
+    contests.save(
+        contest_id,
+        {
+            **contests.DEFAULTS,
+            "starts_at": starts_at - (starts_at % 60),
+            "ends_at": (now + 3600) - ((now + 3600) % 60),
+            "draw_at": (now + 7200) - ((now + 7200) % 60),
+            "invite_tickets": 0,
+        },
+        True,
+        ticket_rules=[{"scope": "all", "tickets": 1}],
+    )
+    saved = contests.admin_state(contest_id)[1]
+    assert saved["starts_at"] == starts_at
+    assert saved["ticket_rules_set"] == 1
+
+
+def test_ticket_rules_inherit_host_and_plan(temp_db):
+    from shop_bot.data_manager import database
+
+    database.create_host("Alpha", "https://panel.test", "user", "pass", 1)
+    database.create_host("Beta", "https://panel.test", "user", "pass", 1)
+    database.create_plan("Alpha", "Alpha месяц", 1, 100.0)
+    database.create_plan("Alpha", "Alpha год", 12, 900.0)
+    database.create_plan("Beta", "Beta месяц", 1, 200.0)
+    alpha_month = database.get_plans_for_host("Alpha")[0]["plan_id"]
+    alpha_year = database.get_plans_for_host("Alpha")[1]["plan_id"]
+    beta_month = database.get_plans_for_host("Beta")[0]["plan_id"]
+    now = int(time.time())
+    contest_id = contests.save(
+        None,
+        {
+            **contests.DEFAULTS,
+            "title": "Правила",
+            "starts_at": now - 60,
+            "ends_at": now + 3600,
+            "draw_at": now + 7200,
+            "invite_tickets": 0,
+        },
+        True,
+        ticket_rules=[
+            {"scope": "all", "tickets": 1},
+            {"scope": "host", "host_name": "Alpha", "tickets": 2},
+            {"scope": "plan", "plan_id": alpha_year, "host_name": "Alpha", "tickets": 4},
+            {"scope": "host", "host_name": "Beta", "tickets": 0},
+        ],
+    )
+    assert contest_id
+    assert contests.award(
+        "any-beta",
+        1,
+        "new",
+        100,
+        subscription_days=7,
+        host_name="Beta",
+        plan_id=beta_month,
+        now=now,
+    ) == 0
+    assert contests.award(
+        "alpha-month",
+        2,
+        "new",
+        100,
+        subscription_days=7,
+        host_name="Alpha",
+        plan_id=alpha_month,
+        now=now,
+    ) == 2
+    assert contests.award(
+        "alpha-year",
+        3,
+        "extend",
+        100,
+        subscription_days=365,
+        host_name="Alpha",
+        plan_id=alpha_year,
+        now=now,
+    ) == 4
+    assert contests.award(
+        "other-host",
+        4,
+        "new",
+        100,
+        subscription_days=14,
+        host_name="Gamma",
+        plan_id=None,
+        now=now,
+    ) == 1
+    labels = [label for label, _count in contests.purchase_rule_lines(
+        contests.admin_state(contest_id)[1]
+    )]
+    assert any("любого тарифа" in label for label in labels)
+    assert any("Alpha" in label for label in labels)
+
+
+def test_admin_contest_form_saves_host_rules(temp_db):
+    from unittest.mock import Mock
+    import re
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    temp_db.create_host("Alpha", "https://panel.test", "user", "pass", 1)
+    temp_db.create_plan("Alpha", "Alpha месяц", 1, 100.0)
+    plan_id = temp_db.get_plans_for_host("Alpha")[0]["plan_id"]
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get("/contests?new=1")
+        assert page.status_code == 200
+        assert "Все хосты и тарифы".encode() in page.data
+        assert "Оплата на 30 дней".encode() not in page.data
+        token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        response = client.post(
+            "/contests",
+            data={
+                **{key: str(value) for key, value in contests.DEFAULTS.items()},
+                "title": "Хосты",
+                "starts_at": "2036-01-01T10:00",
+                "ends_at": "2036-01-02T10:00",
+                "csrf_token": token,
+                "ticket_rules_present": "1",
+                "rule_all_tickets": "1",
+                "rule_host_name": "Alpha",
+                "rule_host_tickets": "3",
+                "rule_plan_id": str(plan_id),
+                "rule_plan_tickets": "",
+            },
+        )
+        assert response.status_code == 303
+    _items, contest, _counts, _winners = contests.admin_state()
+    assert contest["ticket_rules_set"] == 1
+    form = contests.ticket_rule_form(contest)
+    assert form["rule_all"] is False
+    assert form["hosts"][0]["tickets"] == 3
+
+
 if __name__ == "__main__":
     unittest.main()

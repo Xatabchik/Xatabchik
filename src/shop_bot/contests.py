@@ -124,6 +124,7 @@ def _db(write=False):
             )"""
         )
         _ensure_ticket_storage(conn)
+        _ensure_ticket_rules(conn)
         if write:
             conn.execute("BEGIN IMMEDIATE")
         with conn:
@@ -132,7 +133,7 @@ def _db(write=False):
         conn.close()
 
 
-def save(contest_id, data, enabled, *, now=None):
+def save(contest_id, data, enabled, *, now=None, ticket_rules=None):
     now = int(time.time()) if now is None else now
     fields = (*DEFAULTS, "starts_at", "ends_at", "draw_at")
     values = {}
@@ -150,12 +151,13 @@ def save(contest_id, data, enabled, *, now=None):
         )
     if (
         not 1 <= values["winner_count"] <= 50
-        or not 0 <= values["purchase_tickets"] <= 1
+        or not 0 <= values["purchase_tickets"] <= 20
         or any(not 0 <= values[key] <= 20 for key in ("gift_tickets", "invite_tickets"))
     ):
         raise ValueError(
-            "Победителей: 1–50. Билетов за месячную оплату: 0 или 1; за подарок или приглашение: 0–20."
+            "Победителей: 1–50. Билетов за покупку, подарок или приглашение: 0–20."
         )
+    rules = None if ticket_rules is None else _normalize_ticket_rules(ticket_rules)
     with _db(write=True) as conn:
         current = None
         if contest_id is not None:
@@ -167,6 +169,10 @@ def save(contest_id, data, enabled, *, now=None):
             if conn.execute(
                 "SELECT 1 FROM raffle_events WHERE contest_id=? LIMIT 1", (contest_id,)
             ).fetchone():
+                # Поле datetime-local хранит минуты, а в базе остаются секунды.
+                for field in ("starts_at", "ends_at", "draw_at"):
+                    if int(current[field]) // 60 == int(values[field]) // 60:
+                        values[field] = int(current[field])
                 if current["starts_at"] != values["starts_at"]:
                     raise ValueError(
                         "После первого начисления дату начала менять нельзя."
@@ -199,14 +205,17 @@ def save(contest_id, data, enabled, *, now=None):
         args = tuple(values[key] for key in fields) + (int(enabled),)
         if contest_id is None:
             columns = ", ".join((*fields, "enabled"))
-            return conn.execute(
+            contest_id = conn.execute(
                 f"INSERT INTO raffle_contests ({columns}) VALUES ({','.join('?' for _ in args)})",
                 args,
             ).lastrowid
-        assignments = ", ".join(f"{key}=?" for key in (*fields, "enabled"))
-        conn.execute(
-            f"UPDATE raffle_contests SET {assignments} WHERE id=?", (*args, contest_id)
-        )
+        else:
+            assignments = ", ".join(f"{key}=?" for key in (*fields, "enabled"))
+            conn.execute(
+                f"UPDATE raffle_contests SET {assignments} WHERE id=?", (*args, contest_id)
+            )
+        if rules is not None:
+            _replace_ticket_rules(conn, contest_id, rules)
         return contest_id
 
 
@@ -223,7 +232,17 @@ def _inviter(conn, buyer_id):
     return None
 
 
-def award(payment_id, buyer_id, action, amount, *, subscription_days=None, now=None):
+def award(
+    payment_id,
+    buyer_id,
+    action,
+    amount,
+    *,
+    subscription_days=None,
+    host_name=None,
+    plan_id=None,
+    now=None,
+):
     if (
         not payment_id
         or action not in {"new", "extend", "gift"}
@@ -252,10 +271,8 @@ def award(payment_id, buyer_id, action, amount, *, subscription_days=None, now=N
         if gift:
             awards = [(buyer_id, "gift", contest["gift_tickets"])]
         else:
-            # The purchased period, not the resulting total validity, determines eligibility.
-            purchase_count = int(
-                contest["purchase_tickets"] > 0
-                and subscription_days == MONTHLY_TICKET_DAYS
+            purchase_count = _purchase_ticket_count(
+                conn, contest, host_name, plan_id, subscription_days
             )
             awards = [(buyer_id, "purchase", purchase_count)]
         if not gift and contest["invite_tickets"]:
@@ -284,7 +301,14 @@ def award(payment_id, buyer_id, action, amount, *, subscription_days=None, now=N
 
 
 async def award_after_payment(
-    payment_id, buyer_id, action, amount, *, subscription_days=None
+    payment_id,
+    buyer_id,
+    action,
+    amount,
+    *,
+    subscription_days=None,
+    host_name=None,
+    plan_id=None,
 ):
     try:
         await asyncio.to_thread(
@@ -294,6 +318,8 @@ async def award_after_payment(
             action,
             float(amount),
             subscription_days=subscription_days,
+            host_name=host_name,
+            plan_id=plan_id,
         )
     except Exception:
         logger.exception("Could not award raffle tickets for payment %s", payment_id)
@@ -614,6 +640,285 @@ def public_state(user_id, page=0, size=20):
 
 def _table_columns(conn, table):
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _ensure_ticket_rules(conn):
+    columns = _table_columns(conn, "raffle_contests")
+    if columns and "ticket_rules_set" not in columns:
+        conn.execute(
+            "ALTER TABLE raffle_contests ADD COLUMN ticket_rules_set INTEGER NOT NULL DEFAULT 0"
+        )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS raffle_ticket_rules (
+            contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
+            scope TEXT NOT NULL,
+            host_name TEXT NOT NULL DEFAULT '',
+            plan_id INTEGER NOT NULL DEFAULT 0,
+            tickets INTEGER NOT NULL,
+            PRIMARY KEY (contest_id, scope, host_name, plan_id)
+        )"""
+    )
+
+
+def _ticket_count(value):
+    try:
+        tickets = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("Число билетов должно быть целым от 0 до 20.")
+    if not 0 <= tickets <= 20:
+        raise ValueError("Число билетов должно быть целым от 0 до 20.")
+    return tickets
+
+
+def _normalize_ticket_rules(ticket_rules):
+    rules = []
+    seen = set()
+    for raw in ticket_rules or []:
+        scope = str((raw or {}).get("scope") or "").strip()
+        host_name = str((raw or {}).get("host_name") or "").strip()
+        try:
+            plan_id = int((raw or {}).get("plan_id") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("Укажите корректный тариф.")
+        tickets = _ticket_count((raw or {}).get("tickets"))
+        if scope == "all":
+            host_name, plan_id = "", 0
+        elif scope == "host":
+            if not host_name:
+                raise ValueError("Укажите хост для начисления билетов.")
+            plan_id = 0
+        elif scope == "plan":
+            if plan_id <= 0:
+                raise ValueError("Укажите тариф для начисления билетов.")
+        else:
+            raise ValueError("Неизвестное условие начисления билетов.")
+        key = (scope, host_name, plan_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        rules.append(
+            {
+                "scope": scope,
+                "host_name": host_name,
+                "plan_id": plan_id,
+                "tickets": tickets,
+            }
+        )
+    return rules
+
+
+def _replace_ticket_rules(conn, contest_id, rules):
+    conn.execute("DELETE FROM raffle_ticket_rules WHERE contest_id=?", (contest_id,))
+    conn.executemany(
+        """INSERT INTO raffle_ticket_rules
+           (contest_id, scope, host_name, plan_id, tickets)
+           VALUES (?, ?, ?, ?, ?)""",
+        [
+            (
+                contest_id,
+                rule["scope"],
+                rule["host_name"],
+                rule["plan_id"],
+                rule["tickets"],
+            )
+            for rule in rules
+        ],
+    )
+    conn.execute(
+        "UPDATE raffle_contests SET ticket_rules_set=1 WHERE id=?",
+        (contest_id,),
+    )
+
+
+def _purchase_ticket_count(conn, contest, host_name, plan_id, subscription_days):
+    if not contest["ticket_rules_set"]:
+        return int(
+            contest["purchase_tickets"] > 0
+            and subscription_days == MONTHLY_TICKET_DAYS
+        )
+    rows = conn.execute(
+        """SELECT scope, host_name, plan_id, tickets
+           FROM raffle_ticket_rules WHERE contest_id=?""",
+        (contest["id"],),
+    ).fetchall()
+    by_plan = {}
+    by_host = {}
+    all_tickets = None
+    for row in rows:
+        if row["scope"] == "plan":
+            by_plan[int(row["plan_id"])] = int(row["tickets"])
+        elif row["scope"] == "host":
+            by_host[str(row["host_name"] or "").strip()] = int(row["tickets"])
+        elif row["scope"] == "all":
+            all_tickets = int(row["tickets"])
+    try:
+        plan_id = int(plan_id) if plan_id not in (None, "", 0, "0") else None
+    except (TypeError, ValueError):
+        plan_id = None
+    if plan_id and plan_id in by_plan:
+        return by_plan[plan_id]
+    host_name = str(host_name or "").strip()
+    if host_name and host_name in by_host:
+        return by_host[host_name]
+    return 0 if all_tickets is None else all_tickets
+
+
+def _plan_rule_label(conn, plan_id, host_name):
+    try:
+        row = conn.execute(
+            "SELECT plan_name, host_name FROM plans WHERE plan_id=?",
+            (plan_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row:
+        name = str(row["plan_name"] or "").strip() or f"Тариф #{plan_id}"
+        host = str(row["host_name"] or host_name or "").strip()
+        return f"{name} на {host}" if host else name
+    host = str(host_name or "").strip()
+    return f"Тариф #{plan_id} на {host}" if host else f"Тариф #{plan_id}"
+
+
+def purchase_rule_lines(contest):
+    """Строки «как получить билеты» за покупку и продление."""
+    if not contest:
+        return []
+    if not contest["ticket_rules_set"]:
+        if contest["purchase_tickets"]:
+            return [("Покупка или продление ровно на месяц (30 дней), любой тариф", 1)]
+        return []
+    with _db() as conn:
+        rows = conn.execute(
+            """SELECT scope, host_name, plan_id, tickets
+               FROM raffle_ticket_rules WHERE contest_id=?
+               ORDER BY CASE scope WHEN 'all' THEN 0 WHEN 'host' THEN 1 ELSE 2 END,
+                        host_name, plan_id""",
+            (contest["id"],),
+        ).fetchall()
+        lines = []
+        for row in rows:
+            tickets = int(row["tickets"])
+            if tickets <= 0:
+                continue
+            if row["scope"] == "all":
+                label = "Покупка или продление любого тарифа на любом хосте"
+            elif row["scope"] == "host":
+                label = f"Покупка или продление на хосте {row['host_name']}"
+            else:
+                label = "Покупка или продление: " + _plan_rule_label(
+                    conn, row["plan_id"], row["host_name"]
+                )
+            lines.append((label, tickets))
+        return lines
+
+
+def ticket_rule_form(contest=None):
+    stored = {}
+    rules_set = bool(contest and contest["ticket_rules_set"])
+    if contest and rules_set:
+        with _db() as conn:
+            for row in conn.execute(
+                """SELECT scope, host_name, plan_id, tickets
+                   FROM raffle_ticket_rules WHERE contest_id=?""",
+                (contest["id"],),
+            ):
+                stored[(row["scope"], row["host_name"], int(row["plan_id"]))] = int(
+                    row["tickets"]
+                )
+    if rules_set:
+        rule_all = ("all", "", 0) in stored
+        all_tickets = stored.get(("all", "", 0), "")
+    else:
+        purchase = int(contest["purchase_tickets"] or 0) if contest else 1
+        rule_all = bool(purchase) if contest else True
+        all_tickets = 1 if rule_all else 0
+    hosts = []
+    try:
+        host_rows = database.get_all_hosts() or []
+    except Exception:
+        host_rows = []
+    for host in host_rows:
+        host_name = str(host.get("host_name") or "").strip()
+        if not host_name:
+            continue
+        try:
+            plans = database.get_plans_for_host(host_name) or []
+        except Exception:
+            plans = []
+        host_tickets = stored.get(("host", host_name, 0), "")
+        hosts.append(
+            {
+                "host_name": host_name,
+                "tickets": "" if host_tickets == "" else host_tickets,
+                "plans": [
+                    {
+                        "plan_id": plan.get("plan_id"),
+                        "plan_name": plan.get("plan_name") or f"Тариф #{plan.get('plan_id')}",
+                        "tickets": stored.get(
+                            ("plan", host_name, int(plan.get("plan_id") or 0)), ""
+                        ),
+                    }
+                    for plan in plans
+                    if plan.get("plan_id")
+                ],
+            }
+        )
+    return {
+        "rules_set": rules_set,
+        "rule_all": rule_all,
+        "rule_all_tickets": all_tickets,
+        "hosts": hosts,
+        "legacy": bool(contest) and not rules_set,
+    }
+
+
+def parse_ticket_rules_form(form):
+    rules = []
+    if form.get("rule_all") == "1":
+        rules.append(
+            {
+                "scope": "all",
+                "host_name": "",
+                "plan_id": 0,
+                "tickets": _ticket_count(form.get("rule_all_tickets") or 0),
+            }
+        )
+    for host_name, raw in zip(
+        form.getlist("rule_host_name"), form.getlist("rule_host_tickets")
+    ):
+        if str(raw or "").strip() == "":
+            continue
+        rules.append(
+            {
+                "scope": "host",
+                "host_name": str(host_name or "").strip(),
+                "plan_id": 0,
+                "tickets": _ticket_count(raw),
+            }
+        )
+    for plan_id, raw in zip(
+        form.getlist("rule_plan_id"), form.getlist("rule_plan_tickets")
+    ):
+        if str(raw or "").strip() == "":
+            continue
+        try:
+            plan_id = int(plan_id)
+        except (TypeError, ValueError):
+            raise ValueError("Укажите корректный тариф.")
+        plan = None
+        try:
+            plan = database.get_plan_by_id(plan_id)
+        except Exception:
+            plan = None
+        rules.append(
+            {
+                "scope": "plan",
+                "host_name": str((plan or {}).get("host_name") or "").strip(),
+                "plan_id": plan_id,
+                "tickets": _ticket_count(raw),
+            }
+        )
+    return rules
 
 
 def _ensure_ticket_storage(conn):

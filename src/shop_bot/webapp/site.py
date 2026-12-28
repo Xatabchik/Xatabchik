@@ -164,7 +164,6 @@ async def cabinet(request: Request):
 
 _CONTEST_MSK = timezone(timedelta(hours=3))
 _CONTEST_RULES = (
-    ("Покупка или продление ровно на месяц (30 дней), любой тариф", "purchase_tickets"),
     ("Покупка подписки в подарок", "gift_tickets"),
     ("Друг оплатил или продлил подписку по вашему приглашению", "invite_tickets"),
 )
@@ -200,9 +199,12 @@ def site_contest(request: Request, page: int = 0):
         return {"ok": True, "contest": None}
     now = int(time.time())
     status, status_text = _contest_status(contest, now)
-    rules = []
+    rules = [
+        {"label": label, "count": count}
+        for label, count in contests.purchase_rule_lines(contest)
+    ]
     for label, field in _CONTEST_RULES:
-        amount = int(contest[field] > 0) if field == "purchase_tickets" else int(contest[field] or 0)
+        amount = int(contest[field] or 0)
         if amount:
             rules.append({"label": label, "count": amount})
     return {

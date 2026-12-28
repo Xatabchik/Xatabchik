@@ -3,6 +3,62 @@
 {% block title %}Продажи и аналитика — Рассылки{% endblock %}
 
 {% block content %}
+{% macro targeting_fields(prefix, campaign) %}
+      <div class="row g-2 mt-1">
+        <div class="col-md-4">
+          <label class="form-label" for="{{ prefix }}-segment">Кому отправлять</label>
+          <select id="{{ prefix }}-segment" name="target_segment" class="form-select">
+            <option value="inactive"{% if not campaign or campaign.target_segment != 'all' %} selected{% endif %}>Без активной подписки</option>
+            <option value="all"{% if campaign and campaign.target_segment == 'all' %} selected{% endif %}>Всем пользователям</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="{{ prefix }}-spend">Сумма трат</label>
+          <select id="{{ prefix }}-spend" name="spend_compare" class="form-select">
+            <option value=""{% if not campaign or not campaign.spend_compare %} selected{% endif %}>Не учитывать</option>
+            <option value="gt"{% if campaign and campaign.spend_compare == 'gt' %} selected{% endif %}>Потратили больше</option>
+            <option value="lt"{% if campaign and campaign.spend_compare == 'lt' %} selected{% endif %}>Потратили меньше</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="{{ prefix }}-amount">Сумма, ₽</label>
+          <input id="{{ prefix }}-amount" type="number" name="spend_amount" class="form-control" min="0" step="0.01"
+                 value="{{ campaign.spend_amount if campaign and campaign.spend_amount is not none else '' }}" placeholder="Например, 1000">
+        </div>
+      </div>
+      <div class="mt-2">
+        <label class="form-check">
+          <input class="form-check-input" type="checkbox" name="no_repeat" value="1"{% if campaign and campaign.no_repeat %} checked{% endif %}>
+          <span class="form-check-label">Без повторов: каждому пользователю не больше одного раза</span>
+        </label>
+      </div>
+      <div class="mt-3">
+        <div class="form-label mb-1">Хосты и тарифы</div>
+        <div class="form-text mb-2">Если ничего не выбрано, хост и тариф не ограничивают рассылку. Выбранный хост включает все его тарифы. Отдельный тариф можно отметить без всего хоста.</div>
+        {% if broadcast_hosts %}
+        <div class="broadcast-host-list border rounded p-2">
+          {% for host in broadcast_hosts %}
+          <div class="mb-2">
+            <label class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" name="filter_hosts" value="{{ host.host_name }}"
+                     {% if campaign and host.host_name in campaign.selected_hosts %} checked{% endif %}>
+              <span class="form-check-label fw-semibold">{{ host.host_name }}</span>
+            </label>
+            {% for plan in host.plans %}
+            <label class="form-check ms-4 mb-1">
+              <input class="form-check-input" type="checkbox" name="filter_plans" value="{{ plan.plan_id }}"
+                     {% if campaign and plan.plan_id in campaign.selected_plans %} checked{% endif %}>
+              <span class="form-check-label">{{ plan.plan_name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-secondary small">Хосты и тарифы пока не добавлены.</div>
+        {% endif %}
+      </div>
+{% endmacro %}
 <div class="page-header d-print-none mb-3">
   <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
 </div>
@@ -32,18 +88,13 @@
           <label class="form-label">Название <span class="text-danger">*</span></label>
           <input type="text" name="name" class="form-control" placeholder="Напр.: Реактивация февраль" required>
         </div>
-        <div class="col-md-2">
+        <div class="col-md-3">
           <label class="form-label">Повтор (часы) <span class="text-danger">*</span></label>
           <input type="number" name="interval_hours" class="form-control" value="72" min="1" max="8760" required>
-          <div class="form-text">Раз в N часов для каждого пользователя.</div>
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">Сегмент</label>
-          <select name="target_segment" class="form-select">
-            <option value="inactive" selected>Без активной подписки</option>
-          </select>
+          <div class="form-text">Раз в N часов для каждого пользователя. При отметке «Без повторов» это интервал проверки новых получателей.</div>
         </div>
       </div>
+      {{ targeting_fields('create', none) }}
       <div class="row g-2 mt-1">
         <div class="col-12">
           <label class="form-label">Текст сообщения (HTML) <span class="text-danger">*</span></label>
@@ -71,7 +122,7 @@
     Также исключаются пользователи, зарегистрированные по email и ещё не авторизовавшиеся через Telegram
     (им нельзя доставить сообщение в бота).
   </div>
-  <div class="table-responsive">
+  <div class="table-responsive broadcast-campaigns-table">
     <table class="table table-vcenter card-table">
       <thead>
         <tr>
@@ -92,10 +143,10 @@
             <div class="text-secondary small text-truncate" style="max-width:320px;" title="{{ c.text_html }}">{{ c.text_html[:120] }}{% if c.text_html|length > 120 %}…{% endif %}</div>
           </td>
           <td>
-            {% if c.target_segment == 'inactive' %}<span class="badge bg-blue-lt">Без подписки</span>{% else %}<span class="badge bg-secondary-lt">{{ c.target_segment }}</span>{% endif %}
+            <span class="badge bg-blue-lt broadcast-audience-badge">{{ c.audience_label }}</span>
           </td>
-          <td class="text-nowrap">
-            каждые {{ c.interval_hours }} ч.
+          <td>
+            {% if c.no_repeat %}без повторов, проверка каждые {{ c.interval_hours }} ч.{% else %}каждые {{ c.interval_hours }} ч.{% endif %}
           </td>
           <td>{{ c.stats.total_sends }}</td>
           <td class="text-nowrap small">
@@ -115,7 +166,7 @@
             </form>
             {# Send now #}
             <form method="post" action="{{ url_for('analytics_broadcasts_send_now', campaign_id=c.id) }}" class="d-inline"
-              onsubmit="return confirm('Отправить рассылку «{{ c.name }}» прямо сейчас всем неактивным пользователям, ещё не получавшим её?');">
+              onsubmit="return confirm('Отправить рассылку «{{ c.name }}» прямо сейчас пользователям, которые подходят под условия и ещё не получили её в текущем окне?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <button type="submit" class="btn btn-sm btn-outline-primary" title="Отправить сейчас">
                 <i class="ti ti-send"></i>
@@ -154,7 +205,8 @@
                     <label class="form-label">Повтор (часы)</label>
                     <input type="number" name="interval_hours" class="form-control" value="{{ c.interval_hours }}" min="1" max="8760" required>
                   </div>
-                  <div class="mb-3">
+                  {{ targeting_fields('edit-' ~ c.id, c) }}
+                  <div class="mb-3 mt-3">
                     <label class="form-label">Текст сообщения (HTML)</label>
                     <textarea name="text_html" class="form-control font-monospace" rows="7" required>{{ c.text_html }}</textarea>
                   </div>

@@ -19,14 +19,72 @@
   </div>
   {% endfor %}
   <div class="col-12 text-secondary">Если время розыгрыша не указано, бот выберет победителей сразу после окончания. Приём билетов заканчивается в указанную минуту.</div>
-  {% for field,label in [('purchase_tickets','Оплата на 30 дней'), ('gift_tickets','Покупка подарка'), ('invite_tickets','Оплата другом'), ('winner_count','Победители')] %}
-  <div class="col-6 col-md-3">
+  {% for field,label in [('gift_tickets','Покупка подарка'), ('invite_tickets','Оплата другом'), ('winner_count','Победители')] %}
+  <div class="col-6 col-md-4">
     <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
-    <input id="contest-{{ field }}" class="form-control" type="number" name="{{ field }}" value="{{ (1 if form_entry[field] else 0) if field == 'purchase_tickets' else form_entry[field] }}"
-           min="{{ 1 if field == 'winner_count' else 0 }}" max="{{ 50 if field == 'winner_count' else 1 if field == 'purchase_tickets' else 20 }}" required>
+    <input id="contest-{{ field }}" class="form-control" type="number" name="{{ field }}" value="{{ form_entry[field] }}"
+           min="{{ 1 if field == 'winner_count' else 0 }}" max="{{ 50 if field == 'winner_count' else 20 }}" required>
   </div>
   {% endfor %}
-  <div class="col-12 text-secondary">0 отключает начисление за действие. За каждую отдельную покупку или продление ровно на 30 дней покупатель получает 1 билет на любом тарифе. Начисления пригласившему и за подарки считаются отдельно. Уже выданные билеты не пересчитываются.</div>
+  <input type="hidden" name="purchase_tickets" value="{{ form_entry.purchase_tickets }}">
+  <input type="hidden" name="ticket_rules_present" value="1">
+  <div class="col-12">
+    <div class="form-label mb-1">Билеты за покупку и продление</div>
+    {% if ticket_rules.legacy %}
+    <p class="text-secondary">Пока эти настройки не сохранены, билет начисляется только за оплату ровно на 30 дней. После сохранения действуют выбранные хосты и тарифы, а срок оплаты больше не ограничивается.</p>
+    {% endif %}
+    <p class="text-secondary">Пустое поле тарифа берёт настройку хоста. Пустое поле хоста берёт настройку «Все хосты и тарифы». 0 отключает начисление. Уже выданные билеты не пересчитываются.</p>
+    <div class="contest-ticket-rules">
+      <div class="contest-ticket-rule-row">
+        <label class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" name="rule_all" value="1" id="contest-rule-all"{% if ticket_rules.rule_all %} checked{% endif %}>
+          <span class="form-check-label">Все хосты и тарифы</span>
+        </label>
+        <input class="form-control" type="number" name="rule_all_tickets" min="0" max="20"
+               value="{{ ticket_rules.rule_all_tickets }}" aria-label="Билеты за любой тариф">
+      </div>
+      <div>
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="contest-select-all-rules">Выбрать все хосты и тарифы</button>
+      </div>
+      {% for host in ticket_rules.hosts %}
+      <div class="contest-ticket-rule-host">
+        <div class="contest-ticket-rule-row mb-2">
+          <div>
+            <div class="fw-semibold">{{ host.host_name }}</div>
+            <div class="text-secondary small">Если не указано, для всех тарифов хоста действует общее правило.</div>
+          </div>
+          <input type="hidden" name="rule_host_name" value="{{ host.host_name }}">
+          <input class="form-control" type="number" name="rule_host_tickets" min="0" max="20"
+                 value="{{ host.tickets }}" placeholder="как у всех" aria-label="Билеты за хост {{ host.host_name }}">
+        </div>
+        {% for plan in host.plans %}
+        <div class="contest-ticket-rule-row mb-1">
+          <div class="ps-3">{{ plan.plan_name }}</div>
+          <input type="hidden" name="rule_plan_id" value="{{ plan.plan_id }}">
+          <input class="form-control" type="number" name="rule_plan_tickets" min="0" max="20"
+                 value="{{ plan.tickets }}" placeholder="как у хоста" aria-label="Билеты за тариф {{ plan.plan_name }}">
+        </div>
+        {% else %}
+        <div class="text-secondary small ps-3">На этом хосте пока нет тарифов.</div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="text-secondary">Хосты и тарифы пока не добавлены. Общее правило действует для любой покупки и продления.</div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="col-12 text-secondary">0 отключает начисление за подарок или приглашение. Начисления пригласившему и за подарки считаются отдельно.</div>
+  <script>
+    document.getElementById('contest-select-all-rules')?.addEventListener('click', function () {
+      var all = document.getElementById('contest-rule-all');
+      var tickets = document.querySelector('[name="rule_all_tickets"]');
+      if (all) all.checked = true;
+      if (tickets && tickets.value === '') tickets.value = '1';
+      document.querySelectorAll('[name="rule_host_tickets"], [name="rule_plan_tickets"]').forEach(function (input) {
+        input.value = '';
+      });
+    });
+  </script>
   <div class="col-12">
     <label class="form-check">
       <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if form_selected and form_selected.enabled %} checked{% endif %}>

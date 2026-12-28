@@ -119,30 +119,26 @@ def _screen(state, view, requested_page=0, *, now=None, statuses=None):
         rows += [back, menu]
     elif view == "help":
         lines = ["<b>🎟 Как получать билеты?</b>", ""]
+        for label, count in contests.purchase_rule_lines(contest):
+            lines.append(
+                f"• {label} — <b>+{count} {_plural(count, 'билет', 'билета', 'билетов')}</b>"
+            )
         for label, field in (
-            (
-                "Покупка или продление ровно на месяц (30 дней), любой тариф",
-                "purchase_tickets",
-            ),
             ("Покупка подписки в подарок", "gift_tickets"),
             (
                 "Друг оплатил или продлил подписку по вашему приглашению",
                 "invite_tickets",
             ),
         ):
-            n = (
-                int(contest[field] > 0)
-                if field == "purchase_tickets"
-                else contest[field]
-            )
+            n = contest[field]
             if n:
                 lines.append(
                     f"• {label} — <b>+{n} {_plural(n, 'билет', 'билета', 'билетов')}</b>"
                 )
-        if contest["purchase_tickets"]:
+        if contests.purchase_rule_lines(contest):
             lines += [
                 "",
-                "Каждая отдельная оплата на 30 дней даёт билет, даже если вы продлеваете один и тот же ключ.",
+                "Каждая отдельная оплата подходящего тарифа даёт билеты, даже если вы продлеваете один и тот же ключ.",
             ]
         if contest["invite_tickets"]:
             lines += [

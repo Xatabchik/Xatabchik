@@ -1314,6 +1314,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 action,
                 price,
                 subscription_days=days_to_add if action != "gift" else None,
+                host_name=host_name,
+                plan_id=plan_id or None,
             )
 
         try:

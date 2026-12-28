@@ -76,6 +76,7 @@ def register_contest_admin(app, login_required, common_data):
                 tab=tab,
                 creating=creating,
                 contest_ui_hidden=contests.ui_hidden(),
+                ticket_rules=contests.ticket_rule_form(selected or None),
                 **common_data(),
             )
         )
@@ -101,8 +102,21 @@ def register_contest_admin(app, login_required, common_data):
             flash("Укажите корректные даты и время по Москве.", "warning")
         else:
             try:
+                ticket_rules = None
+                if request.form.get("ticket_rules_present") == "1":
+                    ticket_rules = contests.parse_ticket_rules_form(request.form)
+                    all_rule = next(
+                        (rule for rule in ticket_rules if rule["scope"] == "all"),
+                        None,
+                    )
+                    data["purchase_tickets"] = (
+                        all_rule["tickets"] if all_rule else 0
+                    )
                 contest_id = contests.save(
-                    contest_id, data, request.form.get("enabled") == "1"
+                    contest_id,
+                    data,
+                    request.form.get("enabled") == "1",
+                    ticket_rules=ticket_rules,
                 )
                 flash("Настройки конкурса сохранены.", "success")
             except ValueError as exc:
