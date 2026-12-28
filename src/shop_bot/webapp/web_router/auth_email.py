@@ -113,11 +113,26 @@ async def api_email_register(request: Request, req: EmailAuthRequest):
     if not user:
         return {"ok": False, "error": "Ошибка при регистрации"}
 
+    # Запоминаем до отправки письма: подтверждение может прийти без исходной ссылки.
+    from shop_bot.data_manager.attribution import remember_signup
+    remember_signup(user['telegram_id'], req.pending_token)
+
     ok, err = await _issue_email_verification_code(user['telegram_id'], email)
     if not ok:
         return {"ok": False, "error": err}
 
     return {"ok": True, "requires_verification": True, "email": email}
+
+
+def _finish_email_login(request: Request, user_id: int, pending_token: str | None):
+    from shop_bot.data_manager import database
+    from shop_bot.data_manager.attribution import complete_after_login
+
+    token = str(uuid.uuid4())
+    if not database.update_user_auth_token(user_id, token):
+        return {"ok": False, "error": "Ошибка базы данных"}
+    complete_after_login(user_id, pending_token)
+    return _auth_json(request, {"ok": True, "token": token}, token)
 
 
 @app.post("/api/auth/email/verify")
@@ -134,12 +149,13 @@ async def api_email_verify(request: Request, req: EmailVerifyRequest):
     if not user or not code or not database.check_email_verification_code(user['telegram_id'], code):
         return {"ok": False, "error": "Неверный или устаревший код"}
 
+    if user.get('is_banned'):
+        return {"ok": False, "error": "Аккаунт заблокирован"}
+
     if not database.mark_email_verified(user['telegram_id']):
         return {"ok": False, "error": "Ошибка базы данных"}
 
-    token = str(uuid.uuid4())
-    database.update_user_auth_token(user['telegram_id'], token)
-    return _auth_json(request, {"ok": True, "token": token}, token)
+    return _finish_email_login(request, user['telegram_id'], req.pending_token)
 
 
 @app.post("/api/auth/email/resend")
@@ -187,9 +203,7 @@ async def api_email_login(request: Request, req: EmailAuthRequest):
     if not user.get('email_verified'):
         return {"ok": False, "error": "Email не подтверждён", "email_not_verified": True}
 
-    token = str(uuid.uuid4())
-    database.update_user_auth_token(user['telegram_id'], token)
-    return _auth_json(request, {"ok": True, "token": token}, token)
+    return _finish_email_login(request, user['telegram_id'], req.pending_token)
 
 
 @app.post("/api/auth/email/reset/request")

@@ -23,6 +23,7 @@ from shop_bot.webapp.web_router.auth_session import (
     _set_webapp_auth_cookie,
 )
 from shop_bot.webapp.web_router.render_keys import _process_template_placeholders
+from shop_bot.webapp.web_router.public_pages import resume_invitation
 from shop_bot.webapp.web_router.render_page import _render_main_page
 from shop_bot.webapp.web_router.render_plans import _duration_label
 
@@ -35,7 +36,10 @@ templates = Environment(
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 _LOGIN_HOME_REDIRECT = """function appendPendingToken(url) {
-            if (url === '/') url = '/cabinet' + window.location.hash;
+            if (url === '/') {
+                const query = PENDING_TOKEN ? '?pending_token=' + encodeURIComponent(PENDING_TOKEN) : '';
+                return '/cabinet' + query + window.location.hash;
+            }
             if (!PENDING_TOKEN) return url;
             return url + (url.includes('?') ? '&' : '?') + 'pending_token=' + encodeURIComponent(PENDING_TOKEN);
         }"""
@@ -143,6 +147,9 @@ async def landing(request: Request):
 async def login(request: Request):
     if _resolve_user_from_request_token({}, request):
         return RedirectResponse(_pending_url(request, "/cabinet"), status_code=303)
+    resume = resume_invitation(request)
+    if resume:
+        return resume
     response = HTMLResponse(await asyncio.to_thread(_site_login_html))
     if request.cookies.get("auth_token") or request.cookies.get("auth_present"):
         _clear_webapp_auth_cookie(response, request)

@@ -53,11 +53,23 @@
             return fetch(url, opts);
         };
 
-        // Pending action (подарок/реферальная ссылка, см. /gift/<code> и /ref/<id>):
-        // токен снимается из URL один раз при загрузке страницы и запоминается для
-        // отправки на /api/webapp/pending-actions/complete после того, как ниже будет
-        // понятно, что пользователь точно авторизован (см. конец файла).
-        window._pendingActionToken = null;
+        window.RENDERED_USER_ID = parseInt("{{ user_id }}") || 0;
+        // Сохраняем до очистки URL: перезагрузка может прервать даже первый
+        // запрос. Повтор доступен только в этой вкладке и только тому же аккаунту.
+        const pendingKey = 'pendingAction:' + window.RENDERED_USER_ID;
+        const pendingFromUrl = new URLSearchParams(window.location.search).get('pending_token');
+        window._pendingActionToken = window.RENDERED_USER_ID ? pendingFromUrl : null;
+        if (window.RENDERED_USER_ID) {
+            try {
+                if (pendingFromUrl) sessionStorage.setItem(pendingKey, pendingFromUrl);
+                else window._pendingActionToken = sessionStorage.getItem(pendingKey);
+            } catch (e) { /* WebView без sessionStorage: обрабатываем текущую ссылку */ }
+        }
+        window.clearPendingAction = function (token) {
+            try {
+                if (sessionStorage.getItem(pendingKey) === token) sessionStorage.removeItem(pendingKey);
+            } catch (e) { }
+        };
 
         if (window.history && window.history.replaceState) {
             const url = new URL(window.location.href);
@@ -67,7 +79,6 @@
                 changed = true;
             }
             if (url.searchParams.has('pending_token')) {
-                window._pendingActionToken = url.searchParams.get('pending_token');
                 url.searchParams.delete('pending_token');
                 changed = true;
             }
@@ -76,7 +87,6 @@
             }
         }
 
-        window.RENDERED_USER_ID = parseInt("{{ user_id }}") || 0;
     </script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="{{ app_css_href }}" />

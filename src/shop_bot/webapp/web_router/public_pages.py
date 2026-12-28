@@ -44,7 +44,7 @@ def _parse_public_referrer_id(referrer_id: str) -> int | None:
         rid = int(str(referrer_id).strip())
     except (TypeError, ValueError):
         return None
-    if rid <= 0:
+    if not 0 < rid < 2**63:
         return None
     return rid
 
@@ -103,6 +103,54 @@ h2{{margin:.5rem 0 .25rem;font-size:1.3rem}} p{{color:#aaa;font-size:.85rem;marg
 </div></body></html>"""
 
 
+def _browser_invitation(request):
+    from shop_bot.data_manager import database
+
+    first = database.get_pending_action(request.cookies.get("signup_invitation"))
+    if first and _pending_action_public_info(first)["valid"]:
+        return first
+    return None
+
+
+def resume_invitation(request):
+    """Show the original invitation banner when login is reopened without the URL."""
+    if not request.query_params.get("pending_token"):
+        first = _browser_invitation(request)
+        if first:
+            return RedirectResponse(
+                url=f"{request.url.path}?pending_token={first['token']}",
+                status_code=303, headers={"Cache-Control": "no-store"},
+            )
+    return None
+
+
+def _invitation_redirect(request, action_type, **target):
+    """Keep the first anonymous visit across tabs; never extend its server-side TTL."""
+    from shop_bot.data_manager import database
+    from .auth_session import _request_is_https
+
+    anonymous = not request.cookies.get("auth_token")
+    first = _browser_invitation(request) if anonymous else None
+    # If a gift started signup, keep its activation screen and original sender.
+    if first and first["action_type"] == "gift" and (
+        action_type == "referral" or first["gift_code"] == target.get("gift_code")
+    ):
+        token = first["token"]
+    else:
+        original = (first["first_token"] or first["token"]) if first else None
+        token = database.create_pending_action(
+            action_type, first_token=original, **target
+        )
+    if not token:
+        return None
+    response = RedirectResponse(url=f"/?pending_token={token}", status_code=302)
+    response.headers["Cache-Control"] = "no-store"
+    if anonymous and (not first or action_type == "gift"):
+        response.set_cookie("signup_invitation", token, max_age=86400, httponly=True,
+                            secure=_request_is_https(request), samesite="lax")
+    return response
+
+
 @app.get("/ref/{referrer_id}")
 async def web_referral_page(referrer_id: str, request: Request):
     """Публичная реферальная ссылка.
@@ -137,14 +185,13 @@ async def web_referral_page(referrer_id: str, request: Request):
         # Не проверяем существование telegram_id здесь: разный статус/pending_token
         # для известного и неизвестного id даёт оракул. Привязка реферера
         # валидируется позже в complete (invalid_referrer).
-        from shop_bot.data_manager import database
-        token = database.create_pending_action("referral", referrer_id=rid)
-        if not token:
+        response = _invitation_redirect(request, "referral", referrer_id=rid)
+        if not response:
             return _public_fallback_response(
                 _referral_fallback_html(project_name, logo_url, deeplink)
             )
 
-        return RedirectResponse(url=f"/?pending_token={token}", status_code=302)
+        return response
     except Exception as e:
         logger.error(f"Referral page error: {e}")
         return _public_fallback_response("<h1>Error</h1>", status_code=500)
@@ -229,16 +276,15 @@ async def web_gift_page(gift_code: str, request: Request):
             except Exception:
                 pass
 
-        from shop_bot.data_manager import database
-        token = database.create_pending_action("gift", gift_code=safe_code)
-        if not token:
+        response = _invitation_redirect(request, "gift", gift_code=safe_code)
+        if not response:
             action_html = _html_telegram_btn(deeplink, "Активировать в Telegram")
             return _public_fallback_response(_gift_fallback_html(
                 project_name, logo_url, "Подарочный VPN-ключ",
                 "Нажмите кнопку ниже, чтобы активировать подарок в Telegram.", action_html
             ))
 
-        return RedirectResponse(url=f"/?pending_token={token}", status_code=302)
+        return response
     except Exception as e:
         logger.error(f"Gift page error: {e}")
         return _public_fallback_response("<h1>Error</h1>", status_code=500)

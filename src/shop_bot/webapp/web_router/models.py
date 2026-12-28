@@ -44,21 +44,25 @@ class PaymentMethodsRequest(BaseModel):
 
 class TokenRequest(BaseModel):
     init_data: str
+    pending_token: str | None = None
 
 
 class TelegramDirectAuthRequest(BaseModel):
     """Must carry signed Telegram WebApp initData — never a bare user_id."""
     init_data: str
+    pending_token: str | None = None
 
 
 class EmailAuthRequest(BaseModel):
     email: str
     password: str
+    pending_token: str | None = None
 
 
 class EmailVerifyRequest(BaseModel):
     email: str
     code: str
+    pending_token: str | None = None
 
 
 class EmailResendRequest(BaseModel):
@@ -219,6 +223,7 @@ class GiftActivateRequest(BaseModel):
 
 class PendingActionCompleteRequest(BaseModel):
     pending_token: str
+    expected_user_id: int | None = None  # Reject a stale tab; never used to authenticate.
     token: str | None = None
     init_data: str | None = None
 
