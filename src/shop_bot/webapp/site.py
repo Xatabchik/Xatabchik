@@ -220,6 +220,11 @@ def site_contest(request: Request, page: int = 0):
             "page": page,
             "pages": pages,
             "winners": winners if status == "drawn" else [],
+            "won_tickets": (
+                contests.user_winning_tickets(int(user["telegram_id"]), contest["id"])
+                if status == "drawn"
+                else []
+            ),
             "rules": rules,
         },
     }

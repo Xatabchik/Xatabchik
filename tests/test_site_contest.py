@@ -84,6 +84,7 @@ def test_site_contest_returns_own_tickets_and_hides_other_users(temp_db):
     assert contest["ticket_count"] == 1
     assert contest["tickets"] == [1]
     assert contest["winners"] == []
+    assert contest["won_tickets"] == []
     assert "user_id" not in contest
     assert OTHER not in contest["tickets"]
 
@@ -98,3 +99,34 @@ def test_site_contest_empty_when_nothing_is_open(temp_db):
     site = _site()
     _login(site, OWNER)
     assert site.get("/api/site/contest").json() == {"ok": True, "contest": None}
+
+
+def test_site_contest_marks_only_the_signed_in_winner(temp_db):
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    insert_user(temp_db.DB_FILE, telegram_id=OTHER, username="contest-other")
+    now = int(time.time())
+    contest_id = _open_contest(
+        winner_count=1,
+        starts_at=now - 60,
+        ends_at=now + 20,
+        draw_at=now + 30,
+    )
+    assert contests.award("pay-owner", OWNER, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.award("pay-other", OTHER, "new", 100, subscription_days=30, now=now) == 1
+    assert contests.draw_due(now=now + 40) == contest_id
+
+    site = _site()
+    payloads = {}
+    for user_id in (OWNER, OTHER):
+        _login(site, user_id)
+        payloads[user_id] = site.get("/api/site/contest").json()["contest"]
+        assert payloads[user_id]["status"] == "drawn"
+        assert "user_id" not in payloads[user_id]
+
+    winners = [user_id for user_id, contest in payloads.items() if contest["won_tickets"]]
+    losers = [user_id for user_id, contest in payloads.items() if not contest["won_tickets"]]
+    assert len(winners) == 1
+    assert len(losers) == 1
+    assert payloads[winners[0]]["won_tickets"] == payloads[winners[0]]["tickets"]
+    assert payloads[losers[0]]["tickets"]
+    assert payloads[losers[0]]["won_tickets"] == []

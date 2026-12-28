@@ -154,6 +154,9 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert cabinet_js.status_code == 200
     assert "site-contest-ticket" in cabinet_js.text
     assert "/static/img/contest-gift.png" in cabinet_js.text
+    assert "Участвует" in cabinet_js.text
+    assert "Не участвует" in cabinet_js.text
+    assert "Выиграл" in cabinet_js.text
     assert "stub.textContent = stubText || 'Билет'" not in cabinet_js.text
     assert "renderHomeOverview" in cabinet_js.text
     assert "function pickHomeKey(" in cabinet_js.text

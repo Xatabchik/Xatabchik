@@ -259,22 +259,43 @@
         return card;
     }
 
-    function contestTicket(number, winning, stubText) {
+    function ticketStatusText(contest, number) {
+        if (!contest || contest.status !== 'drawn') return 'Участвует';
+        const won = (contest.won_tickets || []).map((ticket) => String(ticket));
+        return won.includes(String(number)) ? 'Выиграл' : 'Не участвует';
+    }
+
+    function homeContestStatus(contest) {
+        if (!contest || !(contest.ticket_count || 0)) return 'Не участвует';
+        if (contest.status === 'drawn') {
+            return (contest.won_tickets || []).length ? 'Выиграл' : 'Не участвует';
+        }
+        return 'Участвует';
+    }
+
+    function setHomeContestStatus(contest) {
+        const status = document.getElementById('site-home-contest-status');
+        if (status) status.textContent = homeContestStatus(contest);
+    }
+
+    function contestTicket(number, statusText, placeText) {
         const ticket = document.createElement('div');
-        ticket.className = winning ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
+        ticket.className = statusText === 'Выиграл' ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
         const stub = document.createElement('span');
         stub.className = 'site-contest-ticket-stub';
-        if (stubText) {
-            stub.textContent = stubText;
-        } else {
-            const gift = document.createElement('img');
-            gift.src = '/static/img/contest-gift.png';
-            gift.alt = '';
-            stub.append(gift);
-        }
+        const gift = document.createElement('img');
+        gift.src = '/static/img/contest-gift.png';
+        gift.alt = '';
+        stub.append(gift);
+        const copy = document.createElement('span');
+        copy.className = 'site-contest-ticket-copy';
         const label = document.createElement('strong');
         label.textContent = '#' + String(number);
-        ticket.append(stub, label);
+        const status = document.createElement('span');
+        status.className = 'site-contest-ticket-status';
+        status.textContent = placeText ? placeText + ' · ' + statusText : statusText;
+        copy.append(label, status);
+        ticket.append(stub, copy);
         return ticket;
     }
 
@@ -326,14 +347,13 @@
 
         const tickets = contestCard('Мои билеты');
         const numbers = contest.tickets || [];
-        const winnerSet = new Set((contest.winners || []).map((ticket) => String(ticket)));
         if (!numbers.length) {
             contestLine(tickets, 'Билетов пока нет.');
         } else {
             const row = document.createElement('div');
             row.className = 'site-contest-tickets';
             numbers.forEach((number) => {
-                row.append(contestTicket(number, winnerSet.has(String(number))));
+                row.append(contestTicket(number, ticketStatusText(contest, number)));
             });
             tickets.append(row);
         }
@@ -366,7 +386,7 @@
                 const row = document.createElement('div');
                 row.className = 'site-contest-tickets';
                 winners.forEach((ticket, index) => {
-                    row.append(contestTicket(ticket, true, String(index + 1) + ' место'));
+                    row.append(contestTicket(ticket, 'Выиграл', String(index + 1) + ' место'));
                 });
                 results.append(row);
             }
@@ -389,6 +409,7 @@
             }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error('contest');
+            setHomeContestStatus(data.contest);
             renderContest(data);
         } catch (error) {
             status.textContent = 'Не удалось загрузить конкурс';
@@ -738,9 +759,11 @@
             applySiteHash();
             refreshKeyRules();
             loadNotifications();
+            loadContest(contestPage);
         });
         applySiteHash();
         loadNotifications();
+        loadContest(contestPage);
     }
 
     if (document.readyState === 'loading') {

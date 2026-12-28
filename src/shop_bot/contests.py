@@ -296,6 +296,15 @@ def draw_due(*, now=None):
         return contest_id
 
 
+def user_winning_tickets(user_id, contest_id):
+    with _db() as conn:
+        return [
+            row["ticket"]
+            for row in _winners(conn, contest_id)
+            if int(row["user_id"]) == int(user_id)
+        ]
+
+
 def _winners(conn, contest_id):
     return conn.execute(
         """SELECT w.place, n.label AS ticket, w.user_id FROM raffle_winners w
