@@ -513,7 +513,7 @@ def test_settings_page_shows_host_block_source_labels_and_squad_warning(temp_db)
     assert "Первый собственный пакет полностью заменит список хоста" in body
     assert "Взять пакеты из тарифа" in body
     # Лимит унаследован — блок «Сначала задайте…» не показывается.
-    assert "Сначала задайте «LTE пул, ГБ" not in body
+    assert "Сначала задайте «LTE, ГБ" not in body
 
     database.add_host_squad("Alpha", "squad-alpha", "lte", "LTE")
     body = client.get("/settings?tab=hosts").get_data(as_text=True)
@@ -521,7 +521,7 @@ def test_settings_page_shows_host_block_source_labels_and_squad_warning(temp_db)
 
     database.set_host_lte_default_limit_bytes("Alpha", 0)
     body = client.get("/settings?tab=hosts").get_data(as_text=True)
-    assert "Сначала задайте «LTE пул, ГБ" in body
+    assert "Сначала задайте «LTE, ГБ" in body
 
 
 # --- WebApp: докупка ---------------------------------------------------------

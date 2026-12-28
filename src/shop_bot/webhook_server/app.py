@@ -5750,18 +5750,24 @@ def create_webhook_app(bot_controller_instance):
         plan_name = (request.form.get('plan_name') or '').strip()
         months = request.form.get('months')
         price = request.form.get('price')
+        kwargs = {}
         try:
-            months_int = int(months)
+            if 'duration_days' in request.form:
+                days = int(request.form['duration_days'])
+                if days < 1 or months is not None:
+                    raise ValueError
+                kwargs['duration_days'] = days
+                months_int = None
+            else:
+                months_int = int(months)
             price_float = float(price)
         except (TypeError, ValueError):
-            flash('Некорректные значения для месяцев или цены.', 'danger')
+            flash('Проверьте срок и цену тарифа.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         if not plan_name:
             flash('Название тарифа не может быть пустым.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
-
-        kwargs = {}
 
         traffic_gb_raw = request.form.get('traffic_limit_gb')
         if traffic_gb_raw is not None:

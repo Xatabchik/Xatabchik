@@ -1,0 +1,78 @@
+<form action="{{ url_for('update_remnawave_settings_route') }}" method="post" class="row g-2">
+	<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+	<div class="col-12 col-md-6">
+		<label class="form-label small" for="remnawave_base_url">Базовый URL Remnawave</label>
+		<input class="form-control pill" type="url" id="remnawave_base_url" name="remnawave_base_url" placeholder="https://panel.example.com" value="{{ settings.remnawave_base_url or '' }}" />
+	</div>
+	<div class="col-12 col-md-6">
+		<label class="form-label small" for="remnawave_subscription_url">Ссылка подписки</label>
+		<input class="form-control pill" type="url" id="remnawave_subscription_url" name="remnawave_subscription_url" placeholder="https://..." value="{{ settings.remnawave_subscription_url or '' }}" />
+	</div>
+	<div class="col-12 password-wrapper">
+		<label class="form-label small" for="remnawave_api_token">API Token</label>
+		<input class="form-control pill" type="password" id="remnawave_api_token" name="remnawave_api_token"
+			placeholder="{{ '●●●● токен задан — оставьте пустым, чтобы не менять' if settings.remnawave_api_token else 'Токен не задан' }}"
+			autocomplete="new-password" />
+		<button type="button" class="toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+	</div>
+	<div class="col-12">
+		<small class="text-secondary">
+			Эти значения применяются ко всем хостам. Пустой API Token при сохранении не затирает уже сохранённый.
+		</small>
+	</div>
+	<div class="col-12">
+		<button type="submit" class="btn btn-primary btn-sm pill">
+			<i class="ti ti-device-floppy me-1"></i>
+			Сохранить Remnawave
+		</button>
+	</div>
+</form>
+
+<hr class="my-3" />
+
+<h3 class="h4 mb-2"><i class="ti ti-affiliate me-1"></i> Сквады Remnawave</h3>
+{% if remnawave_squads %}
+<ul class="squad-list mb-3">
+	{% for sq in remnawave_squads %}
+	<li class="squad-row">
+		<div class="squad-row-main">
+			<span class="badge {{ 'bg-primary' if sq.squad_class == 'base' else ('bg-warning text-dark' if sq.squad_class == 'lte' else 'bg-secondary') }}">
+				{{ sq.class_badge or ('BASE ∞' if sq.squad_class == 'base' else ('LTE 💰' if sq.squad_class == 'lte' else 'OTHER')) }}
+			</span>
+			<code class="squad-uuid" title="{{ sq.squad_uuid }}">{{ sq.squad_uuid }}</code>
+			{% if sq.label and sq.squad_class != 'lte' %}<span class="text-secondary small squad-label">{{ sq.label }}</span>{% endif %}
+		</div>
+		<div class="squad-row-actions">
+			<form action="{{ url_for('delete_remnawave_squad_route', squad_id=sq.id) }}" method="post" data-confirm="Удалить сквад из каталога и со всех хостов?">
+				<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+				<button type="submit" class="btn btn-danger btn-sm pill">Удалить</button>
+			</form>
+		</div>
+	</li>
+	{% endfor %}
+</ul>
+{% else %}
+<p class="text-secondary small">Сквады ещё не добавлены. Добавьте UUID из панели Remnawave — затем отмечайте их галочками на хостах.</p>
+{% endif %}
+<form action="{{ url_for('add_remnawave_squad_route') }}" method="post" class="row g-2 align-items-end">
+	<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+	<div class="col-12 col-md-3">
+		<label class="form-label" for="catalog_squad_class">Класс</label>
+		<select id="catalog_squad_class" name="squad_class" class="form-control pill">
+			<option value="base">Base (∞)</option>
+			<option value="lte">LTE (💰)</option>
+			<option value="other">Other</option>
+		</select>
+	</div>
+	<div class="col-12 col-md-5">
+		<label class="form-label" for="catalog_squad_uuid">Squad UUID</label>
+		<input id="catalog_squad_uuid" type="text" class="form-control pill" name="squad_uuid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required />
+	</div>
+	<div class="col-12 col-md-3">
+		<label class="form-label" for="catalog_squad_label">Метка</label>
+		<input id="catalog_squad_label" type="text" class="form-control pill" name="label" placeholder="Необязательно" />
+	</div>
+	<div class="col-12 col-md-1">
+		<button type="submit" class="btn btn-primary btn-sm pill">+</button>
+	</div>
+</form>

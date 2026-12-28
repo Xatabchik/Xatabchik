@@ -5,7 +5,7 @@
            value="{{ plan.raw_hwid_device_limit if plan and plan.raw_hwid_device_limit is not none else '' }}"
            placeholder="От хоста: {{ host.hwid_default_limit or 'без лимита' }}" />
   </label>
-  <small class="text-secondary">Пусто — от хоста, 0 — безлимит, число больше 0 — свой лимит.</small>
+  <small class="text-secondary">Пусто — от хоста, 0 — безлимит.</small>
 </div>
 <div>
   <label>Докупка устройств
@@ -36,10 +36,10 @@
 {% endmacro %}
 
 {% macro packages(host, plan=none) %}
-<div class="traffic-packages-section">
-  <h5><i class="ti ti-devices"></i> Пакеты устройств {{ 'тарифа' if plan else 'хоста' }}</h5>
+<div class="hc-block">
+  <h4>Пакеты устройств {{ 'тарифа' if plan else 'хоста' }}</h4>
   {% if plan %}
-    <p class="plans-empty-hint">
+    <p class="hc-hint">
       {% if not host.device_topup_enabled %}Докупка выключена на хосте.
       {% elif not plan.hwid_device_limit %}При безлимите докупка недоступна.
       {% elif plan.device_package_mode == 'disabled' %}Докупка выключена на тарифе.
@@ -48,48 +48,58 @@
       {% endif %}
     </p>
   {% endif %}
-  <ul class="pkg-list">
-  {% for pkg in (plan.device_packages if plan else host.device_packages) + [none] %}
-    <li class="pkg-row {{ 'is-inactive' if pkg and not pkg.is_active else '' }}">
-      <form action="{{ url_for('edit_device_package') }}" method="post" class="form-inline">
+  {{ package_rows(host, plan, plan.device_packages if plan else host.device_packages, 'devices') }}
+</div>
+{% endmacro %}
+
+{% macro package_rows(host, plan, items, pool) %}
+  {% set devices = pool == 'devices' %}
+  <div class="hc-packages">
+  {% for pkg in items + [none] %}
+    {% set summary = ('+' ~ pkg.devices ~ ' устр. — ' if devices else pkg.size_gb ~ ' ГБ — ') ~ pkg.price ~ ' RUB' if pkg else '' %}
+    <div class="hc-package" {% if pkg %}aria-label="{{ summary }}" role="group"{% endif %}>
+      <form action="{{ url_for('edit_device_package') if devices else (url_for('update_traffic_package_route', package_id=pkg.package_id) if pkg else url_for('add_traffic_package_route')) }}" method="post" class="hc-inline">
         {{ package_scope(host, plan, pkg) }}
-        <label>+ устройств
-          <input type="number" name="devices" min="1" required class="form-control pill" style="width:90px"
-                 value="{{ pkg.devices if pkg else '' }}" />
+        {% if devices %}<input type="hidden" name="action" value="{{ 'update' if pkg else 'add' }}">
+        {% else %}<input type="hidden" name="pool" value="{{ pool }}">{% endif %}
+        <label>{{ '+ устройств' if devices else 'Объём, ГБ' }}
+          <input type="number" name="{{ 'devices' if devices else 'size_gb' }}" min="{{ 1 if devices else 0.01 }}"
+                 step="{{ 1 if devices else 0.01 }}" required class="form-control"
+                 value="{{ (pkg.devices if devices else pkg.size_gb) if pkg else '' }}">
         </label>
-        <label>₽ за 30 дней
-          <input type="number" name="price" min="0.01" step="0.01" required class="form-control pill" style="width:110px"
-                 value="{{ pkg.price if pkg else '' }}" />
+        <label>{{ '₽ за 30 дней' if devices else 'Цена, ₽' }}
+          <input type="number" name="price" min="0.01" step="0.01" required class="form-control" value="{{ pkg.price if pkg else '' }}">
         </label>
         {% if pkg %}
-          <label><input type="checkbox" name="is_active" value="1" {% if pkg.is_active %}checked{% endif %} /> Активен</label>
+          <label>Статус
+            <select class="form-select" name="is_active">
+              <option value="1" {% if pkg.is_active %}selected{% endif %}>Активен</option>
+              <option value="0" {% if not pkg.is_active %}selected{% endif %}>Выключен</option>
+            </select>
+          </label>
         {% endif %}
-        <button class="btn btn-primary btn-sm pill" type="submit" name="action" value="{{ 'update' if pkg else 'add' }}">
+        <button class="btn btn-outline-secondary" type="submit">
           {{ 'Сохранить' if pkg else 'Добавить пакет' }}
         </button>
       </form>
       {% if pkg %}
-        <form action="{{ url_for('edit_device_package') }}" method="post" data-confirm="Удалить пакет +{{ pkg.devices }} устр.?">
+        <form action="{{ url_for('edit_device_package') if devices else url_for('delete_traffic_package_route', package_id=pkg.package_id) }}"
+              method="post" data-confirm="Удалить пакет {{ summary }}?">
           {{ package_scope(host, plan, pkg) }}
-          <button class="btn btn-danger btn-sm" type="submit" name="action" value="delete">Удалить</button>
+          <button class="btn btn-outline-danger" type="submit" name="action" value="delete" aria-label="Удалить пакет {{ summary }}"><i class="ti ti-trash"></i></button>
         </form>
       {% endif %}
-    </li>
+    </div>
   {% endfor %}
-  </ul>
-</div>
+  </div>
 {% endmacro %}
 
 {% macro host_settings(host) %}
-<details class="rw-drawer nested-drawer" style="margin: 8px 0;">
-  <summary class="rw-drawer-summary">
-    <span><i class="ti ti-devices me-1"></i> Устройства хоста</span>
-    <span class="rw-drawer-caret" aria-hidden="true"></span>
-  </summary>
-  <div class="rw-drawer-body">
+    <h4>Устройства хоста</h4>
     <p class="text-secondary small">Тарифы с пустым лимитом наследуют базовый лимит хоста. Максимум включает базу и все докупленные места. Выключение докупки не отменяет оплаченные места.</p>
-    <form action="{{ url_for('update_host_devices') }}" method="post" class="form-inline">
+    <form action="{{ url_for('update_host_devices') }}" method="post">
       {{ package_scope(host, none, none) }}
+      <div class="hc-fields">
       <label>Базовый лимит устройств
         <input type="number" min="0" name="hwid_default_limit" class="form-control pill"
                value="{{ host.hwid_default_limit or '' }}" placeholder="0 = без лимита" />
@@ -98,8 +108,9 @@
         <input type="number" min="1" name="device_max_total" class="form-control pill"
                value="{{ host.device_max_total or '' }}" placeholder="Для включения докупки" />
       </label>
-      <label><input type="checkbox" name="device_topup_enabled" value="1" {% if host.device_topup_enabled %}checked{% endif %} /> Разрешить докупку устройств</label>
-      <button type="submit" class="btn btn-primary btn-sm pill">Сохранить</button>
+      </div>
+      <label class="hc-check"><input type="checkbox" class="form-check-input" name="device_topup_enabled" value="1" {% if host.device_topup_enabled %}checked{% endif %}> Разрешить докупку устройств</label>
+      <button type="submit" class="btn btn-primary">Сохранить лимиты</button>
     </form>
     <p class="text-secondary small mt-2">Сохранение не меняет лимиты уже выданных ключей на панели. Если лимит ключа отличается от расчётного, докупка скрыта до синхронизации.</p>
     {% if host.hwid_default_limit %}
@@ -109,6 +120,4 @@
       <small class="text-secondary">Сначала покажем изменения.</small>
     {% endif %}
     {{ packages(host) }}
-  </div>
-</details>
 {% endmacro %}
