@@ -30,7 +30,7 @@
     />
   </div>
   <div class="form-check">
-    <input type="hidden" name="auto_start_main_bot" value="false" />
+    <input type="hidden" name="auto_start_main_bot" value="{{ settings.auto_start_main_bot if not all_settings_ok else 'false' }}" />
     <input class="form-check-input" type="checkbox" id="auto_start_main_bot" name="auto_start_main_bot" value="true" {% if settings.auto_start_main_bot == 'true' %}checked{% endif %} {% if not all_settings_ok %}disabled{% endif %}>
     <label for="auto_start_main_bot">Автозапуск основного бота</label>
   </div>
@@ -58,7 +58,7 @@
     <small class="text-secondary">Только целое число (0–365). Если после ответа админа пользователь молчит N дней — тикет закроется сам. 0 — выключено. Форум и уведомление уходят в фоне, панель не ждёт.</small>
   </div>
   <div class="form-check">
-    <input type="hidden" name="auto_start_support_bot" value="false" />
+    <input type="hidden" name="auto_start_support_bot" value="{{ settings.auto_start_support_bot if not support_settings_ok else 'false' }}" />
     <input class="form-check-input" type="checkbox" id="auto_start_support_bot" name="auto_start_support_bot" value="true" {% if settings.auto_start_support_bot == 'true' %}checked{% endif %} {% if not support_settings_ok %}disabled{% endif %}>
     <label for="auto_start_support_bot">Автозапуск бота поддержки</label>
   </div>

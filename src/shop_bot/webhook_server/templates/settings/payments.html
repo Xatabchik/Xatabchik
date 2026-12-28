@@ -69,7 +69,6 @@
 
 {% set configured = settings.heleket_merchant_id and settings.heleket_api_key %}
 {% call setting('heleket', 'Heleket', ('Реквизиты заполнены' if configured else 'Требуется настройка'), 'криптовалюта', provider=true, configured=configured) %}
-  <div class="rw-drawer-body">
   <div class="mb-3">
     <label class="form-label" for="payment_label_heleket">Название кнопки в боте</label>
     <input class="form-control" type="text" id="payment_label_heleket" name="payment_label_heleket" value="{{ settings.payment_label_heleket or '' }}" placeholder="💎 Криптовалюта" />
@@ -90,7 +89,6 @@
   <div class="mb-3">
     <label class="form-label" for="domain">Ваш домен (например, my-shop.com)</label>
     <input class="form-control" type="text" id="domain" name="domain" value="{{ settings.domain or '' }}" />
-  </div>
   </div>
 {% endcall %}
 

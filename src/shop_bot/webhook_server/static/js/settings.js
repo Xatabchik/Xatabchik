@@ -65,6 +65,13 @@
     const id = link.hash.slice(1);
     remember(id);
     navigate(id, true);
+    const field = document.getElementById(link.dataset.field);
+    if (field) {
+      field.scrollIntoView({block: 'center'});
+      // Do not open the soft keyboard just because the user picked a result.
+      if (matchMedia('(pointer: fine)').matches) field.focus({preventScroll: true});
+      field.animate([{outline: '2px solid currentColor'}, {outline: '2px solid transparent'}], 1500);
+    }
   });
   picker.addEventListener('change', () => {
     remember(picker.value);
@@ -90,17 +97,20 @@
       section.hidden = true;
       for (const item of section.querySelectorAll('[data-search]')) {
         const title = item.querySelector('strong')?.textContent || item.querySelector('span').firstChild.textContent;
-        const labels = [...item.querySelectorAll('label')].map(label => label.textContent.trim());
-        const text = normalize([section.dataset.settingsGroup, title, item.dataset.search, ...labels].join(' '));
+        const labels = [...item.querySelectorAll('label')];
+        const text = normalize([section.dataset.settingsGroup, title, item.dataset.search,
+          ...labels.map(label => label.textContent)].join(' '));
         if (!terms.every(term => text.includes(term))) continue;
-        const match = labels.find(label => normalize(label).includes(query));
+        const matches = labels.filter(label => normalize(label.textContent).includes(query));
+        const match = matches.find(label => label.control?.type === 'checkbox') || matches[0];
         const link = document.createElement('a');
         link.href = item.id ? '#' + item.id : item.href;
+        if (match?.control?.id) link.dataset.field = match.control.id;
         link.className = 'settings-link';
         const name = document.createElement('span');
         name.textContent = title;
         const path = document.createElement('small');
-        path.textContent = [section.dataset.settingsGroup, match].filter(Boolean).join(' · ');
+        path.textContent = [section.dataset.settingsGroup, match?.textContent.trim()].filter(Boolean).join(' · ');
         name.append(path);
         link.append(name);
         list.append(link);
