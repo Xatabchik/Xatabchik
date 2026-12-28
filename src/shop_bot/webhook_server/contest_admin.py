@@ -14,6 +14,23 @@ def _time_input(timestamp):
     )
 
 
+def _display_time(timestamp):
+    return (
+        datetime.fromtimestamp(timestamp, MSK).strftime("%d.%m.%Y %H:%M")
+        if timestamp
+        else "—"
+    )
+
+
+def _page_tab(selected, creating):
+    tab = (request.args.get("tab") or "").strip()
+    if creating or not selected:
+        return "settings"
+    if tab in {"tickets", "settings", "results"}:
+        return tab
+    return "results" if selected["drawn_at"] else "tickets"
+
+
 def register_contest_admin(app, login_required, common_data):
     @app.get("/contests")
     @login_required
@@ -25,24 +42,37 @@ def register_contest_admin(app, login_required, common_data):
         if request.args.get("new"):
             selected, counts, winners = None, (0, 0), []
         ticket_table = None
+        creating = bool(request.args.get("new"))
+        tab = _page_tab(selected, creating)
         if selected:
             ticket_table = contests.list_tickets(
                 selected["id"],
                 page=request.args.get("tickets_page", 1, type=int) or 1,
                 query=request.args.get("tickets_q", ""),
+                status=request.args.get("tickets_status", ""),
             )
+        phases = {
+            item["id"]: contests.contest_phase(item)
+            for item in items
+        }
         response = app.make_response(
             render_template(
                 "contests.html",
-                items=items,
+                items=contests.admin_contest_rows(),
                 selected=selected,
                 entry=selected or contests.DEFAULTS,
                 counts=counts,
                 winners=winners,
                 ticket_table=ticket_table,
                 ticket_statuses=contests.TICKET_STATUSES,
+                ticket_counts=contests.ticket_status_counts(selected["id"]) if selected else {},
                 limits=contests.TEXT_LIMITS,
                 time_input=_time_input,
+                display_time=_display_time,
+                phases=phases,
+                selected_phase=phases.get(selected["id"]) if selected else None,
+                tab=tab,
+                creating=creating,
                 contest_ui_hidden=contests.ui_hidden(),
                 **common_data(),
             )
@@ -76,7 +106,7 @@ def register_contest_admin(app, login_required, common_data):
             except ValueError as exc:
                 flash(str(exc), "warning")
         target = (
-            url_for("contests_page", id=contest_id)
+            url_for("contests_page", id=contest_id, tab="settings")
             if contest_id
             else url_for("contests_page", new=1)
         )
@@ -97,8 +127,10 @@ def register_contest_admin(app, login_required, common_data):
             url_for(
                 "contests_page",
                 id=contest_id,
+                tab="tickets",
                 tickets_page=request.form.get("tickets_page", 1),
                 tickets_q=request.form.get("tickets_q", ""),
+                tickets_status=request.form.get("tickets_status", ""),
             ),
             303,
         )

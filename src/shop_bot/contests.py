@@ -533,7 +533,47 @@ def user_ticket_statuses(user_id, contest_id):
     return {str(row["label"]): ticket_status_text(row["status"]) for row in rows}
 
 
-def _ticket_filters(contest_id, query):
+def contest_phase(contest, now=None):
+    """Короткий статус конкурса для админки."""
+    now = int(time.time()) if now is None else int(now)
+    if contest["drawn_at"]:
+        return "drawn", "Разыгран"
+    if not contest["enabled"]:
+        return "off", "Выключен"
+    if now < int(contest["starts_at"]):
+        return "scheduled", "Ожидает начала"
+    if now < int(contest["ends_at"]):
+        return "open", "Идёт приём"
+    if now < int(contest["draw_at"]):
+        return "waiting", "Ожидает розыгрыша"
+    return "due", "Розыгрыш скоро"
+
+
+def admin_contest_rows():
+    with _db() as conn:
+        return conn.execute(
+            """SELECT c.*,
+                      (SELECT COUNT(*) FROM raffle_tickets t WHERE t.contest_id=c.id) AS ticket_count,
+                      (SELECT COUNT(DISTINCT t.user_id) FROM raffle_tickets t WHERE t.contest_id=c.id) AS participant_count
+               FROM raffle_contests c
+               ORDER BY c.enabled DESC, c.id DESC"""
+        ).fetchall()
+
+
+def ticket_status_counts(contest_id):
+    counts = {key: 0 for key in TICKET_STATUSES}
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT status, COUNT(*) AS n FROM raffle_tickets WHERE contest_id=? GROUP BY status",
+            (contest_id,),
+        ).fetchall()
+    for row in rows:
+        if row["status"] in counts:
+            counts[row["status"]] = row["n"]
+    return counts
+
+
+def _ticket_filters(contest_id, query, status=""):
     sql = "t.contest_id=?"
     params = [contest_id]
     text = str(query or "").strip()
@@ -544,13 +584,17 @@ def _ticket_filters(contest_id, query):
             OR IFNULL(u.phone, '') LIKE ? OR IFNULL(u.username, '') LIKE ?
         )"""
         params.extend((text.lstrip("#"), like, like, like))
+    status = str(status or "").strip()
+    if status in TICKET_STATUSES:
+        sql += " AND t.status=?"
+        params.append(status)
     return sql, params
 
 
-def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE):
+def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE, status=""):
     page = max(1, int(page or 1))
     size = max(1, int(size or TICKETS_PAGE_SIZE))
-    where, params = _ticket_filters(contest_id, query)
+    where, params = _ticket_filters(contest_id, query, status)
     with _db() as conn:
         total = conn.execute(
             f"""SELECT COUNT(*) FROM raffle_tickets t
@@ -592,6 +636,7 @@ def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE):
         "pages": pages,
         "total": total,
         "query": str(query or "").strip(),
+        "status": status if status in TICKET_STATUSES else "",
     }
 
 

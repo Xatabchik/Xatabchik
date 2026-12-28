@@ -1,0 +1,38 @@
+<form method="post" action="{{ url_for('contests_save') }}" class="row g-3">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if form_selected %}<input type="hidden" name="id" value="{{ form_selected.id }}">{% endif %}
+  <div class="col-12">
+    <label class="form-label" for="contest-title">Название</label>
+    <input id="contest-title" class="form-control" name="title" value="{{ form_entry.title }}" maxlength="{{ limits.title }}" required>
+  </div>
+  {% for field,label in [('description','Условия конкурса'), ('prizes','Призы'), ('help_text','Дополнение для экрана «Как получать билеты?»')] %}
+  <div class="col-12">
+    <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
+    <textarea id="contest-{{ field }}" class="form-control" name="{{ field }}" rows="3" maxlength="{{ limits[field] }}">{{ form_entry[field] }}</textarea>
+  </div>
+  {% endfor %}
+  {% for field,label in [('starts_at','Начало'), ('ends_at','Приём билетов до'), ('draw_at','Время розыгрыша')] %}
+  <div class="col-md-4">
+    <label class="form-label" for="contest-{{ field }}">{{ label }} · МСК</label>
+    <input id="contest-{{ field }}" class="form-control" type="datetime-local" name="{{ field }}"
+           value="{{ time_input(form_entry[field]) if form_selected else '' }}"{% if field != 'draw_at' %} required{% endif %}>
+  </div>
+  {% endfor %}
+  <div class="col-12 text-secondary">Если время розыгрыша не указано, бот выберет победителей сразу после окончания. Приём билетов заканчивается в указанную минуту.</div>
+  {% for field,label in [('purchase_tickets','Оплата на 30 дней'), ('gift_tickets','Покупка подарка'), ('invite_tickets','Оплата другом'), ('winner_count','Победители')] %}
+  <div class="col-6 col-md-3">
+    <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
+    <input id="contest-{{ field }}" class="form-control" type="number" name="{{ field }}" value="{{ (1 if form_entry[field] else 0) if field == 'purchase_tickets' else form_entry[field] }}"
+           min="{{ 1 if field == 'winner_count' else 0 }}" max="{{ 50 if field == 'winner_count' else 1 if field == 'purchase_tickets' else 20 }}" required>
+  </div>
+  {% endfor %}
+  <div class="col-12 text-secondary">0 отключает начисление за действие. За каждую отдельную покупку или продление ровно на 30 дней покупатель получает 1 билет на любом тарифе. Начисления пригласившему и за подарки считаются отдельно. Уже выданные билеты не пересчитываются.</div>
+  <div class="col-12">
+    <label class="form-check">
+      <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if form_selected and form_selected.enabled %} checked{% endif %}>
+      <span class="form-check-label">Включить конкурс</span>
+    </label>
+    <p class="text-secondary mb-0">Выключение ставит начисления и розыгрыш на паузу. Старые оплаты не обрабатываются, уведомления о билетах не отправляются.</p>
+  </div>
+  <div class="col-12"><button class="btn btn-primary" type="submit">Сохранить конкурс</button></div>
+</form>

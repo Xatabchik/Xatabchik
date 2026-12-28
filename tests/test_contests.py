@@ -340,10 +340,15 @@ def test_admin_manages_ticket_status_and_bulk_actions(temp_db):
             session["logged_in"] = True
         page = client.get(f"/contests?id={contest_id}")
         assert page.status_code == 200
+        assert "Все конкурсы".encode() in page.data
         assert "Выбрано билетов на этой странице".encode() in page.data
         assert "Статус ВСЕМ".encode() in page.data
         assert b'id="tickets-select-all"' in page.data
+        assert b'name="tickets_status"' in page.data
         assert "+79001112233".encode() in page.data
+        filtered = contests.list_tickets(contest_id, status="not_participating")
+        assert filtered["total"] == 0
+        assert contests.list_tickets(contest_id, status="participating")["total"] == 2
         token = (
             re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
             .group(1)
