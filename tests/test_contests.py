@@ -489,6 +489,56 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     assert asyncio.run(prompt_phone_request(message, 88003)) is False
     message.answer.assert_not_awaited()
 
+    temp_db.clear_user_phone(88003)
+    temp_db.update_setting("phone_request_enabled", "false")
+    text, keyboard = asyncio.run(contest_screen_for(88003))
+    assert "Укажите телефон" not in text
+    callbacks = [
+        button.callback_data
+        for row in keyboard.inline_keyboard
+        for button in row
+    ]
+    assert "contest:phone" not in callbacks
+    message.answer.reset_mock()
+    assert asyncio.run(prompt_phone_request(message, 88003)) is False
+    message.answer.assert_not_awaited()
+
+    from shop_bot.bot.phone_ui import (
+        dismiss_phone_keyboard,
+        mark_phone_keyboard,
+        phone_keyboard_was_shown,
+    )
+    from shop_bot.bot import keyboards
+
+    mark_phone_keyboard(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is True
+    dismissed = message.answer.await_args
+    assert dismissed.args[0] == "Кнопка «🏠 Главное меню» снова внизу чата."
+    assert "Запрос телефона сейчас выключен." not in dismissed.args
+    assert dismissed.kwargs["reply_markup"] is keyboards.main_reply_keyboard
+    assert phone_keyboard_was_shown(88003) is False
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is False
+    message.answer.assert_not_awaited()
+
+    from shop_bot.bot.phone_ui import clear_phone_keyboard_mark
+
+    clear_phone_keyboard_mark(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88004)) is True
+    assert message.answer.await_args.args[0] == "Кнопка «🏠 Главное меню» снова внизу чата."
+
+    temp_db.update_setting("phone_request_enabled", "true")
+    mark_phone_keyboard(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is False
+    message.answer.assert_not_awaited()
+    assert phone_keyboard_was_shown(88003) is True
+    from shop_bot.bot.phone_ui import clear_phone_keyboard_mark
+
+    clear_phone_keyboard_mark(88003)
+
 
 def test_admin_ticket_pagination_is_visible(temp_db):
     from shop_bot.webhook_server.app import create_webhook_app
@@ -794,6 +844,37 @@ def test_admin_contest_form_saves_host_rules(temp_db):
     form = contests.ticket_rule_form(contest)
     assert form["rule_all"] is False
     assert form["hosts"][0]["tickets"] == 3
+
+
+def test_admin_can_toggle_phone_request(temp_db):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    app.config["WTF_CSRF_ENABLED"] = False
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get("/settings")
+        assert page.status_code == 200
+        html = page.get_data(as_text=True)
+        assert 'id="phone_request_enabled"' in html
+        assert "Запрашивать номер телефона" in html
+        assert 'id="phone_request_enabled"' in html and "checked" in html.split('id="phone_request_enabled"', 1)[1][:180]
+
+        saved = client.post(
+            "/settings",
+            data={"phone_request_enabled": "off", "next_hash": "#webapp"},
+            follow_redirects=False,
+        )
+        assert saved.status_code in {302, 303}
+        assert temp_db.get_setting("phone_request_enabled") == "false"
+        assert temp_db.phone_request_enabled() is False
+
+        page = client.get("/settings")
+        html = page.get_data(as_text=True)
+        switch = html.split('id="phone_request_enabled"', 1)[1][:180]
+        assert "checked" not in switch
 
 
 if __name__ == "__main__":

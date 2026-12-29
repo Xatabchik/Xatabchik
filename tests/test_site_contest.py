@@ -217,3 +217,12 @@ def test_site_phone_can_be_saved_and_changed(temp_db):
     assert cleared.json() == {"ok": True, "phone": ""}
     assert site.get("/api/site/contest").json()["contest"]["needs_phone"] is True
     assert 'id="site-settings-phone-delete"' in cabinet.text
+
+    temp_db.update_setting("phone_request_enabled", "false")
+    contest = site.get("/api/site/contest").json()["contest"]
+    assert contest["needs_phone"] is False
+    assert contest["phone_request_enabled"] is False
+    assert site.get("/api/site/settings").json()["phone_request_enabled"] is False
+    blocked = site.post("/api/site/phone", json={"phone": "89001112233"})
+    assert blocked.status_code == 403
+    assert temp_db.get_user_phone(OWNER) == ""

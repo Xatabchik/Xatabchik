@@ -111,7 +111,11 @@ def site_contest(request: Request, page: int = 0):
             ),
             "rules": rules,
             "phone": database.get_user_phone(int(user["telegram_id"])),
-            "needs_phone": not database.get_user_phone(int(user["telegram_id"])),
+            "needs_phone": (
+                database.phone_request_enabled()
+                and not database.get_user_phone(int(user["telegram_id"]))
+            ),
+            "phone_request_enabled": database.phone_request_enabled(),
         },
     }
 
@@ -121,6 +125,8 @@ async def site_phone_set(request: Request):
     user = _require_authenticated_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
+    if not database.phone_request_enabled():
+        raise HTTPException(status_code=403, detail="Запрос телефона выключен")
     try:
         payload = await request.json()
     except Exception:
@@ -191,7 +197,10 @@ def site_settings_get(request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
     enabled = repository.is_subscription_expiry_notifications_enabled(int(user["telegram_id"]))
-    return {"expiry_notifications": bool(enabled)}
+    return {
+        "expiry_notifications": bool(enabled),
+        "phone_request_enabled": database.phone_request_enabled(),
+    }
 
 
 @app.post("/api/site/settings")

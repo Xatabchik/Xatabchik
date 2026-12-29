@@ -568,6 +568,8 @@
             const response = await window.apiFetch('/api/site/settings');
             const data = await response.json();
             setSwitch(!!data.expiry_notifications);
+            const phoneCard = document.querySelector('.site-settings-contact-phone');
+            if (phoneCard) phoneCard.hidden = data.phone_request_enabled === false;
         } catch (error) {
             setSwitch(true);
         }
