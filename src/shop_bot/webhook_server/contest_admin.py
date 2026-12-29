@@ -158,8 +158,6 @@ def register_contest_admin(app, login_required, common_data):
         except sqlite3.Error:
             current_app.logger.exception("Cannot change the contest switch")
             flash("Не удалось изменить работу конкурсов. Повторите попытку.", "danger")
-        else:
-            flash("Конкурсы включены." if value == "1" else "Конкурсы отключены.", "success")
         return _return_to_contests()
 
     @app.post("/contests/visibility")
@@ -170,13 +168,6 @@ def register_contest_admin(app, login_required, common_data):
         except sqlite3.Error:
             current_app.logger.exception("Cannot change the contest visibility")
             flash("Не удалось сохранить настройку показа.", "danger")
-        else:
-            if not contests.module_enabled():
-                flash("Показ сохранён. Пока конкурсы отключены, раздел скрыт.", "success")
-            elif contests.buttons_hidden():
-                flash("Кнопки и страницы конкурса скрыты в кабинете и боте.", "success")
-            else:
-                flash("Кнопки и страницы конкурса снова видны в кабинете и боте.", "success")
         return _return_to_contests()
 
     def _tickets_redirect(contest_id):

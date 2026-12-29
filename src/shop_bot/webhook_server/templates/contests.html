@@ -49,12 +49,13 @@
         </button>
       </div>
     </form>
-    <form method="post" action="{{ url_for('contests_visibility', **contest_context) }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3 border-top mt-3 pt-3">
+    <form id="contest-visibility" method="post" action="{{ url_for('contests_visibility', **contest_context) }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3 border-top mt-3 pt-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div>
         <label class="form-check form-switch py-2 mb-0">
           <input class="form-check-input" type="checkbox" role="switch" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
           <span class="form-check-label">Скрыть кнопки и страницы конкурса</span>
+          <span class="badge bg-yellow-lt" role="status" hidden>Не сохранено</span>
         </label>
         <div>
           {% if contests_enabled %}Скрытие не останавливает начисление билетов, розыгрыши и уведомления.
@@ -63,6 +64,23 @@
       </div>
       <button class="btn btn-outline-secondary" type="submit">Сохранить показ</button>
     </form>
+    <script>
+      (function () {
+        const form = document.getElementById('contest-visibility');
+        const toggle = form.querySelector('[role="switch"]');
+        const save = form.querySelector('button');
+        function refresh() {
+          const changed = toggle.checked !== toggle.defaultChecked;
+          form.querySelector('[role="status"]').hidden = !changed;
+          save.classList.toggle('btn-primary', changed);
+          save.classList.toggle('btn-outline-secondary', !changed);
+          save.disabled = !changed;
+        }
+        toggle.addEventListener('change', refresh);
+        window.addEventListener('pageshow', refresh);
+        refresh();
+      })();
+    </script>
   </div>
 </section>
 

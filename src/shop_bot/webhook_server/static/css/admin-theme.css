@@ -1771,11 +1771,6 @@ a:not(.btn):not(.nav-link):not(.dropdown-item):not(.page-link):hover {
 }
 
 /* Contests admin panel */
-body[data-page="contests_page"] #toast-container {
-  top: auto !important;
-  bottom: 0;
-}
-
 body[data-page="contests_page"] .contest-list-cards,
 body[data-page="contests_page"] .contest-select-all-mobile {
   display: none;
