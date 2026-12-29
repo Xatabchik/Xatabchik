@@ -1,5 +1,15 @@
 {% extends 'analytics/_layout.html' %}
 {% block analytics_content %}
+{% set status_labels = {
+  'pending': 'Ожидает оплаты', 'paid': 'Оплачено', 'success': 'Успешно',
+  'succeeded': 'Платёж прошёл', 'completed': 'Завершено', 'cancelled': 'Отменено',
+  'canceled': 'Отменено', 'failed': 'Ошибка оплаты', 'expired': 'Срок истёк',
+  'chargeback': 'Оспорено', 'refunded': 'Возвращено', 'processing': 'В обработке',
+  'rejected': 'Отклонено', 'error': 'Ошибка'
+} %}
+{% macro status_text(status) -%}
+  {{ status_labels.get((status or '')|trim|lower, status or '—') }}
+{%- endmacro %}
 {% macro sort_th(label, col) %}
   {% set active = filters.sort_by == col %}
   {% set ascending = filters.sort_dir == 'asc' %}
@@ -16,10 +26,10 @@
       <option value="">{{ all_label }}</option>
       {% set current = filters[name] %}
       {% for value, text in choices.items() %}
-        <option value="{{ value }}"{% if current|lower == value|lower %} selected{% endif %}>{{ text }}</option>
+        <option value="{{ value }}"{% if current|lower == value|lower %} selected{% endif %}>{{ status_text(value) if name == 'status' else text }}</option>
       {% endfor %}
       {% if current and current|lower not in choices|map('lower') %}
-        <option selected>{{ current }}</option>
+        <option value="{{ current }}" selected>{{ status_text(current) if name == 'status' else current }}</option>
       {% endif %}
     </select>
   </label>
@@ -115,10 +125,11 @@
           <td>
             {% set st = (t.status or '')|trim|lower %}
             {% set color = 'green' if st in ['paid', 'success', 'succeeded', 'completed'] else 'yellow' if st == 'pending' else 'red' if st in ['failed', 'cancelled', 'canceled', 'expired', 'chargeback'] else 'secondary' %}
-            <span class="badge bg-{{ color }}-lt">{{ t.status or '—' }}</span>
+            <span class="badge bg-{{ color }}-lt" title="{{ t.status or '' }}">{{ status_text(t.status) }}</span>
           </td>
           <td><div>
             {{ t.action_label }}
+            {% if t.host_name and t.host_name != 'N/A' %}<div class="small text-secondary">Пакет: {{ t.host_name }}</div>{% endif %}
             {% if t.plan_name and t.plan_name != 'N/A' %}<div class="small text-secondary">{{ t.plan_name }}</div>{% endif %}
             {% if t.package %}<div class="small">{{ t.package }}</div>{% endif %}
             {% if t.key_id %}
@@ -130,8 +141,8 @@
           {% if filters.reconcile %}
           <td><div>
             <strong>{{ t.issue }}</strong>
-            <div class="small">Журнал: {{ t.ledger_status or '—' }}</div>
-            <div class="small">Счёт: {{ t.pending_status or '—' }}</div>
+            <div class="small">Журнал: {{ status_text(t.ledger_status) }}</div>
+            <div class="small">Счёт: {{ status_text(t.pending_status) }}</div>
             {% if t.transaction_id and t.pending_user_id is not none %}
               {% if t.amount_diff %}<div class="small">В счёте: {{ ('%.2f ₽'|format(t.pending_amount_rub)) if t.pending_amount_rub is not none else '—' }}</div>{% endif %}
               {% if t.user_diff %}<div class="small">В счёте: <a href="{{ url_for('users_page', q=t.pending_user_id) }}">{{ t.pending_user_id }}</a></div>{% endif %}
@@ -164,7 +175,10 @@
       <div class="modal-body">
         {% for key in keys.values() %}
           <dl id="journal-key-{{ key.key_id }}" hidden>
-            <dt>Владелец</dt><dd><a href="{{ url_for('users_page', q=key.user_id) }}">{{ key.user_id }}</a></dd>
+            <dt>Владелец</dt>
+            <dd><a href="{{ url_for('users_page', q=key.user_id) }}">
+              {% if key.username %}@{{ key.username.lstrip('@') }} · {% endif %}{{ key.user_id }}
+            </a></dd>
             <dt>Пакет</dt><dd>{{ key.host_name or '—' }}</dd>
             <dt>Email ключа</dt><dd>{{ key.email or '—' }}</dd>
             <dt>Создан (МСК)</dt><dd>{{ key.created_msk or '—' }}</dd>

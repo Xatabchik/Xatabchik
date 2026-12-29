@@ -114,6 +114,8 @@ def test_reconcile_reports_both_missing_sides_and_conflicts_read_only(client, te
     html = client.get(PATH, query_string={"reconcile": 1}).text
     assert "Нет записи в журнале" in html and "Нет счёта" in html
     assert "Не совпадают: статус, сумма, пользователь" in html
+    assert "Журнал: Ожидает оплаты" in html and "Счёт: Оплачено" in html
+    assert '<option value="pending">Ожидает оплаты</option>' in html
     rows = {tx["payment_id"]: tx for tx in export(client, reconcile=1)}
     assert set(rows) == {"conflict", "no-invoice", "no-ledger"}
     assert rows["conflict"]["Статус в журнале"] == "pending"
@@ -128,6 +130,7 @@ def test_reconcile_reports_both_missing_sides_and_conflicts_read_only(client, te
 
 def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
     with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("INSERT INTO users(telegram_id, username) VALUES (123, 'key_owner')")
         conn.execute("""
             INSERT INTO vpn_keys(key_id, user_id, host_name, email, subscription_url)
             VALUES (17, 123, 'host', 'my-key@example.org', 'private-url')
@@ -135,7 +138,7 @@ def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
         for i in range(21):
             ledger(conn, f"a&b+%_{i}", meta={
                 "action": "lte_gb_topup", "key_id": 17, "package_id": 2, "size_gb": 1.5,
-                "platega_transaction_id": "provider;id", "plan_name": "=untrusted",
+                "platega_transaction_id": "provider;id", "plan_name": "=untrusted", "host_name": "original",
             }, created="2024-12-31 21:01:00")
         ledger(conn, "a&b+%_hidden", status="pending", meta={"action": "lte_gb_topup"})
     args = dict(q="a&b+%_", status="paid", purpose="lte_gb_topup", method="Platega",
@@ -143,6 +146,8 @@ def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
     html = client.get(PATH, query_string=args).text
     assert "2025-01-01" in html and "00:01:00" in html
     assert 'data-journal-key="17"' in html and "my-key@example.org" in html
+    assert "@key_owner · 123" in html and "Пакет: original" in html
+    assert '<option value="paid" selected>Оплачено</option>' in html
     assert '<dt>Пакет</dt><dd>host</dd>' in html
     assert 'href="/admin/keys?open=17"' in html and "Управление ключом #17" in html
     assert "private-url" not in html and "/admin/keys/0/details" not in html
@@ -158,7 +163,9 @@ def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
     rows = export(client, **args)
     assert [row["payment_id"] for row in rows] == ids
     assert rows[0]["Дата (МСК)"] == "2025-01-01 00:01:00"
-    assert rows[0]["Пакет"] == "№2 · 1.5 ГБ"
+    assert rows[0]["Пакет"] == "original"
+    assert rows[0]["Докупка"] == "№2 · 1.5 ГБ"
+    assert rows[0]["Статус"] == "paid"
     assert rows[0]["Тариф"] == "'=untrusted"
     assert rows[0]["ID провайдера"] == "provider;id"
     assert client.get(PATH, query_string={**args, "page": 10**30}).location == next_page

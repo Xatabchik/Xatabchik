@@ -1423,7 +1423,7 @@ def create_webhook_app(bot_controller_instance):
             'transaction_id': 'ID', 'payment_id': 'payment_id', 'user_id': 'ID пользователя',
             'username': 'Пользователь', 'amount_rub': 'Сумма RUB', 'status': 'Статус',
             'payment_method': 'Метод оплаты', 'provider_transaction_id': 'ID провайдера',
-            'plan_name': 'Тариф', 'action_label': 'Назначение', 'package': 'Пакет',
+            'host_name': 'Пакет', 'plan_name': 'Тариф', 'action_label': 'Назначение', 'package': 'Докупка',
             'key_id': 'ID ключа из платежа', 'created_msk': 'Дата (МСК)',
         }
         if filters['reconcile']:

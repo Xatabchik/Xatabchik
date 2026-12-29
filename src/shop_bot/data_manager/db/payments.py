@@ -1577,9 +1577,10 @@ def get_transaction_keys(transactions: list[dict]) -> dict:
     with closing(sqlite3.connect(DB_FILE)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(f"""
-            SELECT key_id, user_id, host_name, coalesce(key_email, email) AS email,
-                   datetime(created_at, '+3 hours') AS created_msk, datetime(expire_at, '+3 hours') AS expire_msk
-            FROM vpn_keys WHERE key_id IN ({','.join('?' for _ in ids)})
+            SELECT k.key_id, k.user_id, u.username, k.host_name, coalesce(k.key_email, k.email) AS email,
+                   datetime(k.created_at, '+3 hours') AS created_msk, datetime(k.expire_at, '+3 hours') AS expire_msk
+            FROM vpn_keys k LEFT JOIN users u ON u.telegram_id = k.user_id
+            WHERE k.key_id IN ({','.join('?' for _ in ids)})
         """, tuple(ids))
         return {row["key_id"]: dict(row) for row in rows}
 
