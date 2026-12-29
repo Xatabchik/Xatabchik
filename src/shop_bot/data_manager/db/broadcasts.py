@@ -24,6 +24,8 @@ __all__ = (
     "finish_broadcast_run",
     "recover_broadcast_runs",
     "get_broadcast_runs",
+    "broadcast_campaign_summaries",
+    "legacy_broadcast_runs",
     "broadcast_audience_label",
     "normalize_broadcast_targeting",
     "record_broadcast_sends",
@@ -640,10 +642,25 @@ def _preview(conn, campaign):
     }
 
 
-def broadcast_preview(campaign: dict) -> dict:
+def _successful_sends(conn):
+    if any(row[1] == "status" for row in conn.execute("PRAGMA table_info(broadcast_sends)")):
+        return "LOWER(COALESCE(status,'sent')) IN ('sent','success','delivered')"
+    return "1"
+
+
+def broadcast_preview(campaign: dict, *, with_overlap=False) -> dict:
     with sqlite3.connect(DB_FILE) as conn:
         conn.execute("BEGIN")
-        return _preview(conn, campaign)
+        snapshot = _preview(conn, campaign)
+        if with_overlap:
+            snapshot["recent_other"] = sum(
+                uid in snapshot["recipients"] for (uid,) in conn.execute(
+                    f"""SELECT DISTINCT user_id FROM broadcast_sends WHERE campaign_id != ?
+                        AND sent_at > datetime('now','-24 hours') AND {_successful_sends(conn)}""",
+                    (campaign["id"],),
+                )
+            )
+        return snapshot
 
 
 def _lock_campaign(conn, campaign_id):
@@ -761,4 +778,38 @@ def get_broadcast_runs(campaign_id: int, limit=30, offset=0) -> list[dict]:
                LEFT JOIN broadcast_dispatch_deliveries d ON d.run_id=r.id
                GROUP BY r.id ORDER BY r.id DESC""",
             (campaign_id, limit, offset),
+        )]
+
+
+def broadcast_campaign_summaries() -> dict:
+    """Для списка загружаем итоги и последний запуск сразу для всех кампаний."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.row_factory = sqlite3.Row
+        totals = {row["campaign_id"]: row["total"] for row in conn.execute(
+            f"SELECT campaign_id, COUNT(*) AS total FROM broadcast_sends WHERE {_successful_sends(conn)} GROUP BY campaign_id"
+        )}
+        latest = {row["campaign_id"]: dict(row) for row in conn.execute(
+            """SELECT r.campaign_id, r.started_at, r.status,
+                      COALESCE(SUM(d.telegram),0) AS telegram, COALESCE(SUM(d.email),0) AS email,
+                      COALESCE(SUM(d.cabinet),0) AS cabinet
+               FROM broadcast_dispatch_runs r
+               LEFT JOIN broadcast_dispatch_deliveries d ON d.run_id=r.id
+               WHERE r.id IN (SELECT MAX(id) FROM broadcast_dispatch_runs GROUP BY campaign_id)
+               GROUP BY r.id"""
+        )}
+        return {cid: {"total_sends": totals.get(cid, 0), "latest": latest.get(cid)}
+                for cid in totals.keys() | latest.keys()}
+
+
+def legacy_broadcast_runs(campaign_id: int) -> list[dict]:
+    """Прежний журнал — только для чтения, без догадок о каналах и способе запуска."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.row_factory = sqlite3.Row
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(broadcast_runs)")}
+        if not {"campaign_id", "started_at", "sent_count", "failed_count", "unreachable_count"} <= columns:
+            return []
+        return [dict(row) for row in conn.execute(
+            """SELECT started_at, sent_count, failed_count, unreachable_count
+               FROM broadcast_runs WHERE campaign_id=? ORDER BY started_at DESC""",
+            (campaign_id,),
         )]

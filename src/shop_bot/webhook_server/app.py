@@ -1964,6 +1964,7 @@ def create_webhook_app(bot_controller_instance):
         preview = None
         page = min(1000000, max(1, request.args.get('page', 1, type=int)))
         runs = []
+        legacy_runs = []
         if view in {'edit', 'preview', 'history'}:
             campaign = get_broadcast_campaign(request.args.get('campaign_id', 0, type=int))
             if not campaign:
@@ -1971,20 +1972,22 @@ def create_webhook_app(bot_controller_instance):
             if broadcast_campaign_finished(campaign):
                 view = 'history'
             if view == 'preview':
-                preview = broadcasts.broadcast_preview(campaign)
+                preview = broadcasts.broadcast_preview(campaign, with_overlap=True)
                 preview.pop('recipients')
                 preview['token'] = _broadcast_tokens().dumps(preview.pop('fingerprint'))
                 preview['body'] = html_to_plain(campaign['text_html'])
             if view == 'history':
                 runs = broadcasts.get_broadcast_runs(campaign['id'], limit=21, offset=(page - 1) * 20)
+                if page == 1:
+                    legacy_runs = broadcasts.legacy_broadcast_runs(campaign['id'])
+        summaries = broadcasts.broadcast_campaign_summaries() if campaigns or campaign else {}
         for c in campaigns or ([campaign] if campaign else []):
             c['state'] = broadcasts.broadcast_campaign_state(c)
             c['audience_label'] = broadcast_audience_label(c)
             c.update(broadcasts.broadcast_targeting_fields(c))
-            c['stats'] = get_broadcast_stats(c['id'])
-            last = broadcasts.get_broadcast_runs(c['id'], limit=1)
-            c['latest'] = last[0] if last else None
-            if last and last[0]['status'] == 'running':
+            c['stats'] = summaries.get(c['id'], {'total_sends': 0})
+            c['latest'] = c['stats'].get('latest')
+            if c['latest'] and c['latest']['status'] == 'running':
                 c['state'] = 'running'
                 if view in {'edit', 'preview'}:
                     return redirect(url_for('analytics_broadcasts_page', view='history', campaign_id=c['id']))
@@ -2004,7 +2007,7 @@ def create_webhook_app(bot_controller_instance):
         return render_template(
             'analytics/broadcasts.html', active_tab='broadcasts', campaigns=campaigns, campaign=campaign,
             broadcast_hosts=hosts, view=view, preview=preview, runs=runs[:20], has_next=len(runs) > 20,
-            page=page, broadcast_time=_broadcast_time, **get_common_template_data(),
+            page=page, legacy_runs=legacy_runs, broadcast_time=_broadcast_time, **get_common_template_data(),
         )
 
     def _save_broadcast(campaign_id=None):

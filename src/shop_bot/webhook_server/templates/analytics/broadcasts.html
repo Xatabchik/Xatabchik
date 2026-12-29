@@ -183,6 +183,7 @@
     {% endfor %}
   </dl>
   <p class="text-secondary">Это оценка, не результат доставки. Пересечение Telegram и почты входит в оба числа. Забаненные аккаунты исключены.</p>
+  <p{% if preview.recent_other %} class="alert alert-warning"{% endif %}>Из них получали другие рассылки за последние 24 часа: {{ preview.recent_other }}. Они не исключены.</p>
   {% if not preview.pending %}<p role="status">Сейчас нет получателей для отправки.</p>{% endif %}
   {% if campaign.schedule_mode != 'once' %}
     <p>Планировщик проверяет аудиторию заново каждые {{ campaign.interval_hours }} ч. Первый запуск возможен сразу после включения.
@@ -208,7 +209,7 @@
   <h3 class="h5 text-break">История запусков: {{ campaign.name }}</h3>
   <p>{{ status(campaign) }} {{ schedule(campaign) }} · Всего отправлено: {{ campaign.stats.total_sends }}</p>
   {% if runs %}
-  <p class="small text-secondary">По каналам: принято / попыток. Это не подтверждение прочтения. «Получатели» — принят хотя бы один канал / запланировано.</p>
+  <p class="small text-secondary">По каналам: принято / попыток. Это не подтверждение прочтения. «Получатели» — число пользователей, для которых сработал хотя бы один канал, из общего числа запланированных.</p>
   <div class="table-responsive">
     <table class="table align-middle" aria-label="История запусков">
       <thead><tr>
@@ -237,8 +238,23 @@
     {% if page > 1 %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page-1) }}">Новее</a>{% endif %}
     {% if has_next %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page+1) }}">Старее</a>{% endif %}
   </nav>
-  {% else %}
+  {% elif not legacy_runs %}
   <p>{{ 'Для прежних отправок нет разбивки по каналам и запускам.' if campaign.last_run_at or campaign.stats.total_sends else 'Запусков пока нет.' }}</p>
+  {% endif %}
+  {% if legacy_runs %}
+  <h4 class="h6">Прежние запуски без разбивки по каналам</h4>
+  <div class="table-responsive">
+    <table class="table align-middle" aria-label="Прежние запуски">
+      <thead><tr><th scope="col">Начало, МСК</th><th scope="col">Отправлено</th><th scope="col">Ошибки</th><th scope="col">Недоступны</th></tr></thead>
+      <tbody>
+        {% for run in legacy_runs %}
+          <tr><td>{{ broadcast_time(run.started_at) }}</td>
+            {% for count in [run.sent_count, run.failed_count, run.unreachable_count] %}<td>{{ count if count is not none else '—' }}</td>{% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% endif %}
   <p class="small text-secondary">Продажи не привязаны к рассылке: в платежах нет подтверждённой связи с запуском.</p>
   {% if campaign.state != 'running' %}

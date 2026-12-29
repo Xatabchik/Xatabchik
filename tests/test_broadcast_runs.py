@@ -210,6 +210,11 @@ def test_legacy_runs_preserved_and_changed_segments_need_review(temp_db):
         assert db.start_broadcast_run(cid, source="scheduled") is None
     assert db.broadcast_campaign_state(db.get_broadcast_campaign(3)) == "active"
     assert not db.get_broadcast_runs(1)
+    assert db.legacy_broadcast_runs(1)[0]["sent_count"] == 1
+    assert db.broadcast_preview(db.get_broadcast_campaign(3), with_overlap=True)["recent_other"] == 1
+    assert "Прежние запуски" in _login().get(
+        "/analytics/broadcasts?view=history&campaign_id=1"
+    ).get_data(as_text=True)
     snapshot = db.broadcast_preview(db.get_broadcast_campaign(1))
     assert list(snapshot["recipients"]) == [62]
     assert db.toggle_broadcast_campaign(1, enable=True, preview=snapshot["fingerprint"])
@@ -218,6 +223,7 @@ def test_legacy_runs_preserved_and_changed_segments_need_review(temp_db):
     db.record_broadcast_delivery(run_id, 62, telegram=True, email=None, cabinet=True)
     db.finish_broadcast_run(run_id)
     assert db.get_broadcast_runs(1)[0]["sent"] == 1
+    assert db.broadcast_campaign_summaries()[1]["total_sends"] == 2
     assert db.get_pending_broadcast_recipients(1, 72) == []
     with sqlite3.connect(db.DB_FILE) as conn:
         assert conn.execute("SELECT * FROM broadcast_runs").fetchall() == legacy
