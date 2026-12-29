@@ -197,7 +197,6 @@
           ('btn_referral_text', 'referral', 'Рефералка', '🤝 Реферальная программа'),
           ('btn_support_text', 'support', 'Поддержка', '🆘 Поддержка'),
           ('btn_about_text', 'about', 'О проекте', 'ℹ️ О проекте'),
-          ('btn_howto_text', 'howto', 'Как использовать', '❓ Как использовать'),
           ('btn_admin_text', 'admin', 'Админка', '⚙️ Админка'),
         ] %}
         {% for name, button_id, label, placeholder in label_fields %}
@@ -222,12 +221,7 @@
           <input class="form-check-input" type="checkbox" id="key_info_show_connect_device" name="key_info_show_connect_device" value="true" {% if settings.get('key_info_show_connect_device') == 'true' %}checked{% endif %}>
           <label class="form-check-label" for="key_info_show_connect_device">Показывать «Подключить устройство»</label>
         </div>
-        <div class="form-check">
-          <input type="hidden" name="key_info_show_howto" value="false">
-          <input class="form-check-input" type="checkbox" id="key_info_show_howto" name="key_info_show_howto" value="true" {% if settings.get('key_info_show_howto') == 'true' %}checked{% endif %}>
-          <label class="form-check-label" for="key_info_show_howto">Показывать «Как использовать»</label>
-        </div>
-        <small class="text-secondary">Можно включить одну или обе кнопки.</small>
+        <small class="text-secondary">Кнопка ведёт к ссылке подключения ключа.</small>
       </div>
       <div class="mt-3">
         <button class="btn btn-primary" type="submit">Сохранить кнопки</button>

@@ -179,7 +179,7 @@ def test_main_menu_fallback_help_actions(temp_db):
         user_keys=[], trial_available=False, is_admin=False, show_create_bot=False,
     )
     callbacks = [button.callback_data for row in menu.inline_keyboard for button in row]
-    assert callbacks[-3:] == ["show_help", "show_about", "howto_vless"]
+    assert callbacks[-2:] == ["show_help", "show_about"]
 
 
 def test_gift_username_catcher_registered_after_overlapping_handlers(temp_db):

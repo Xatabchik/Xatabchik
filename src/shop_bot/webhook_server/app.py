@@ -412,14 +412,14 @@ SETTINGS_BLOCKS = {
     "phone": ("phone_request_enabled",),
     "domains": ("webapp_domain", "webapp_port", "site_origin", "webapp_ssl_email"),
     "content": (
-        "about_text", "support_text", "main_menu_text", "howto_intro_text",
+        "about_text", "support_text", "main_menu_text",
         "referral_share_text", "gift_share_text", "main_menu_promo_text",
     ),
     "buttons": (
         "btn_trial_text", "btn_profile_text", "btn_my_keys_text", "btn_buy_key_text",
         "btn_topup_text", "btn_referral_text", "btn_support_text", "btn_about_text",
-        "btn_howto_text", "btn_admin_text", "btn_back_to_menu_text",
-        "key_info_show_connect_device", "key_info_show_howto",
+        "btn_admin_text", "btn_back_to_menu_text",
+        "key_info_show_connect_device",
     ),
     "links": (
         "terms_url", "privacy_url", "support_user", "channel_url",
@@ -427,10 +427,8 @@ SETTINGS_BLOCKS = {
     ),
 }
 
-# Instruction texts stay stored and editable by the bot, but the settings page no longer shows them.
-HOWTO_SETTING_KEYS = ("howto_android_text", "howto_ios_text", "howto_windows_text", "howto_linux_text")
 # Older clients can still submit individual known fields without a block.
-ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), HOWTO_SETTING_KEYS, {
+ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), {
     "panel_brand_title", "webapp_logo", "webapp_icon",
     "remnawave_base_url", "remnawave_api_token", "remnawave_subscription_url",
 })
@@ -443,7 +441,6 @@ MAIN_MENU_LABEL_BUTTONS = {
     "btn_referral_text": "referral",
     "btn_support_text": "support",
     "btn_about_text": "about",
-    "btn_howto_text": "howto",
     "btn_admin_text": "admin",
 }
 ADMIN_MENU_HIDDEN_CALLBACKS = {
@@ -452,7 +449,7 @@ ADMIN_MENU_HIDDEN_CALLBACKS = {
 }
 SETTINGS_CHECKBOXES = {
     "panel_totp_enabled", "enable_referral_days_bonus", "force_subscription",
-    "key_info_show_connect_device", "key_info_show_howto", "payment_email_prompt_enabled",
+    "key_info_show_connect_device", "payment_email_prompt_enabled",
     "auto_start_main_bot", "auto_start_support_bot", "monitoring_enabled", "sbp_enabled",
     "stars_enabled", "trial_enabled", "yoomoney_enabled", "franchise_enabled",
     "franchise_menu_button_visible", "webapp_enabled", "phone_request_enabled",
@@ -7095,6 +7092,11 @@ def create_webhook_app(bot_controller_instance):
             configs = get_button_configs_admin(menu_type, include_inactive=True)
             if menu_type == "admin_menu":
                 configs = [cfg for cfg in configs if cfg.get("callback_data") not in ADMIN_MENU_HIDDEN_CALLBACKS]
+            configs = [
+                cfg for cfg in configs
+                if cfg.get("callback_data") != "howto_vless"
+                and not str(cfg.get("callback_data") or "").startswith("howto_")
+            ]
             return jsonify({'success': True, 'data': configs})
         except Exception as e:
             logger.error(f"Error getting button configs for {menu_type}: {e}")

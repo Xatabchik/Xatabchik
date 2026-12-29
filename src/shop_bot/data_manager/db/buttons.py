@@ -21,6 +21,7 @@ __all__ = (
     "ensure_admin_auto_renew_button",
     "ensure_admin_menu_groups",
     "ensure_admin_lte_button",
+    "retire_howto_buttons",
     "reorder_button_configs",
     "initialize_default_button_configs",
 )
@@ -528,6 +529,23 @@ def ensure_admin_auto_renew_button():
         logging.error(f"Failed to ensure admin auto-renew button: {e}")
 
 
+def retire_howto_buttons() -> None:
+    """Hide leftover instruction buttons after the platform texts were removed."""
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE button_configs
+                SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                WHERE callback_data = 'howto_vless' OR callback_data LIKE 'howto_%'
+                """
+            )
+            conn.commit()
+    except sqlite3.Error as e:
+        logging.error(f"Failed to retire howto buttons: {e}")
+
+
 def reorder_button_configs(menu_type: str, button_orders: list[dict]) -> bool:
     """Reorder button configurations for a menu type"""
     try:
@@ -600,7 +618,6 @@ def initialize_default_button_configs():
                 ("referral", "🤝 Реферальная программа", "show_referral_program", 3, 1, 6, 2),
                 ("support", "🆘 Поддержка", "show_help", 4, 0, 7, 1),
                 ("about", "ℹ️ О проекте", "show_about", 4, 1, 8, 1),
-                ("howto", "❓ Как использовать", "howto_vless", 5, 0, 10, 1),
                 ("admin", "⚙️ Админка", "admin_menu", 6, 0, 10, 2),
             ]
             

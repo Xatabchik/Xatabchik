@@ -527,11 +527,6 @@ def initialize_db():
 
                 "main_menu_text": None,
                 "main_menu_promo_text": "🌐 Множество локаций\n🚀 Скорость серверов 1 Гбит/с, смена IP\n📊 Безлимитный трафик\n\nСпасибо, что вы с нами!",
-                "howto_intro_text": None,
-                "howto_android_text": None,
-                "howto_ios_text": None,
-                "howto_windows_text": None,
-                "howto_linux_text": None,
 
                 # Key card buttons (key info screen)
                 "key_info_show_connect_device": "true",
@@ -604,7 +599,16 @@ def initialize_db():
                     (key, value),
                 )
             conn.commit()
-            
+            conn.execute(
+                """
+                DELETE FROM bot_settings
+                WHERE key IN (
+                    'howto_intro_text', 'howto_android_text', 'howto_ios_text',
+                    'howto_windows_text', 'howto_linux_text'
+                )
+                """
+            )
+            conn.commit()
 
             initialize_default_button_configs()
             
@@ -621,6 +625,7 @@ def initialize_db():
             ensure_admin_auto_renew_button()
             ensure_admin_menu_groups()
             ensure_admin_lte_button()
+            retire_howto_buttons()
             
 
             try:

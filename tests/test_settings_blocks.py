@@ -95,7 +95,7 @@ def test_rendered_forms_match_save_scopes(client, temp_db):
     settings_blocks = {name: keys for name, keys in SETTINGS_BLOCKS.items() if name != "buttons"}
     assert len(forms) == len(settings_blocks)
     assert 'id="instructions"' not in html and 'id="buttons"' not in html
-    assert "howto_android_text" not in html and "btn_trial_text" not in html
+    assert "howto_android_text" not in html and "howto_intro_text" not in html and "btn_trial_text" not in html
     for form in forms:
         block = re.search(r'name="settings_block" value="([^"]+)"', form)[1]
         fields = set(re.findall(r'name="([^"]+)"', form))
@@ -106,6 +106,7 @@ def test_rendered_forms_match_save_scopes(client, temp_db):
     assert 'name="settings_block" value="buttons"' in constructor
     assert 'name="next_page" value="button-constructor"' in constructor
     assert "key_info_show_connect_device" in constructor and "btn_back_to_menu_text" in constructor
+    assert "key_info_show_howto" not in constructor and "btn_howto_text" not in constructor
     assert 'value="profile_menu"' not in constructor and 'value="support_menu"' not in constructor
 
     catalog = client.get("/settings?tab=hosts").text
@@ -120,7 +121,6 @@ def test_button_labels_save_on_the_constructor_and_update_the_menu(client, temp_
         "btn_about_text": "О сервисе",
         "btn_my_keys_text": "Ключи",
         "key_info_show_connect_device": "true",
-        "key_info_show_howto": "false",
     })
     assert response.status_code == 302
     assert response.location.endswith("/button-constructor")
@@ -131,6 +131,9 @@ def test_button_labels_save_on_the_constructor_and_update_the_menu(client, temp_
     callbacks = {item["callback_data"] for item in menu}
     assert "admin_system_menu" in callbacks and "admin_settings_menu" in callbacks
     assert callbacks.isdisjoint({"admin_monitor", "admin_backup_db", "admin_plans", "admin_trial"})
+    main = client.get("/api/button-configs/main_menu").json["data"]
+    assert all(item.get("callback_data") != "howto_vless" for item in main)
+    assert temp_db.get_setting("howto_android_text") is None
 
 
 @pytest.mark.parametrize("block", ["", "missing", ["panel", "email"]])
