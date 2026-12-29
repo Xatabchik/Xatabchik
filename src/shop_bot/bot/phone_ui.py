@@ -26,6 +26,74 @@ def current_phone(user_id) -> str:
     return database.get_user_phone(int(user_id))
 
 
+def phone_request_enabled() -> bool:
+    return database.phone_request_enabled()
+
+
+def phone_is_required(user_id) -> bool:
+    return phone_request_enabled() and not current_phone(user_id)
+
+
+# Пользователи, которым уже показали reply-кнопку «Отправить мой телефон».
+# Telegram держит такую клавиатуру, пока бот не пришлёт другую.
+_phone_keyboard_users: set[int] = set()
+
+
+# После перезапуска бота метка пропадает, а кнопка телефона в Telegram остаётся.
+_main_keyboard_users: set[int] = set()
+
+
+def mark_phone_keyboard(user_id) -> None:
+    user_id = int(user_id)
+    _phone_keyboard_users.add(user_id)
+    _main_keyboard_users.discard(user_id)
+
+
+def phone_keyboard_was_shown(user_id) -> bool:
+    return int(user_id) in _phone_keyboard_users
+
+
+def clear_phone_keyboard_mark(user_id) -> None:
+    _phone_keyboard_users.discard(int(user_id))
+
+
+def note_main_keyboard(user_id) -> None:
+    user_id = int(user_id)
+    _phone_keyboard_users.discard(user_id)
+    _main_keyboard_users.add(user_id)
+
+
+async def restore_main_keyboard(message, user_id=None) -> None:
+    """Возвращает обычную нижнюю клавиатуру.
+
+    Сообщение нельзя удалять: вместе с ним Telegram возвращает прежнюю кнопку телефона.
+    """
+    await message.answer(
+        "Кнопка «🏠 Главное меню» снова внизу чата.",
+        reply_markup=keyboards.main_reply_keyboard,
+    )
+    if user_id is not None:
+        note_main_keyboard(user_id)
+
+
+async def dismiss_phone_keyboard(message, user_id) -> bool:
+    """Убирает кнопку телефона, если запрос больше не нужен.
+
+    Возвращает True, если клавиатура заменена. Перезапуск бота для этого не нужен:
+    достаточно следующего открытия меню, профиля или нажатия старой кнопки.
+    """
+    if message is None or await asyncio.to_thread(phone_is_required, user_id):
+        return False
+    shown = phone_keyboard_was_shown(user_id)
+    disabled = not phone_request_enabled()
+    if not shown and not disabled:
+        return False
+    if disabled and not shown and int(user_id) in _main_keyboard_users:
+        return False
+    await restore_main_keyboard(message, user_id)
+    return True
+
+
 def phone_prompt_text(phone: str = "") -> str:
     if phone:
         return (
@@ -62,17 +130,21 @@ def phone_cancel_keyboard(back: str) -> InlineKeyboardMarkup:
 
 async def prompt_phone_request(message, user_id: int, *, back: str = "show_profile"):
     """Показывает кнопку запроса номера, только если телефона нет."""
-    if message is None or await asyncio.to_thread(current_phone, user_id):
+    if message is None or not await asyncio.to_thread(phone_is_required, user_id):
         return False
     await message.answer(
         phone_prompt_text(),
         reply_markup=phone_request_keyboard(),
         parse_mode="HTML",
     )
+    mark_phone_keyboard(user_id)
     return True
 
 
 async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
+    if not phone_request_enabled():
+        await restore_main_keyboard(message, user_id)
+        return
     await state.set_state(PhoneForm.waiting)
     await state.update_data(phone_back=back)
     phone = await asyncio.to_thread(current_phone, user_id)
@@ -81,6 +153,7 @@ async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
         reply_markup=phone_request_keyboard(),
         parse_mode="HTML",
     )
+    mark_phone_keyboard(user_id)
     await message.answer("Можно отменить ввод.", reply_markup=phone_cancel_keyboard(back))
 
 
@@ -90,6 +163,7 @@ async def _finish_phone(message, state: FSMContext | None, phone: str):
         data = await state.get_data()
         back = data.get("phone_back") or "show_profile"
         await state.clear()
+    note_main_keyboard(message.from_user.id)
     await message.answer(
         f"Телефон сохранён: <code>{phone}</code>",
         reply_markup=keyboards.main_reply_keyboard,
@@ -147,11 +221,19 @@ def register_phone(router) -> None:
         except ValueError as exc:
             await callback.message.answer(str(exc))
             return
+        if phone_request_enabled():
+            await callback.message.answer(
+                "Телефон удалён.",
+                reply_markup=phone_request_keyboard(),
+            )
+            mark_phone_keyboard(callback.from_user.id)
+            await prompt_phone_request(callback.message, callback.from_user.id)
+            return
+        note_main_keyboard(callback.from_user.id)
         await callback.message.answer(
             "Телефон удалён.",
-            reply_markup=phone_request_keyboard(),
+            reply_markup=keyboards.main_reply_keyboard,
         )
-        await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.callback_query(F.data.in_({"phone_cancel_profile", "phone_cancel_contest"}))
     async def cancel_phone(callback, state: FSMContext):
@@ -159,11 +241,12 @@ def register_phone(router) -> None:
         await callback.answer()
         if callback.message is None:
             return
+        note_main_keyboard(callback.from_user.id)
         await callback.message.answer(
             "Ввод телефона отменён.",
             reply_markup=keyboards.main_reply_keyboard,
         )
-        if not await asyncio.to_thread(current_phone, callback.from_user.id):
+        if await asyncio.to_thread(phone_is_required, callback.from_user.id):
             await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.message(PhoneForm.waiting, F.chat.type == "private", F.contact)
@@ -183,7 +266,7 @@ def register_phone(router) -> None:
         text = (message.text or "").strip()
         if text == "🏠 Главное меню":
             raise SkipHandler()
-        if not message.from_user or await asyncio.to_thread(current_phone, message.from_user.id):
+        if not message.from_user or not await asyncio.to_thread(phone_is_required, message.from_user.id):
             raise SkipHandler()
         if not await asyncio.to_thread(database.get_user, message.from_user.id):
             raise SkipHandler()
@@ -195,6 +278,9 @@ def register_phone(router) -> None:
 
 
 async def _save_contact(message, state: FSMContext):
+    if not phone_request_enabled():
+        await restore_main_keyboard(message, message.from_user.id)
+        return
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
         await message.answer(
@@ -212,6 +298,11 @@ async def _save_contact(message, state: FSMContext):
 
 
 async def _save_phone_message(message, state: FSMContext, raw):
+    if not phone_request_enabled():
+        if state is not None:
+            await state.clear()
+        await restore_main_keyboard(message, message.from_user.id)
+        return
     try:
         phone = await asyncio.to_thread(database.set_user_phone, message.from_user.id, raw)
     except ValueError as exc:

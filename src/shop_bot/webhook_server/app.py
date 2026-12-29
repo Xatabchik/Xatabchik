@@ -409,6 +409,7 @@ SETTINGS_BLOCKS = {
         "yoomoney_api_token", "yoomoney_client_id", "yoomoney_client_secret", "yoomoney_redirect_uri",
     ),
     "webapp": ("webapp_enabled", "webapp_title"),
+    "phone": ("phone_request_enabled",),
     "domains": ("webapp_domain", "webapp_port", "site_origin", "webapp_ssl_email"),
     "content": (
         "about_text", "support_text", "main_menu_text", "howto_intro_text",
@@ -437,7 +438,8 @@ SETTINGS_CHECKBOXES = {
     "key_info_show_connect_device", "key_info_show_howto", "payment_email_prompt_enabled",
     "auto_start_main_bot", "auto_start_support_bot", "monitoring_enabled", "sbp_enabled",
     "stars_enabled", "trial_enabled", "yoomoney_enabled", "franchise_enabled",
-    "franchise_menu_button_visible", "webapp_enabled", "auto_renew_globally_enabled", "smtp_use_tls",
+    "franchise_menu_button_visible", "webapp_enabled", "phone_request_enabled",
+    "auto_renew_globally_enabled", "smtp_use_tls",
 }
 PRESERVE_IF_BLANK = SECRET_SETTING_KEYS | {
     "panel_password", "smtp_password", "telegram_bot_token", "support_bot_token",

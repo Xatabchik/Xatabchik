@@ -99,6 +99,76 @@ function changeProfileKeysPage(delta) {
     renderProfileKeysPage();
 }
 
+function _keysPageCardSelector(keyId) {
+    return '.glass-card[data-key-id="' + String(keyId) + '"]';
+}
+
+function _expandKeysPageCard(card) {
+    if (!card) return;
+    const toggle = card.querySelector('.key-toggle');
+    const content = toggle && toggle.nextElementSibling;
+    if (toggle && content && !content.classList.contains('expanded') && typeof toggleKeyCard === 'function') {
+        toggleKeyCard(toggle);
+    }
+    card.classList.add('site-key-search-target');
+    if (typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    window.setTimeout(() => card.classList.remove('site-key-search-target'), 2200);
+}
+
+function _giftIndexForKeyId(keyId) {
+    const gifts = (window._giftsState && window._giftsState.gifts) || [];
+    const needle = 'data-key-id="' + String(keyId) + '"';
+    for (let i = 0; i < gifts.length; i++) {
+        const html = gifts[i] && gifts[i].card_html ? String(gifts[i].card_html) : '';
+        if (html.indexOf(needle) >= 0) return i;
+    }
+    return -1;
+}
+
+async function _waitForKeysPageCard(rootSelector, keyId, timeoutMs) {
+    const started = Date.now();
+    const selector = rootSelector + ' ' + _keysPageCardSelector(keyId);
+    while (Date.now() - started < timeoutMs) {
+        const card = document.querySelector(selector);
+        if (card) return card;
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return document.querySelector(selector);
+}
+
+async function focusKeysPageCard(keyId, isGift) {
+    const id = parseInt(keyId, 10);
+    if (!id) return;
+    if (isGift) {
+        switchKeysTab('gifts');
+        if (typeof loadUserGifts === 'function') {
+            await loadUserGifts();
+        }
+        const giftIndex = _giftIndexForKeyId(id);
+        if (giftIndex >= 0 && window._giftsState) {
+            window._giftsState.page = Math.floor(giftIndex / GIFTS_PAGE_SIZE);
+            if (typeof renderGiftsPage === 'function') renderGiftsPage();
+        }
+        const giftCard = await _waitForKeysPageCard('#gifts-content', id, 2500);
+        _expandKeysPageCard(giftCard);
+        return;
+    }
+    switchKeysTab('personal');
+    if (typeof initProfileKeysPagination === 'function') initProfileKeysPagination();
+    const cards = window._profileKeysCards || [];
+    const index = cards.findIndex((card) => String(card.getAttribute('data-key-id') || '') === String(id));
+    if (index >= 0) {
+        _profileKeysPage = Math.floor(index / PROFILE_KEYS_PAGE_SIZE);
+        renderProfileKeysPage();
+    }
+    const personalCard = document.querySelector('#profile-keys-list-container ' + _keysPageCardSelector(id));
+    _expandKeysPageCard(personalCard);
+}
+
+window.focusKeysPageCard = focusKeysPageCard;
+
 // ===== Keys Page: Live inline search (replaces the old search modal) =====
 let _keysSearchDebounceTimer = null;
 function onKeysSearchInput() {
@@ -345,6 +415,11 @@ window._loadKeysPage = async function () {
         loadUserGifts();
     }
     if (typeof window.syncKeysLiveState === 'function') window.syncKeysLiveState(true);
+    const pending = window._pendingKeysPageFocus;
+    if (pending && pending.keyId) {
+        window._pendingKeysPageFocus = null;
+        await focusKeysPageCard(pending.keyId, pending.isGift);
+    }
 };
 // ── Auto-activate gift from URL param ────────────────────────────
 (function checkGiftParam() {

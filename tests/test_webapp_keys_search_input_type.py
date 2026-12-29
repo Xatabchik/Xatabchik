@@ -16,4 +16,5 @@ def test_keys_search_input_is_text_with_custom_clear_button():
     tag = match.group(0)
     assert 'type="text"' in tag
     assert 'type="search"' not in tag
+    assert 'maxlength="128"' in tag
     assert 'id="keys-search-clear"' in html

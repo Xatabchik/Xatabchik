@@ -153,6 +153,28 @@ def test_validation_errors_do_not_partially_save_blocks(client, temp_db):
     assert temp_db.get_all_settings() == before
 
 
+def test_phone_request_switch_saves_on_its_own_block(client, temp_db):
+    temp_db.update_setting("phone_request_enabled", "true")
+    temp_db.update_setting("site_origin", "https://shop.example")
+    html = client.get("/settings").text
+    assert 'id="phone_request_enabled"' in html
+    assert "checked" in html.split('id="phone_request_enabled"', 1)[1][:180]
+
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": "phone", "phone_request_enabled": "off", "site_origin": "https://ignored.example",
+    })
+    assert response.json == {"ok": True, "message": "Настройки сохранены."}
+    assert temp_db.get_setting("phone_request_enabled") == "false"
+    assert temp_db.phone_request_enabled() is False
+    assert temp_db.get_setting("site_origin") == "https://shop.example"
+
+    response = client.post("/settings", headers=AJAX, data={
+        "settings_block": "phone", "phone_request_enabled": ["off", "true"],
+    })
+    assert response.json["ok"]
+    assert temp_db.phone_request_enabled() is True
+
+
 def test_logo_and_domain_settings_are_separate(client, temp_db, tmp_path, monkeypatch):
     from shop_bot.webhook_server import app
 

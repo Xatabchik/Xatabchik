@@ -400,6 +400,10 @@ body.website-cabinet .site-settings-contact-phone {
     grid-column: 1 / -1;
 }
 
+body.website-cabinet .site-settings-contact-phone[hidden] {
+    display: none;
+}
+
 body.website-cabinet .site-settings-contact-phone .site-settings-form,
 body.website-cabinet .site-contest-phone .site-settings-form {
     width: 100%;
@@ -2241,6 +2245,11 @@ body.website-cabinet .site-key-search-hit b {
     font-size: 13px;
     font-weight: 800;
     white-space: nowrap;
+}
+
+body.website-cabinet .glass-card.site-key-search-target {
+    outline: 2px solid rgba(16, 185, 129, 0.75);
+    outline-offset: 2px;
 }
 
 body.website-cabinet #home-page,
