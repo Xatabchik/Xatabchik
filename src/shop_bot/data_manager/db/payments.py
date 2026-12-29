@@ -236,13 +236,7 @@ def get_payment_methods_analytics(days: int | None = None) -> list[dict]:
 
 
 def get_users_without_real_payment_with_keys() -> dict:
-    """Пользователи с хотя бы одним VPN-ключом, у которых нет ни одной успешной
-    транзакции, оплаченной реальными деньгами.
-
-    Реальными деньгами НЕ считаются payment_method из чёрного списка
-    Balance / ReferralBalance (регистр не важен). Проверка идёт по всем успешным
-    транзакциям пользователя (включая пополнения баланса), а не только по покупке ключа.
-    """
+    """Владельцы ключей без внешних поступлений за всё время, включая пополнения."""
     result = {"users_with_key_no_real_payment": 0}
     try:
         with sqlite3.connect(DB_FILE) as conn:
@@ -256,8 +250,7 @@ def get_users_without_real_payment_with_keys() -> dict:
                       SELECT 1
                       FROM transactions t
                       WHERE t.user_id = k.user_id
-                        AND {_SUCCESS_TX_SQL}
-                        AND {_REAL_MONEY_SQL}
+                        AND {_income_sql('t')}
                   )
                 """
             )
