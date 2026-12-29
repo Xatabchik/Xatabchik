@@ -92,15 +92,45 @@ def test_rendered_forms_match_save_scopes(client, temp_db):
     assert html.count("data-settings-group=") == 6
     assert 'id="settings-picker"' in html and 'id="settings-search"' in html
     forms = re.findall(r'<form [^>]*data-settings-form[^>]*>(.*?)</form>', html, re.S)
-    assert len(forms) == len(SETTINGS_BLOCKS)
+    settings_blocks = {name: keys for name, keys in SETTINGS_BLOCKS.items() if name != "buttons"}
+    assert len(forms) == len(settings_blocks)
+    assert 'id="instructions"' not in html and 'id="buttons"' not in html
+    assert "howto_android_text" not in html and "btn_trial_text" not in html
     for form in forms:
         block = re.search(r'name="settings_block" value="([^"]+)"', form)[1]
         fields = set(re.findall(r'name="([^"]+)"', form))
         assert {"csrf_token", "settings_block"} <= fields
         assert fields & set().union(*SETTINGS_BLOCKS.values()) == set(SETTINGS_BLOCKS[block])
 
+    constructor = client.get("/button-constructor").text
+    assert 'name="settings_block" value="buttons"' in constructor
+    assert 'name="next_page" value="button-constructor"' in constructor
+    assert "key_info_show_connect_device" in constructor and "btn_back_to_menu_text" in constructor
+    assert 'value="profile_menu"' not in constructor and 'value="support_menu"' not in constructor
+
     catalog = client.get("/settings?tab=hosts").text
     assert "data-host-catalog" in catalog and "data-settings-form" not in catalog
+
+
+def test_button_labels_save_on_the_constructor_and_update_the_menu(client, temp_db):
+    temp_db.initialize_db()
+    response = client.post("/settings", data={
+        "settings_block": "buttons",
+        "next_page": "button-constructor",
+        "btn_about_text": "О сервисе",
+        "btn_my_keys_text": "Ключи",
+        "key_info_show_connect_device": "true",
+        "key_info_show_howto": "false",
+    })
+    assert response.status_code == 302
+    assert response.location.endswith("/button-constructor")
+    assert temp_db.get_setting("btn_about_text") == "О сервисе"
+    assert temp_db.get_button_config("main_menu", "about")["text"] == "О сервисе"
+    assert temp_db.get_button_config("main_menu", "my_keys")["text"] == "Ключи ({len(user_keys)})"
+    menu = client.get("/api/button-configs/admin_menu").json["data"]
+    callbacks = {item["callback_data"] for item in menu}
+    assert "admin_system_menu" in callbacks and "admin_settings_menu" in callbacks
+    assert callbacks.isdisjoint({"admin_monitor", "admin_backup_db", "admin_plans", "admin_trial"})
 
 
 @pytest.mark.parametrize("block", ["", "missing", ["panel", "email"]])

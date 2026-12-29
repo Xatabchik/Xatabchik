@@ -619,6 +619,8 @@ def initialize_db():
             ensure_admin_plans_button()
             ensure_admin_trial_button()
             ensure_admin_auto_renew_button()
+            ensure_admin_menu_groups()
+            ensure_admin_lte_button()
             
 
             try:

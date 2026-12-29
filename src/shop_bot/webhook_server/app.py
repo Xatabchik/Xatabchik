@@ -415,7 +415,6 @@ SETTINGS_BLOCKS = {
         "about_text", "support_text", "main_menu_text", "howto_intro_text",
         "referral_share_text", "gift_share_text", "main_menu_promo_text",
     ),
-    "instructions": ("howto_android_text", "howto_ios_text", "howto_windows_text", "howto_linux_text"),
     "buttons": (
         "btn_trial_text", "btn_profile_text", "btn_my_keys_text", "btn_buy_key_text",
         "btn_topup_text", "btn_referral_text", "btn_support_text", "btn_about_text",
@@ -428,11 +427,29 @@ SETTINGS_BLOCKS = {
     ),
 }
 
+# Instruction texts stay stored and editable by the bot, but the settings page no longer shows them.
+HOWTO_SETTING_KEYS = ("howto_android_text", "howto_ios_text", "howto_windows_text", "howto_linux_text")
 # Older clients can still submit individual known fields without a block.
-ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), {
+ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), HOWTO_SETTING_KEYS, {
     "panel_brand_title", "webapp_logo", "webapp_icon",
     "remnawave_base_url", "remnawave_api_token", "remnawave_subscription_url",
 })
+MAIN_MENU_LABEL_BUTTONS = {
+    "btn_trial_text": "trial",
+    "btn_profile_text": "profile",
+    "btn_my_keys_text": "my_keys",
+    "btn_buy_key_text": "buy_key",
+    "btn_topup_text": "topup",
+    "btn_referral_text": "referral",
+    "btn_support_text": "support",
+    "btn_about_text": "about",
+    "btn_howto_text": "howto",
+    "btn_admin_text": "admin",
+}
+ADMIN_MENU_HIDDEN_CALLBACKS = {
+    "admin_monitor", "admin_backup_db", "admin_restore_db",
+    "admin_admins_menu", "admin_plans", "admin_trial",
+}
 SETTINGS_CHECKBOXES = {
     "panel_totp_enabled", "enable_referral_days_bonus", "force_subscription",
     "key_info_show_connect_device", "key_info_show_howto", "payment_email_prompt_enabled",
@@ -507,6 +524,8 @@ def _save_settings_block(block: str | None):
                 extra["reload"] = True
             return jsonify(ok=status == 200, message=message, **extra), status
         flash(message, "success" if status == 200 else "warning")
+        if request.form.get("next_page") == "button-constructor":
+            return redirect(url_for("button_constructor_page"))
         tab = block if block in SETTINGS_BLOCKS else request.form.get("next_hash", "").strip().lstrip("#")
         return redirect(url_for("settings_page", tab=tab or "panel"))
 
@@ -555,9 +574,25 @@ def _save_settings_block(block: str | None):
             extra["revision"] = int(get_setting("referral_revision") or 0)
 
     update_settings_block(changes)
+    if block == "buttons":
+        _sync_main_menu_button_labels(changes)
     if "franchise_enabled" in changes:
         _apply_franchise_runtime(franchise_settings())
     return respond(message, **extra)
+
+
+def _sync_main_menu_button_labels(changes: dict[str, str]) -> None:
+    """Keep constructor button texts in step with the labels saved on that page."""
+    configs = {cfg.get("button_id"): cfg for cfg in get_button_configs_admin("main_menu", include_inactive=True)}
+    for setting_key, button_id in MAIN_MENU_LABEL_BUTTONS.items():
+        text = (changes.get(setting_key) or "").strip()
+        button = configs.get(button_id)
+        if not text or not button:
+            continue
+        if button_id == "my_keys" and "{len(user_keys)}" not in text and "{len(user_keys)}" in (button.get("text") or ""):
+            text = f"{text} ({{len(user_keys)}})"
+        if text != button.get("text"):
+            update_button_config(button["id"], text=text)
 
 
 # === Franchise settings management (module level) ===
@@ -7058,6 +7093,8 @@ def create_webhook_app(bot_controller_instance):
         try:
             # Для конструктора кнопок возвращаем ВСЕ кнопки (включая неактивные)
             configs = get_button_configs_admin(menu_type, include_inactive=True)
+            if menu_type == "admin_menu":
+                configs = [cfg for cfg in configs if cfg.get("callback_data") not in ADMIN_MENU_HIDDEN_CALLBACKS]
             return jsonify({'success': True, 'data': configs})
         except Exception as e:
             logger.error(f"Error getting button configs for {menu_type}: {e}")
@@ -7519,7 +7556,19 @@ def create_webhook_app(bot_controller_instance):
     def button_constructor_page():
         """Button constructor page"""
         template_data = get_common_template_data()
-        return render_template('button_constructor.html', **template_data)
+        settings = get_all_settings()
+        button_labels = {}
+        for cfg in get_button_configs_admin("main_menu", include_inactive=True):
+            text = cfg.get("text") or ""
+            if cfg.get("button_id") == "my_keys":
+                text = text.replace(" ({len(user_keys)})", "").replace("({len(user_keys)})", "")
+            button_labels[cfg.get("button_id")] = text
+        return render_template(
+            'button_constructor.html',
+            settings=settings,
+            button_labels=button_labels,
+            **template_data,
+        )
 
     from shop_bot.webhook_server.npd_admin import register_npd_admin
     from shop_bot.webhook_server.contest_admin import register_contest_admin

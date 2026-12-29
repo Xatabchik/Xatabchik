@@ -43,6 +43,11 @@
   }
 
   function navigate(id, scroll = false) {
+    if (id === 'buttons') {
+      location.replace(root.dataset.buttonsUrl || location.pathname);
+      return;
+    }
+    if (id === 'instructions') id = 'bots';
     if (id === 'hosts') {
       const hosts = document.querySelector('a[href*="tab=hosts"]');
       location.replace(hosts ? hosts.href : location.pathname + '?tab=hosts');

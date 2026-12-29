@@ -42,7 +42,7 @@
 {% endmacro %}
 
 <link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
-<div id="settings">
+<div id="settings" data-buttons-url="{{ url_for('button_constructor_page') }}">
   <div class="settings-header">
     <h1 class="page-title">Настройки</h1>
   </div>

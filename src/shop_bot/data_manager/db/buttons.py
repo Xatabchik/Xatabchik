@@ -19,8 +19,15 @@ __all__ = (
     "ensure_admin_plans_button",
     "ensure_admin_trial_button",
     "ensure_admin_auto_renew_button",
+    "ensure_admin_menu_groups",
+    "ensure_admin_lte_button",
     "reorder_button_configs",
     "initialize_default_button_configs",
+)
+
+ADMIN_MENU_MOVED_CALLBACKS = (
+    "admin_monitor", "admin_backup_db", "admin_restore_db",
+    "admin_admins_menu", "admin_plans", "admin_trial",
 )
 
 
@@ -321,8 +328,89 @@ def ensure_main_menu_referral_button() -> None:
         logging.error(f"Failed to ensure main menu referral button: {e}")
 
 
+def ensure_admin_menu_groups() -> None:
+    """Show the live admin menu: drop buttons the bot already moved into submenus."""
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM button_configs WHERE menu_type = 'admin_menu'")
+            if not cursor.fetchone()[0]:
+                return
+            placeholders = ",".join("?" for _ in ADMIN_MENU_MOVED_CALLBACKS)
+            cursor.execute(
+                f"DELETE FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data IN ({placeholders})",
+                ADMIN_MENU_MOVED_CALLBACKS,
+            )
+            for button_id, text, callback_data, column in (
+                ("system_menu", "🖥 Система", "admin_system_menu", 0),
+                ("settings_menu", "⚙️ Настройки", "admin_settings_menu", 1),
+            ):
+                cursor.execute(
+                    "SELECT 1 FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data = ? LIMIT 1",
+                    (callback_data,),
+                )
+                if cursor.fetchone():
+                    continue
+                cursor.execute(
+                    "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data = 'start_broadcast'"
+                )
+                row = cursor.fetchone()
+                row_pos = int(row[0] or 2)
+                cursor.execute(
+                    """
+                    INSERT INTO button_configs
+                        (menu_type, button_id, text, callback_data, row_position, column_position, sort_order, button_width, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)
+                    """,
+                    ("admin_menu", button_id, text, callback_data, row_pos, column, 100 + column),
+                )
+            conn.commit()
+    except sqlite3.Error as e:
+        logging.error(f"Failed to reconcile admin menu buttons: {e}")
+
+
+def ensure_admin_lte_button() -> None:
+    """Keep the LTE settings button in the admin settings submenu the constructor edits."""
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM button_configs WHERE menu_type = 'admin_settings_menu' AND callback_data = 'admin_lte_settings_menu' LIMIT 1"
+            )
+            if cursor.fetchone():
+                return
+            cursor.execute("SELECT COUNT(*) FROM button_configs WHERE menu_type = 'admin_settings_menu'")
+            if not cursor.fetchone()[0]:
+                return
+            cursor.execute(
+                "SELECT row_position, sort_order FROM button_configs WHERE menu_type = 'admin_settings_menu' AND button_id = 'back_to_admin' LIMIT 1"
+            )
+            back = cursor.fetchone()
+            if back:
+                row_pos, sort_order = int(back[0] or 0), int(back[1] or 0)
+                cursor.execute(
+                    "UPDATE button_configs SET row_position = row_position + 1, sort_order = sort_order + 1 WHERE menu_type = 'admin_settings_menu' AND button_id = 'back_to_admin'"
+                )
+            else:
+                cursor.execute(
+                    "SELECT COALESCE(MAX(row_position), 0) + 1, COALESCE(MAX(sort_order), 0) + 1 FROM button_configs WHERE menu_type = 'admin_settings_menu'"
+                )
+                row_pos, sort_order = cursor.fetchone()
+            cursor.execute(
+                """
+                INSERT INTO button_configs
+                    (menu_type, button_id, text, callback_data, row_position, column_position, sort_order, button_width, is_active)
+                VALUES (?, ?, ?, ?, ?, 0, ?, 1, 1)
+                """,
+                ("admin_settings_menu", "lte_settings", "💰 LTE / Сброс трафика", "admin_lte_settings_menu", int(row_pos or 0), int(sort_order or 0)),
+            )
+            conn.commit()
+    except sqlite3.Error as e:
+        logging.error(f"Failed to ensure admin LTE button: {e}")
+
+
 def ensure_admin_plans_button():
-    """Ensure that the Admin menu has a button for managing тарифы (plans).
+    """Ensure that the admin settings submenu has a button for managing тарифы (plans).
 
     We keep this separate from initialize_default_button_configs(), because that initializer
     runs only when button_configs is empty.
@@ -332,53 +420,15 @@ def ensure_admin_plans_button():
             cursor = conn.cursor()
 
             cursor.execute(
-                "SELECT 1 FROM button_configs WHERE menu_type = 'admin_menu' AND button_id = 'plans' LIMIT 1"
+                "SELECT 1 FROM button_configs WHERE menu_type = 'admin_settings_menu' AND button_id = 'plans' LIMIT 1"
             )
             if cursor.fetchone():
                 return
 
             cursor.execute(
-                "SELECT COALESCE(MAX(sort_order), 0) FROM button_configs WHERE menu_type = 'admin_menu'"
+                "SELECT COALESCE(MAX(sort_order), 0), COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type = 'admin_settings_menu'"
             )
-            next_sort = int(cursor.fetchone()[0] or 0) + 1
-
-            row_pos = 0
-            col_pos = 0
-            try:
-                cursor.execute(
-                    "SELECT row_position, column_position FROM button_configs WHERE menu_type='admin_menu' AND button_id='back_to_menu' LIMIT 1"
-                )
-                row = cursor.fetchone()
-                if row:
-                    row_pos = int(row[0] or 0)
-                    back_col = int(row[1] or 0)
-
-                    candidate_col = 1 if back_col == 0 else back_col + 1
-                    cursor.execute(
-                        "SELECT 1 FROM button_configs WHERE menu_type='admin_menu' AND row_position=? AND column_position=? LIMIT 1",
-                        (row_pos, candidate_col),
-                    )
-                    if cursor.fetchone():
-                        cursor.execute(
-                            "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type='admin_menu'"
-                        )
-                        row_pos = int(cursor.fetchone()[0] or 0) + 1
-                        col_pos = 0
-                    else:
-                        col_pos = candidate_col
-                else:
-                    cursor.execute(
-                        "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type='admin_menu'"
-                    )
-                    row_pos = int(cursor.fetchone()[0] or 0) + 1
-                    col_pos = 0
-            except Exception:
-                cursor.execute(
-                    "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type='admin_menu'"
-                )
-                row_pos = int(cursor.fetchone()[0] or 0) + 1
-                col_pos = 0
-
+            next_sort, row_pos = cursor.fetchone()
             cursor.execute(
                 """
                 INSERT INTO button_configs
@@ -386,10 +436,10 @@ def ensure_admin_plans_button():
                 VALUES
                     (?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
-                ("admin_menu", "plans", "🧾 Тарифы", "admin_plans", row_pos, col_pos, next_sort, 1),
+                ("admin_settings_menu", "plans", "🧾 Тарифы", "admin_plans", int(row_pos or 0) + 1, 0, int(next_sort or 0) + 1, 1),
             )
             conn.commit()
-            logging.info("Inserted missing admin_menu button: plans")
+            logging.info("Inserted missing admin_settings_menu button: plans")
     except sqlite3.Error as e:
         logging.error(f"Failed to ensure admin plans button: {e}")
 
@@ -397,7 +447,7 @@ def ensure_admin_plans_button():
 
 
 def ensure_admin_trial_button():
-    """Ensure that the Admin menu has a button for managing Trial settings.
+    """Ensure that the admin settings submenu has a button for Trial settings.
 
     We keep this separate from initialize_default_button_configs(), because that initializer
     runs only when button_configs is empty.
@@ -407,21 +457,15 @@ def ensure_admin_trial_button():
             cursor = conn.cursor()
 
             cursor.execute(
-                "SELECT 1 FROM button_configs WHERE menu_type = 'admin_menu' AND button_id = 'trial_settings' LIMIT 1"
+                "SELECT 1 FROM button_configs WHERE menu_type = 'admin_settings_menu' AND callback_data = 'admin_trial' LIMIT 1"
             )
             if cursor.fetchone():
                 return
 
             cursor.execute(
-                "SELECT COALESCE(MAX(sort_order), 0) FROM button_configs WHERE menu_type = 'admin_menu'"
+                "SELECT COALESCE(MAX(sort_order), 0), COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type = 'admin_settings_menu'"
             )
-            next_sort = int(cursor.fetchone()[0] or 0) + 1
-
-            cursor.execute(
-                "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type='admin_menu'"
-            )
-            row_pos = int(cursor.fetchone()[0] or 0) + 1
-            col_pos = 0
+            next_sort, row_pos = cursor.fetchone()
 
             cursor.execute(
                 """
@@ -430,10 +474,10 @@ def ensure_admin_trial_button():
                 VALUES
                     (?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
-                ("admin_menu", "trial_settings", "🎁 Триал", "admin_trial", row_pos, col_pos, next_sort, 1),
+                ("admin_settings_menu", "trial", "🎁 Триал", "admin_trial", int(row_pos or 0) + 1, 0, int(next_sort or 0) + 1, 1),
             )
             conn.commit()
-            logging.info("Inserted missing admin_menu button: trial_settings")
+            logging.info("Inserted missing admin_settings_menu button: trial")
     except sqlite3.Error as e:
         logging.error(f"Failed to ensure admin trial button: {e}")
 
@@ -573,14 +617,10 @@ def initialize_default_button_configs():
                 ("host_keys", "🌍 Ключи на хосте", "admin_host_keys", 0, 1, 1),
                 ("gift_key", "🎁 Выдать ключ", "admin_gift_key", 1, 0, 2),
                 ("promo", "🎟 Промокоды", "admin_promo_menu", 1, 1, 3),
-                ("monitor", "📊 Мониторинг", "admin_monitor", 2, 0, 5),
-                ("backup", "🗄 Бэкап БД", "admin_backup_db", 3, 0, 6),
-                ("restore", "♻️ Восстановить БД", "admin_restore_db", 3, 1, 7),
-                ("admins", "👮 Администраторы", "admin_admins_menu", 4, 0, 8),
-                ("broadcast", "📢 Рассылка", "start_broadcast", 4, 1, 9),
-                ("trial_settings", "🎁 Триал", "admin_trial", 5, 0, 10),
-                ("plans", "🧾 Тарифы", "admin_plans", 5, 1, 11),
-                ("back_to_menu", "⬅️ Назад в меню", "back_to_main_menu", 6, 0, 12),
+                ("system_menu", "🖥 Система", "admin_system_menu", 2, 0, 4),
+                ("settings_menu", "⚙️ Настройки", "admin_settings_menu", 2, 1, 5),
+                ("broadcast", "📢 Рассылка", "start_broadcast", 3, 0, 6),
+                ("back_to_menu", "⬅️ Назад в меню", "back_to_main_menu", 4, 0, 7),
             ]
             
             for button_id, text, callback_data, row_pos, col_pos, sort_order in admin_menu_buttons:
