@@ -1946,23 +1946,23 @@ body[data-page="contests_page"] #contest-tickets-card {
   scroll-margin-top: 5.5rem;
 }
 
-body[data-page="analytics_broadcasts_page"] .broadcast-host-list {
+body[data-page="promotion_broadcasts_page"] .broadcast-host-list {
   max-height: 16rem;
   overflow: auto;
 }
 
-body[data-page="analytics_broadcasts_page"] .broadcast-campaigns-table {
+body[data-page="promotion_broadcasts_page"] .broadcast-campaigns-table {
   overflow-x: auto;
 }
 
-body[data-page="analytics_broadcasts_page"] .broadcast-audience-badge {
+body[data-page="promotion_broadcasts_page"] .broadcast-audience-badge {
   white-space: normal;
   text-align: left;
   max-width: 16rem;
 }
 
-body[data-page="analytics_broadcasts_page"] .broadcast-campaigns-table td:last-child,
-body[data-page="analytics_broadcasts_page"] .broadcast-campaigns-table th:last-child {
+body[data-page="promotion_broadcasts_page"] .broadcast-campaigns-table td:last-child,
+body[data-page="promotion_broadcasts_page"] .broadcast-campaigns-table th:last-child {
   position: sticky;
   right: 0;
   background: var(--surface-0);

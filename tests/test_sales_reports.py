@@ -27,9 +27,6 @@ def test_shared_analytics_navigation_and_titles(admin):
         "/analytics/plans": "Популярные тарифы",
         "/analytics/payment-methods": "Способы оплаты",
         "/analytics/referrals": "Рефералы",
-        "/analytics/broadcasts": "Рассылки",
-        "/analytics/utm": "UTM-метки",
-        "/analytics/coupons": "Промокоды",
         "/analytics/economics": "Серверы и экономика",
         "/analytics/forecast": "Прогнозы",
     }
@@ -39,10 +36,45 @@ def test_shared_analytics_navigation_and_titles(admin):
         assert f"<title>Продажи и аналитика — {title}</title>" in response.text
         sidebar = response.text.split('id="analytics-search"')[1].split("</aside>")[0]
         assert sidebar.count('aria-current="page"') == 1
+        assert sidebar.count("data-terms=") == len(pages)
         assert all(f'href="{url}"' in sidebar for url in pages)
         picker = response.text.split('id="analytics-picker"')[1].split("</select>")[0]
         assert picker.count(" selected") == 1
+        assert picker.count("<option ") == len(pages)
         assert f'value="{path}" selected>{title}</option>' in picker
+
+
+def test_promotion_has_its_own_menu_and_tools(admin):
+    tools = {
+        "/promotion": "Рассылки",
+        "/promotion/utm": "UTM-метки",
+        "/promotion/coupons": "Промокоды",
+    }
+    sales_menu = admin.get("/analytics").text.split('<div id="analytics">', 1)[0]
+    assert sales_menu.count('href="/promotion"') == 2
+    assert 'href="/promotion" class="nav-link active"' not in sales_menu
+    for path, title in tools.items():
+        response = admin.get(path)
+        assert response.status_code == 200
+        main, report = response.text.split('<div id="analytics">', 1)
+        assert f"<title>Продвижение — {title}</title>" in main
+        assert 'href="/promotion" class="nav-link active"' in main
+        assert 'href="/analytics" class="nav-link active"' not in main
+        nav = report.split("</select>", 1)[0]
+        assert nav.count("data-terms=") == nav.count("<option ") == len(tools)
+        assert all(f'href="{url}"' in nav for url in tools)
+        assert nav.count('aria-current="page"') == nav.count(" selected") == 1
+        assert f'value="{path}" selected>{title}</option>' in nav
+        assert '/analytics/' not in report
+
+
+def test_legacy_promotion_links_keep_context_and_use_new_actions(admin):
+    page = admin.get("/analytics/broadcasts?view=new").text
+    assert 'action="/promotion/broadcasts/create"' in page
+    for tool in ("utm", "coupons"):
+        page = admin.get(f"/analytics/{tool}?q=winter").text
+        assert 'value="winter"' in page
+        assert f'action="/promotion/{tool}/create"' in page
 
 
 def test_statistics_keeps_its_url_inside_analytics_only(admin):
@@ -115,8 +147,7 @@ def test_referral_metrics_distinguish_active_paid_from_external_payments(temp_db
     assert partner["active_paid_count"] == partner["paying_count"] == 1
     web = admin.get("/analytics/referrals").text
     assert "800.00 ₽" in web and "Топ покупателей" not in web
-    stats_nav, promo_nav = web.split("<h3>Статистики</h3>")[1].split("<h3>Продвижение</h3>")
-    assert '/analytics/referrals' in stats_nav and '/analytics/broadcasts' in promo_nav
-    stats_mobile, promo_mobile = web.split('<optgroup label="Статистики">')[1].split('<optgroup label="Продвижение">')
+    stats_nav = web.split("<h3>Статистики</h3>")[1].split("<h3>Экономика</h3>")[0]
+    assert '/analytics/referrals' in stats_nav
+    stats_mobile = web.split('<optgroup label="Статистики">')[1].split('</optgroup>')[0]
     assert 'value="/analytics/referrals" selected' in stats_mobile
-    assert 'value="/analytics/referrals"' not in promo_mobile

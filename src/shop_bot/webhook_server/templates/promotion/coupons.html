@@ -1,4 +1,4 @@
-{% extends "analytics/_layout.html" %}
+{% extends "promotion/_layout.html" %}
 {% block analytics_content %}
 {% set statuses = {
   'active': ('Активен', 'green'),
@@ -21,7 +21,7 @@
     </select>
   </label>
   <button class="btn btn-outline-primary" type="submit">Применить</button>
-  {% if request.args.get('status') or request.args.get('q') %}<a class="btn" href="{{ url_for('analytics_coupons_page') }}">Сбросить</a>{% endif %}
+  {% if request.args.get('status') or request.args.get('q') %}<a class="btn" href="{{ url_for('promotion_coupons_page') }}">Сбросить</a>{% endif %}
 </form>
 <div class="card mb-3">
   <div class="table-responsive">
@@ -68,14 +68,14 @@
             {% if c.unmatched_uses %}<div class="text-warning small">Без подтверждения: {{ c.unmatched_uses }} из {{ c.uses }}</div>{% endif %}
           </div></td>
           <td><div class="d-flex flex-wrap gap-1">
-            <form method="post" action="{{ url_for('analytics_coupons_toggle_route', code=c.code) }}">
+            <form method="post" action="{{ url_for('promotion_coupons_toggle_route', code=c.code) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="is_active" value="{{ '0' if c.is_active else '1' }}">
               <button type="submit" class="btn btn-sm {{ 'btn-outline-secondary' if c.is_active else 'btn-outline-success' }}">
                 {{ 'Выключить' if c.is_active else 'Включить' }}
               </button>
             </form>
-            <form method="post" action="{{ url_for('analytics_coupons_delete_route', code=c.code) }}" onsubmit="return confirm('Удалить промокод? Это действие необратимо.');">
+            <form method="post" action="{{ url_for('promotion_coupons_delete_route', code=c.code) }}" onsubmit="return confirm('Удалить промокод? Это действие необратимо.');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
             </form>
@@ -97,7 +97,7 @@
 
 <details class="card">
   <summary class="card-body fw-semibold" role="button">Создать промокод</summary>
-  <form method="post" action="{{ url_for('analytics_coupons_create_route') }}">
+  <form method="post" action="{{ url_for('promotion_coupons_create_route') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <div class="card-body">
       <div class="row g-2">

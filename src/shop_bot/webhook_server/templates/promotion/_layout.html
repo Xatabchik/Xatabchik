@@ -1,0 +1,10 @@
+{% extends "partials/report_layout.html" %}
+{% set section_title = "Продвижение" %}
+{% set endpoint_prefix = "promotion_" %}
+{% set groups = [
+  ('Инструменты', [
+    ('broadcasts', 'Рассылки', 'mail', 'кампании аудитория'),
+    ('utm', 'UTM-метки', 'link', 'ссылки реклама источники'),
+    ('coupons', 'Промокоды', 'ticket', 'купоны скидки')
+  ])
+] %}

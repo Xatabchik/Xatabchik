@@ -74,12 +74,13 @@ def test_draft_preview_stale_replay_completed(temp_db, monkeypatch):
     insert_user(db.DB_FILE, 32, is_unreachable=1)
     insert_user(db.DB_FILE, 33, is_banned=1)
     client = _login()
-    base = "/analytics/broadcasts"
+    base = "/promotion/broadcasts"
     csrf = _token(client.get(base))
     page = client.post(base + "/create", data={
         "csrf_token": csrf, "name": "Разовая", "text_html": "<b>Новости</b><script>alert(1)</script>",
         "schedule_mode": "once", "target_segment": "all",
     }, follow_redirects=True)
+    assert page.request.path == "/promotion"
     assert b"user@example.org" not in page.data
     assert b"<script>alert(1)" not in page.data
     assert "Аудитория сейчас: 1" in page.get_data(as_text=True)

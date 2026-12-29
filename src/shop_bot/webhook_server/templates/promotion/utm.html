@@ -1,4 +1,4 @@
-{% extends "analytics/_layout.html" %}
+{% extends "promotion/_layout.html" %}
 {% block analytics_content %}
 <h2>UTM-метки</h2>
 <form method="get" class="analytics-tools">
@@ -6,7 +6,7 @@
     <input type="search" name="q" class="form-control" value="{{ request.args.get('q', '') }}" placeholder="Код, название, источник, канал или кампания">
   </label>
   <button class="btn btn-outline-primary" type="submit">Найти</button>
-  {% if request.args.get('q') %}<a class="btn" href="{{ url_for('analytics_utm_page') }}">Сбросить</a>{% endif %}
+  {% if request.args.get('q') %}<a class="btn" href="{{ url_for('promotion_utm_page') }}">Сбросить</a>{% endif %}
 </form>
 {% if not bot_username %}
 <p class="text-warning">Укажите имя Telegram-бота в настройках, чтобы копировать ссылки.</p>
@@ -42,7 +42,7 @@
               <i class="ti ti-copy" aria-hidden="true"></i>Ссылка
             </button>
             {% endif %}
-            <form method="post" action="{{ url_for('analytics_utm_delete_route', slug=l.slug) }}" onsubmit="return confirm('Удалить метку и всю её статистику?');">
+            <form method="post" action="{{ url_for('promotion_utm_delete_route', slug=l.slug) }}" onsubmit="return confirm('Удалить метку и всю её статистику?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Удалить метку {{ l.slug }}"><i class="ti ti-trash" aria-hidden="true"></i></button>
             </form>
@@ -65,7 +65,7 @@
 
 <details class="card">
   <summary class="card-body fw-semibold" role="button">Добавить UTM-метку</summary>
-  <form method="post" action="{{ url_for('analytics_utm_create_route') }}" class="card-body border-top">
+  <form method="post" action="{{ url_for('promotion_utm_create_route') }}" class="card-body border-top">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-3">
       <label class="col-md-6">Код метки

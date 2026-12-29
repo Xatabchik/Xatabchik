@@ -1504,9 +1504,12 @@ def create_webhook_app(bot_controller_instance):
             **common_data,
         )
 
+    # Прежние /analytics/... остаются для закладок и открытых форм.
+    # Основной маршрут регистрируется первым, чтобы url_for строил /promotion/...
     @flask_app.route('/analytics/coupons')
+    @flask_app.route('/promotion/coupons')
     @login_required
-    def analytics_coupons_page():
+    def promotion_coupons_page():
         coupons = get_coupons_analytics()
         status = request.args.get('status', '')
         query = request.args.get('q', '').strip().casefold()
@@ -1516,11 +1519,12 @@ def create_webhook_app(bot_controller_instance):
             coupons = [c for c in coupons if query in c['code'].casefold() or query in (c['description'] or '').casefold()]
         plans = get_all_plans() or []
         common_data = get_common_template_data()
-        return render_template('analytics/coupons.html', active_tab='coupons', coupons=coupons, plans=plans, **common_data)
+        return render_template('promotion/coupons.html', active_tab='coupons', coupons=coupons, plans=plans, **common_data)
 
     @flask_app.route('/analytics/coupons/create', methods=['POST'])
+    @flask_app.route('/promotion/coupons/create', methods=['POST'])
     @login_required
-    def analytics_coupons_create_route():
+    def promotion_coupons_create_route():
         code = (request.form.get('code') or '').strip()
         discount_percent = (request.form.get('discount_percent') or '').strip()
         discount_amount = (request.form.get('discount_amount') or '').strip()
@@ -1567,42 +1571,45 @@ def create_webhook_app(bot_controller_instance):
             )
         except ValueError as e:
             flash(f'Не удалось создать промокод: {e}', 'danger')
-            return redirect(url_for('analytics_coupons_page'))
+            return redirect(url_for('promotion_coupons_page'))
         except Exception:
             logger.warning('Ошибка создания промокода', exc_info=True)
             flash('Не удалось создать промокод: некорректные данные.', 'danger')
-            return redirect(url_for('analytics_coupons_page'))
+            return redirect(url_for('promotion_coupons_page'))
 
         if ok:
             flash(f'Промокод {code.strip().upper()} создан.', 'success')
         else:
             flash('Не удалось создать промокод: код уже существует или занят.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/toggle', methods=['POST'])
+    @flask_app.route('/promotion/coupons/<path:code>/toggle', methods=['POST'])
     @login_required
-    def analytics_coupons_toggle_route(code):
+    def promotion_coupons_toggle_route(code):
         make_active = (request.form.get('is_active') == '1')
         ok = rw_repo.update_promo_code_status(code, is_active=make_active)
         if ok:
             flash(f'Промокод {code.strip().upper()} {"включён" if make_active else "выключен"}.', 'success')
         else:
             flash('Не удалось изменить статус промокода.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/delete', methods=['POST'])
+    @flask_app.route('/promotion/coupons/<path:code>/delete', methods=['POST'])
     @login_required
-    def analytics_coupons_delete_route(code):
+    def promotion_coupons_delete_route(code):
         ok = rw_repo.delete_promo_code(code)
         if ok:
             flash(f'Промокод {code.strip().upper()} удалён.', 'success')
         else:
             flash('Не удалось удалить промокод.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/utm')
+    @flask_app.route('/promotion/utm')
     @login_required
-    def analytics_utm_page():
+    def promotion_utm_page():
         links = get_utm_analytics()
         query = request.args.get('q', '').strip().casefold()
         if query:
@@ -1613,7 +1620,7 @@ def create_webhook_app(bot_controller_instance):
         bot_username = (get_setting('telegram_bot_username') or '').strip().lstrip('@')
         common_data = get_common_template_data()
         return render_template(
-            'analytics/utm.html',
+            'promotion/utm.html',
             active_tab='utm',
             links=links,
             bot_username=bot_username,
@@ -1621,8 +1628,9 @@ def create_webhook_app(bot_controller_instance):
         )
 
     @flask_app.route('/analytics/utm/create', methods=['POST'])
+    @flask_app.route('/promotion/utm/create', methods=['POST'])
     @login_required
-    def analytics_utm_create_route():
+    def promotion_utm_create_route():
         slug = (request.form.get('slug') or '').strip()
         ok = create_utm_link(
             slug,
@@ -1639,17 +1647,18 @@ def create_webhook_app(bot_controller_instance):
             flash('UTM-метка создана.', 'success')
         else:
             flash('Проверьте бюджет и код метки: он должен быть уникальным, от 1 до 60 символов (A–Z, a–z, 0–9, _ и -).', 'danger')
-        return redirect(url_for('analytics_utm_page'))
+        return redirect(url_for('promotion_utm_page'))
 
     @flask_app.route('/analytics/utm/<path:slug>/delete', methods=['POST'])
+    @flask_app.route('/promotion/utm/<path:slug>/delete', methods=['POST'])
     @login_required
-    def analytics_utm_delete_route(slug):
+    def promotion_utm_delete_route(slug):
         ok = delete_utm_link(slug)
         if ok:
             flash(f'UTM-метка "{slug}" удалена.', 'success')
         else:
             flash('Не удалось удалить метку.', 'danger')
-        return redirect(url_for('analytics_utm_page'))
+        return redirect(url_for('promotion_utm_page'))
 
     # === Раздел «Рефералка» ===
 
@@ -1953,8 +1962,10 @@ def create_webhook_app(bot_controller_instance):
             return '—'
 
     @flask_app.route('/analytics/broadcasts')
+    @flask_app.route('/promotion/broadcasts')
+    @flask_app.route('/promotion')
     @login_required
-    def analytics_broadcasts_page():
+    def promotion_broadcasts_page():
         from shop_bot.broadcast_delivery import html_to_plain
 
         view = request.args.get('view', 'list')
@@ -1991,7 +2002,7 @@ def create_webhook_app(bot_controller_instance):
             if c['latest'] and c['latest']['status'] == 'running':
                 c['state'] = 'running'
                 if view in {'edit', 'preview'}:
-                    return redirect(url_for('analytics_broadcasts_page', view='history', campaign_id=c['id']))
+                    return redirect(url_for('promotion_broadcasts_page', view='history', campaign_id=c['id']))
         hosts = []
         if view in {'new', 'edit', 'preview'}:
             for host in get_all_hosts() or []:
@@ -2006,7 +2017,7 @@ def create_webhook_app(bot_controller_instance):
                     name for name in campaign['selected_hosts'] if name not in {h['host_name'] for h in hosts}
                 ]
         return render_template(
-            'analytics/broadcasts.html', active_tab='broadcasts', campaigns=campaigns, campaign=campaign,
+            'promotion/broadcasts.html', active_tab='broadcasts', campaigns=campaigns, campaign=campaign,
             broadcast_hosts=hosts, view=view, preview=preview, runs=runs[:20], has_next=len(runs) > 20,
             page=page, legacy_runs=legacy_runs, broadcast_time=_broadcast_time, **get_common_template_data(),
         )
@@ -2041,24 +2052,27 @@ def create_webhook_app(bot_controller_instance):
                 raise ValueError('Не удалось сохранить черновик. Проверьте статус рассылки.')
         except ValueError as exc:
             flash(str(exc), 'danger')
-            return redirect(url_for('analytics_broadcasts_page', view='edit' if campaign_id else 'new',
+            return redirect(url_for('promotion_broadcasts_page', view='edit' if campaign_id else 'new',
                                     campaign_id=campaign_id))
         flash('Черновик сохранён. Отправка не запущена.', 'success')
-        return redirect(url_for('analytics_broadcasts_page', view='preview', campaign_id=campaign_id))
+        return redirect(url_for('promotion_broadcasts_page', view='preview', campaign_id=campaign_id))
 
     @flask_app.route('/analytics/broadcasts/create', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/create', methods=['POST'])
     @login_required
-    def analytics_broadcasts_create():
+    def promotion_broadcasts_create():
         return _save_broadcast()
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/update', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/update', methods=['POST'])
     @login_required
-    def analytics_broadcasts_update(campaign_id):
+    def promotion_broadcasts_update(campaign_id):
         return _save_broadcast(campaign_id)
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/toggle', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/toggle', methods=['POST'])
     @login_required
-    def analytics_broadcasts_toggle(campaign_id):
+    def promotion_broadcasts_toggle(campaign_id):
         try:
             enable = request.form.get('action') == 'enable'
             toggle_broadcast_campaign(campaign_id, enable=enable, preview=_broadcast_confirmation() if enable else None)
@@ -2067,18 +2081,20 @@ def create_webhook_app(bot_controller_instance):
             flash(str(exc), 'warning')
         except sqlite3.Error:
             flash('Не удалось изменить расписание.', 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+        return redirect(url_for('promotion_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/delete', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/delete', methods=['POST'])
     @login_required
-    def analytics_broadcasts_delete(campaign_id):
+    def promotion_broadcasts_delete(campaign_id):
         ok = delete_broadcast_campaign(campaign_id)
         flash('Рассылка удалена.' if ok else 'Не удалось удалить рассылку.', 'success' if ok else 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+        return redirect(url_for('promotion_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/send-now', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/send-now', methods=['POST'])
     @login_required
-    def analytics_broadcasts_send_now(campaign_id):
+    def promotion_broadcasts_send_now(campaign_id):
         from shop_bot.broadcast_delivery import send_broadcast_email, store_broadcast_notification
         from shop_bot.data_manager.scheduler import run_broadcast_campaign
 
@@ -2092,11 +2108,11 @@ def create_webhook_app(bot_controller_instance):
             ))
         except ValueError as exc:
             flash(str(exc), 'warning')
-            return redirect(url_for('analytics_broadcasts_page'))
+            return redirect(url_for('promotion_broadcasts_page'))
         except Exception:
             logger.exception('Broadcast %s: ручной запуск прерван', campaign_id)
             flash('Не удалось завершить рассылку. Проверьте историю запусков.', 'danger')
-        return redirect(url_for('analytics_broadcasts_page', view='history', campaign_id=campaign_id))
+        return redirect(url_for('promotion_broadcasts_page', view='history', campaign_id=campaign_id))
 
 
     # ─── Webapp auto-setup ────────────────────────────────────────────────────
