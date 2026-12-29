@@ -34,6 +34,7 @@
 .analytics-workspace > h2 { margin-bottom: 18px; }
 .analytics-workspace :is(.row, .d-flex, .card-header) > * { min-width: 0; }
 .analytics-workspace .btn { max-width: 100%; white-space: normal; }
+.analytics-workspace .btn-group .btn { white-space: nowrap; }
 .analytics-workspace .card {
   min-width: 0;
   border: 1px solid var(--border-1) !important;
@@ -44,7 +45,12 @@
 .analytics-workspace .card-header { flex-wrap: wrap; gap: 8px; }
 .analytics-workspace .card-title { margin: 0; font-size: 16px; }
 .analytics-workspace .table :is(th, td) { white-space: normal; vertical-align: middle; }
-.analytics-workspace .table th { text-transform: none; font-size: 13px; letter-spacing: normal; }
+.analytics-workspace .table thead th {
+  width: auto;
+  text-transform: none !important;
+  font-size: 13px !important;
+  letter-spacing: normal !important;
+}
 .analytics-workspace .table a { overflow-wrap: anywhere; }
 .analytics-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 18px; }
 .analytics-tools label { flex: 1 1 150px; min-width: 0; }
@@ -72,13 +78,25 @@
 /* Only switch tables whose column labels have been attached by analytics.js. */
 @container report (max-width: 720px) {
   .report-sort { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; }
-  #analytics .report-rows, #analytics .report-rows tbody { display: block; width: 100%; }
+  #analytics .report-rows, #analytics .report-rows tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
   #analytics .report-rows thead {
     position: absolute;
+    display: block;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  #analytics .report-rows thead :is(tr, th) {
+    display: block;
+    padding: 0;
     width: 1px;
     height: 1px;
     overflow: hidden;
-    clip-path: inset(50%);
   }
   #analytics .report-rows tr { display: block; padding: 10px 0; }
   #analytics .report-rows tr + tr { border-top: 1px solid var(--border-1); }

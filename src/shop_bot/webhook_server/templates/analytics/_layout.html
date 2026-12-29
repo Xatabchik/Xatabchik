@@ -19,7 +19,12 @@
     ('forecast', 'Прогнозы', 'trending-up', 'план выручка')
   ])
 ] %}
-{% block title %}Продажи и аналитика{% endblock %}
+{% block title -%}
+  Продажи и аналитика
+  {%- for group, pages in groups -%}
+    {%- for key, label, icon, keywords in pages if active_tab == key %} — {{ label }}{% endfor -%}
+  {%- endfor -%}
+{%- endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/analytics.css') }}">

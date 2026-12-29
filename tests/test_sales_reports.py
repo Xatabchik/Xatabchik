@@ -19,6 +19,31 @@ def admin(temp_db):
         yield client
 
 
+def test_shared_analytics_navigation_and_titles(admin):
+    pages = {
+        "/analytics": "Обзор",
+        "/analytics/transactions": "Транзакции",
+        "/analytics/plans": "Популярные тарифы",
+        "/analytics/payment-methods": "Способы оплаты",
+        "/analytics/referrals": "Рефералы",
+        "/analytics/broadcasts": "Рассылки",
+        "/analytics/utm": "UTM-метки",
+        "/analytics/coupons": "Промокоды",
+        "/analytics/economics": "Серверы и экономика",
+        "/analytics/forecast": "Прогнозы",
+    }
+    for path, title in pages.items():
+        response = admin.get(path)
+        assert response.status_code == 200, path
+        assert f"<title>Продажи и аналитика — {title}</title>" in response.text
+        sidebar = response.text.split('id="analytics-search"')[1].split("</aside>")[0]
+        assert sidebar.count('aria-current="page"') == 1
+        assert all(f'href="{url}"' in sidebar for url in pages)
+        picker = response.text.split('id="analytics-picker"')[1].split("</select>")[0]
+        assert picker.count(" selected") == 1
+        assert f'value="{path}" selected>{title}</option>' in picker
+
+
 def test_tariff_orders_keep_package_snapshot_and_separate_repeats(temp_db, admin):
     with sqlite3.connect(temp_db.DB_FILE) as db:
         for i, (package, plan, action, method, amount, age) in enumerate([

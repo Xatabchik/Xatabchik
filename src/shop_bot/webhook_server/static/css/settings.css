@@ -57,8 +57,8 @@
   font-weight: 600;
   letter-spacing: -.02em;
 }
-.settings-layout nav { display: grid; gap: 4px; }
-.settings-layout nav a {
+.settings-nav nav { display: grid; gap: 4px; }
+.settings-nav nav a {
   display: flex;
   gap: 11px;
   align-items: center;
@@ -71,17 +71,17 @@
   font-weight: 500;
   text-decoration: none;
 }
-.settings-layout nav a span { min-width: 0; }
-.settings-layout nav a:hover { color: var(--text-0); background: var(--surface-1); }
-.settings-layout nav a[aria-current] {
+.settings-nav nav a span { min-width: 0; }
+.settings-nav nav a:hover { color: var(--text-0); background: var(--surface-1); }
+.settings-nav nav a[aria-current] {
   background: #8ae0bf0e;
   border-color: #8ae0bf52;
   color: var(--text-0);
 }
-.settings-layout nav i { font-size: 18px; flex-shrink: 0; }
-.settings-layout nav a .ti-chevron-right { margin-left: auto; color: var(--text-1); }
-.settings-layout nav a[aria-current] .ti:first-child,
-.settings-layout nav a[aria-current] .ti-chevron-right { color: #95dfc4; }
+.settings-nav nav i { font-size: 18px; flex-shrink: 0; }
+.settings-nav nav a .ti-chevron-right { margin-left: auto; color: var(--text-1); }
+.settings-nav nav a[aria-current] .ti:first-child,
+.settings-nav nav a[aria-current] .ti-chevron-right { color: #95dfc4; }
 #settings-picker { display: none; width: 100%; }
 .settings-unsaved {
   display: flex;

@@ -1,5 +1,4 @@
 {% extends 'analytics/_layout.html' %}
-{% block title %}Рассылки — Продажи и аналитика{% endblock %}
 {% block analytics_content %}
 {% set states = {'draft': ('Черновик','secondary'), 'active': ('Активна','success'), 'paused': ('Приостановлена','warning'), 'completed': ('Завершена','primary'), 'running': ('Выполняется','info'), 'review': ('Нужна проверка','warning')} %}
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
