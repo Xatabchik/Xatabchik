@@ -1,8 +1,17 @@
-{% extends "base.html" %}
-
-{% block title %}Продажи и аналитика — Рассылки{% endblock %}
-
-{% block content %}
+{% extends 'analytics/_layout.html' %}
+{% block title %}Рассылки — Продажи и аналитика{% endblock %}
+{% block analytics_content %}
+{% set states = {'draft': ('Черновик','secondary'), 'active': ('Активна','success'), 'paused': ('Приостановлена','warning'), 'completed': ('Завершена','primary'), 'running': ('Выполняется','info')} %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro status(c) %}
+  <span class="badge text-bg-{{ states[c.state][1] }}">{{ states[c.state][0] }}</span>
+{% endmacro %}
+{% macro link(view, c, label, style='outline-secondary') %}
+  <a class="btn btn-sm btn-{{ style }}" href="{{ url_for('analytics_broadcasts_page', view=view, campaign_id=c.id) }}" aria-label="{{ label }}: {{ c.name }}">{{ label }}</a>
+{% endmacro %}
+{% macro schedule(c) %}
+  {% if c.schedule_mode == 'once' %}Разовая{% else %}Каждые {{ c.interval_hours }} ч{% if c.no_repeat %} · без повторов{% endif %}{% endif %}
+{% endmacro %}
 {% macro targeting_fields(prefix, campaign) %}
       <div class="row g-2 mt-1">
         <div class="col-md-4">
@@ -28,13 +37,14 @@
       </div>
       <div class="mt-2">
         <label class="form-check">
-          <input class="form-check-input" type="checkbox" name="no_repeat" value="1"{% if campaign and campaign.no_repeat %} checked{% endif %}>
-          <span class="form-check-label">Без повторов: каждому пользователю не больше одного раза</span>
+          <input class="form-check-input" type="checkbox" name="no_repeat" value="1"{% if not campaign or campaign.no_repeat %} checked{% endif %}>
+          <span class="form-check-label">Без повторов: по расписанию отправлять только новым получателям</span>
         </label>
       </div>
-      <div class="mt-3">
-        <div class="form-label mb-1">Пакеты и тарифы</div>
-        <div class="form-text mb-2">Если ничего не выбрано, хост и тариф не ограничивают рассылку. Выбранный хост включает все его тарифы. Отдельный тариф можно отметить без всего хоста.</div>
+      <fieldset class="mt-3">
+        <legend class="form-label mb-1">Пакеты и тарифы</legend>
+        <p class="form-text mb-2">Пакет включает все свои тарифы. Дополнительно можно выбрать отдельные тарифы из других пакетов. Пустой выбор — без ограничения.</p>
+        <p class="form-text">Для пользователей без подписки проверяем последнюю оплаченную подписку, для сегмента «Всем пользователям» — активные ключи.</p>
         {% if broadcast_hosts %}
         <div class="broadcast-host-list border rounded p-2">
           {% for host in broadcast_hosts %}
@@ -57,174 +67,185 @@
         {% else %}
         <div class="text-secondary small">Пакеты и тарифы пока не добавлены.</div>
         {% endif %}
-      </div>
+        {% if campaign %}
+          {% for host in campaign.missing_hosts %}
+            <label class="form-check"><input class="form-check-input" type="checkbox" name="filter_hosts" value="{{ host }}" checked>{{ host }} (архив)</label>
+          {% endfor %}
+          {% for plan_id in campaign.missing_plans %}
+            <label class="form-check"><input class="form-check-input" type="checkbox" name="filter_plans" value="{{ plan_id }}" checked>Тариф #{{ plan_id }} (архив)</label>
+          {% endfor %}
+        {% endif %}
+      </fieldset>
 {% endmacro %}
-<div class="page-header d-print-none mb-3">
-  <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
-</div>
 
-{% include "analytics/_tabs.html" %}
-
-{# ── Flash messages ─────────────────────────────────────────────────────────── #}
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    {% for category, message in messages %}
-      <div class="alert alert-{{ 'success' if category == 'success' else ('warning' if category == 'warning' else 'danger') }} alert-dismissible fade show mb-3" role="alert">
-        {{ message }}
-        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-      </div>
-    {% endfor %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h2 class="mb-0">Рассылки</h2>
+  {% if view == 'list' %}
+    <a class="btn btn-primary" href="{{ url_for('analytics_broadcasts_page', view='new') }}">Создать рассылку</a>
+  {% else %}
+    <a href="{{ url_for('analytics_broadcasts_page') }}">Все рассылки</a>
   {% endif %}
-{% endwith %}
-
-{# ── Create campaign card ──────────────────────────────────────────────────── #}
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Создать рассылку</h3></div>
-  <form method="post" action="{{ url_for('analytics_broadcasts_create') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-    <div class="card-body">
-      <div class="row g-2">
-        <div class="col-md-4">
-          <label class="form-label">Название <span class="text-danger">*</span></label>
-          <input type="text" name="name" class="form-control" placeholder="Напр.: Реактивация февраль" required>
-        </div>
-        <div class="col-md-3">
-          <label class="form-label">Повтор (часы) <span class="text-danger">*</span></label>
-          <input type="number" name="interval_hours" class="form-control" value="72" min="1" max="8760" required>
-          <div class="form-text">Раз в N часов для каждого пользователя. При отметке «Без повторов» это интервал проверки новых получателей.</div>
-        </div>
-      </div>
-      {{ targeting_fields('create', none) }}
-      <div class="row g-2 mt-1">
-        <div class="col-12">
-          <label class="form-label">Текст сообщения (HTML) <span class="text-danger">*</span></label>
-          <textarea name="text_html" class="form-control font-monospace" rows="5"
-            placeholder="Поддерживается HTML-разметка Telegram: &lt;b&gt;жирный&lt;/b&gt;, &lt;i&gt;курсив&lt;/i&gt;, &lt;a href=&quot;...&quot;&gt;ссылка&lt;/a&gt; и т.д." required></textarea>
-          <div class="form-text">Telegram HTML: <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;a href="..."&gt;</code>, <code>&lt;code&gt;</code>.</div>
-        </div>
-      </div>
-    </div>
-    <div class="card-footer text-end">
-      <button type="submit" class="btn btn-primary"><i class="ti ti-plus me-1"></i>Создать рассылку</button>
-    </div>
-  </form>
 </div>
 
-{# ── Campaigns table ───────────────────────────────────────────────────────── #}
-<div class="card">
-  <div class="card-header"><h3 class="card-title">Рассылки</h3></div>
-  <div class="card-body border-bottom py-2 text-secondary small">
-    Активные рассылки автоматически отправляются планировщиком с заданной периодичностью.
-    Кнопка «Отправить сейчас» запускает мгновенную рассылку пользователям, ещё не получившим её.
-    Если у пользователя указана почта, сообщение уходит и на неё, в том числе когда Telegram недоступен
-    или аккаунт зарегистрирован только по email. Сообщение также появляется в уведомлениях кабинета.
-    Пользователи, заблокировавшие бота или деактивировавшие аккаунт, не получают сообщение в боте
-    (см. карточку «Доступность для рассылок» на странице <a href="{{ url_for('statistics_page') }}">Статистика</a>)
-    и снова получают его в боте, как только напишут боту.
-    Забаненные пользователи рассылку не получают.
-  </div>
-  <div class="table-responsive broadcast-campaigns-table">
-    <table class="table table-vcenter card-table">
-      <thead>
-        <tr>
-          <th>Название</th>
-          <th>Сегмент</th>
-          <th>Повтор</th>
-          <th>Отправлено (всего)</th>
-          <th>Последний запуск</th>
-          <th>Статус</th>
-          <th class="w-1">Действия</th>
-        </tr>
-      </thead>
+{% if view == 'list' %}
+  {% if campaigns %}
+  <div class="table-responsive">
+    <table class="table align-middle" aria-label="Кампании">
+      <thead><tr>
+        <th scope="col">Рассылка</th><th scope="col">Статус</th><th scope="col">Отправлено</th>
+        <th scope="col">Последний запуск, МСК</th><th scope="col">Действия</th>
+      </tr></thead>
       <tbody>
-        {% for c in campaigns %}
+      {% for c in campaigns %}
         <tr>
-          <td>
+          <td class="text-break">
             <div class="fw-semibold">{{ c.name }}</div>
-            <div class="text-secondary small text-truncate" style="max-width:320px;" title="{{ c.text_html }}">{{ c.text_html[:120] }}{% if c.text_html|length > 120 %}…{% endif %}</div>
+            <div class="text-secondary small">{{ c.audience_label }}</div>
           </td>
-          <td>
-            <span class="badge bg-blue-lt broadcast-audience-badge">{{ c.audience_label }}</span>
-          </td>
-          <td>
-            {% if c.no_repeat %}без повторов, проверка каждые {{ c.interval_hours }} ч.{% else %}каждые {{ c.interval_hours }} ч.{% endif %}
-          </td>
+          <td>{{ status(c) }}<div class="small mt-1">{{ schedule(c) }}</div></td>
           <td>{{ c.stats.total_sends }}</td>
-          <td class="text-nowrap small">
-            {% if c.last_run_at %}{{ c.last_run_at[:16] }}{% else %}<span class="text-secondary">—</span>{% endif %}
+          <td>
+            {{ broadcast_time(c.latest.started_at if c.latest else c.last_run_at) }}
+            {% if c.latest %}
+            <div class="small text-secondary">
+              Telegram: {{ c.latest.telegram }} · Почта: {{ c.latest.email }} · Кабинет: {{ c.latest.cabinet }}
+              {% if c.latest.status == 'interrupted' %}<strong>Запуск прерван</strong>{% endif %}
+            </div>
+            {% elif c.last_run_at %}<div class="small text-secondary">Нет данных по каналам</div>{% endif %}
           </td>
           <td>
-            {% if c.is_active %}<span class="badge bg-green-lt">активна</span>{% else %}<span class="badge bg-secondary-lt">приостановлена</span>{% endif %}
-          </td>
-          <td class="text-nowrap">
-            {# Toggle #}
-            <form method="post" action="{{ url_for('analytics_broadcasts_toggle', campaign_id=c.id) }}" class="d-inline">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-              <button type="submit" class="btn btn-sm {{ 'btn-outline-secondary' if c.is_active else 'btn-outline-success' }}"
-                title="{{ 'Приостановить' if c.is_active else 'Включить' }}">
-                {% if c.is_active %}<i class="ti ti-player-pause"></i>{% else %}<i class="ti ti-player-play"></i>{% endif %}
-              </button>
-            </form>
-            {# Send now #}
-            <form method="post" action="{{ url_for('analytics_broadcasts_send_now', campaign_id=c.id) }}" class="d-inline"
-              onsubmit="return confirm('Отправить рассылку «{{ c.name }}» прямо сейчас пользователям, которые подходят под условия и ещё не получили её в текущем окне?');">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-              <button type="submit" class="btn btn-sm btn-outline-primary" title="Отправить сейчас">
-                <i class="ti ti-send"></i>
-              </button>
-            </form>
-            {# Edit (toggle modal) #}
-            <button type="button" class="btn btn-sm btn-outline-warning" title="Редактировать"
-              data-bs-toggle="modal" data-bs-target="#editModal{{ c.id }}">
-              <i class="ti ti-pencil"></i>
-            </button>
-            {# Delete #}
-            <form method="post" action="{{ url_for('analytics_broadcasts_delete', campaign_id=c.id) }}" class="d-inline"
-              onsubmit="return confirm('Удалить рассылку «{{ c.name }}»? История отправок также будет удалена.');">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-              <button type="submit" class="btn btn-sm btn-outline-danger" title="Удалить"><i class="ti ti-trash"></i></button>
-            </form>
+            <div class="d-flex flex-wrap gap-2">
+              {% if c.state not in ['completed', 'running'] %}
+                {{ link('preview', c, 'Проверить', 'outline-primary') }}
+                {{ link('edit', c, 'Изменить') }}
+              {% endif %}
+              {% if c.state == 'active' %}
+              <form method="post" action="{{ url_for('analytics_broadcasts_toggle', campaign_id=c.id) }}">
+                {{ csrf() }}<button type="submit" name="action" value="pause" class="btn btn-sm btn-outline-secondary" aria-label="Приостановить: {{ c.name }}">Приостановить</button>
+              </form>
+              {% endif %}
+              {{ link('history', c, 'История') }}
+            </div>
           </td>
         </tr>
-
-        {# Edit modal #}
-        <div class="modal fade" id="editModal{{ c.id }}" tabindex="-1">
-          <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-              <div class="modal-header">
-                <h5 class="modal-title">Редактировать рассылку</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-              </div>
-              <form method="post" action="{{ url_for('analytics_broadcasts_update', campaign_id=c.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-                <div class="modal-body">
-                  <div class="mb-3">
-                    <label class="form-label">Название</label>
-                    <input type="text" name="name" class="form-control" value="{{ c.name }}" required>
-                  </div>
-                  <div class="mb-3">
-                    <label class="form-label">Повтор (часы)</label>
-                    <input type="number" name="interval_hours" class="form-control" value="{{ c.interval_hours }}" min="1" max="8760" required>
-                  </div>
-                  {{ targeting_fields('edit-' ~ c.id, c) }}
-                  <div class="mb-3 mt-3">
-                    <label class="form-label">Текст сообщения (HTML)</label>
-                    <textarea name="text_html" class="form-control font-monospace" rows="7" required>{{ c.text_html }}</textarea>
-                  </div>
-                </div>
-                <div class="modal-footer">
-                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
-                  <button type="submit" class="btn btn-primary">Сохранить</button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-        {% else %}
-        <tr><td colspan="7" class="text-center text-secondary py-4">Рассылки не созданы. Создайте первую рассылку выше.</td></tr>
-        {% endfor %}
+      {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+  <p class="small text-secondary">«Отправлено» — сумма получателей по запускам. Один человек учитывается один раз за запуск, даже если сообщение принято несколькими каналами.</p>
+  {% else %}
+    <p class="text-secondary">Рассылок пока нет. Создайте черновик, чтобы проверить аудиторию до отправки.</p>
+  {% endif %}
+{% elif view in ['new','edit'] %}
+  <h3 class="h5">{{ 'Изменить рассылку' if campaign else 'Новая рассылка' }}</h3>
+  <p>Сохранение создаёт черновик{% if campaign and campaign.state == 'active' %} и отключает расписание{% endif %}. Запуск — только после проверки.</p>
+  <form method="post" action="{{ url_for('analytics_broadcasts_update', campaign_id=campaign.id) if campaign else url_for('analytics_broadcasts_create') }}">
+    {{ csrf() }}
+    <label class="form-label" for="campaign-name">Название и тема письма</label>
+    <input id="campaign-name" class="form-control mb-3" name="name" required value="{{ campaign.name if campaign else '' }}">
+    <label class="form-label" for="campaign-text">Текст сообщения (Telegram HTML)</label>
+    <textarea id="campaign-text" class="form-control font-monospace" name="text_html" required rows="6" aria-describedby="delivery-note">{{ campaign.text_html if campaign else '' }}</textarea>
+    <p id="delivery-note" class="form-text">Если указана почта, сообщение уходит и на неё, даже когда Telegram недоступен. Текст без разметки появится в уведомлениях кабинета.</p>
+    <div class="row g-2">
+      <div class="col-md-6">
+        <label for="schedule-mode" class="form-label">Режим</label>
+        <select id="schedule-mode" class="form-select" name="schedule_mode">
+          <option value="once">Разовая отправка</option>
+          <option value="interval"{% if campaign and campaign.schedule_mode != 'once' %} selected{% endif %}>По расписанию</option>
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="campaign-interval">Интервал для расписания, ч</label>
+        <input type="number" class="form-control" id="campaign-interval" name="interval_hours" min="1" max="8760" value="{{ campaign.interval_hours if campaign else 72 }}" required>
+      </div>
+    </div>
+    {{ targeting_fields('campaign', campaign) }}
+    <div class="d-flex flex-wrap gap-2 mt-3">
+      <button type="submit" class="btn btn-primary">Сохранить черновик и проверить</button>
+      <a href="{{ url_for('analytics_broadcasts_page') }}" class="btn btn-outline-secondary">Отмена</a>
+    </div>
+  </form>
+{% elif view == 'preview' %}
+  <h3 class="h5 text-break">Проверка: {{ campaign.name }}</h3>
+  <div class="mb-2">{{ status(campaign) }} {{ schedule(campaign) }}</div>
+  <p>{{ campaign.audience_label }}{% if campaign.selected_hosts or campaign.plan_titles %}:
+    {{ (campaign.selected_hosts + campaign.plan_titles)|join(' или ') }}{% endif %}</p>
+  <div class="border rounded p-3 text-break mb-3" style="white-space:pre-wrap">{{ preview.body }}</div>
+  <details class="mb-3"><summary>Исходный текст Telegram</summary><pre class="text-wrap text-break">{{ campaign.text_html }}</pre></details>
+  <h4 class="h5">Аудитория сейчас: {{ preview.pending }}</h4>
+  <p>Подходят: {{ preview.audience }}. Исключены из-за предыдущих отправок: {{ preview.excluded }}.</p>
+  <dl class="row g-2 mb-3">
+    {% for label, count in [('Telegram',preview.telegram),('Почта',preview.email),('Оба канала',preview.both),('Кабинет',preview.pending)] %}
+      <div class="col-6 col-lg-3"><dt>{{ label }}</dt><dd class="fs-4 mb-0">{{ count }}</dd></div>
+    {% endfor %}
+  </dl>
+  <p class="text-secondary">Это оценка, не результат доставки. Пересечение Telegram и почты входит в оба числа. Забаненные аккаунты исключены.</p>
+  {% if not preview.pending %}<p role="status">Сейчас нет получателей для отправки.</p>{% endif %}
+  {% if campaign.schedule_mode != 'once' %}
+    <p>Планировщик проверяет аудиторию заново каждые {{ campaign.interval_hours }} ч. Первый запуск возможен сразу после включения.
+      {% if not campaign.no_repeat %}Повторные отправки разрешены после этого интервала.{% endif %}
+      Ручной запуск не включает расписание.</p>
+  {% endif %}
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    {% if preview.pending %}
+    <form method="post" action="{{ url_for('analytics_broadcasts_send_now', campaign_id=campaign.id) }}">
+      {{ csrf() }}<input type="hidden" name="preview" value="{{ preview.token }}">
+      <button type="submit" class="btn btn-primary">Отправить сейчас · {{ preview.pending }}</button>
+    </form>
+    {% endif %}
+    {% if campaign.schedule_mode != 'once' and campaign.state != 'active' %}
+    <form method="post" action="{{ url_for('analytics_broadcasts_toggle', campaign_id=campaign.id) }}">
+      {{ csrf() }}<input type="hidden" name="preview" value="{{ preview.token }}">
+      <button type="submit" class="btn btn-outline-primary" name="action" value="enable">Включить расписание</button>
+    </form>
+    {% endif %}
+    {{ link('edit', campaign, 'Изменить') }} {{ link('history', campaign, 'История') }}
+  </div>
+{% elif view == 'history' %}
+  <h3 class="h5 text-break">История запусков: {{ campaign.name }}</h3>
+  <p>{{ status(campaign) }} {{ schedule(campaign) }} · Всего отправлено: {{ campaign.stats.total_sends }}</p>
+  {% if runs %}
+  <p class="small text-secondary">По каналам: принято / попыток. Это не подтверждение прочтения. «Получатели» — принят хотя бы один канал / запланировано.</p>
+  <div class="table-responsive">
+    <table class="table align-middle" aria-label="История запусков">
+      <thead><tr>
+        {% for title in ['Начало, МСК','Запуск','Получатели','Telegram','Почта','Кабинет','Без доставки'] %}
+          <th scope="col">{{ title }}</th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>
+      {% for run in runs %}
+        <tr>
+          <td>{{ broadcast_time(run.started_at) }}</td>
+          <td>{{ 'Вручную' if run.source == 'manual' else 'По расписанию' }}
+            <div class="small">{{ {'running':'Выполняется','completed':'Завершён','interrupted':'Прерван'}[run.status] }}</div>
+          </td>
+          <td>{{ run.sent }} / {{ run.recipients }}</td>
+          {% for channel in ['telegram', 'email', 'cabinet'] %}
+          <td>{{ run[channel] }} / {{ run[channel ~ '_attempts'] }}</td>
+          {% endfor %}
+          <td>{{ run.processed - run.sent }}{% if run.processed < run.recipients %}<div class="small">Без результата: {{ run.recipients - run.processed }}</div>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <nav aria-label="Страницы истории запусков" class="d-flex gap-2">
+    {% if page > 1 %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page-1) }}">Новее</a>{% endif %}
+    {% if has_next %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page+1) }}">Старее</a>{% endif %}
+  </nav>
+  {% else %}
+  <p>{{ 'Для прежних отправок нет разбивки по каналам и запускам.' if campaign.last_run_at or campaign.stats.total_sends else 'Запусков пока нет.' }}</p>
+  {% endif %}
+  <p class="small text-secondary">Продажи не привязаны к рассылке: в платежах нет подтверждённой связи с запуском.</p>
+  {% if campaign.state != 'running' %}
+    <details>
+      <summary>Удалить рассылку</summary>
+      <form method="post" action="{{ url_for('analytics_broadcasts_delete', campaign_id=campaign.id) }}">
+        {{ csrf() }}<p>Кампания и история отправок будут удалены без возможности восстановления.</p>
+        <button type="submit" class="btn btn-outline-danger">Удалить вместе с историей</button>
+      </form>
+    </details>
+  {% endif %}
+{% endif %}
 {% endblock %}

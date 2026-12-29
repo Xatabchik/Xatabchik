@@ -146,18 +146,22 @@ def test_admin_send_now_emails_and_skips_telegram_for_email_only(temp_db, monkey
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["logged_in"] = True
-        page = client.get("/analytics/broadcasts")
+        page = client.get(f"/analytics/broadcasts?view=preview&campaign_id={campaign_id}")
         token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        preview = re.search(rb'name="preview" value="([^"]+)"', page.data).group(1).decode()
         response = client.post(
             f"/analytics/broadcasts/{campaign_id}/send-now",
-            data={"csrf_token": token},
+            data={"csrf_token": token, "preview": preview},
             follow_redirects=True,
         )
     assert response.status_code == 200
     assert bot_ids == [42001]
     assert "tg@example.com" in emails
     assert "mail@example.com" in emails
-    assert "на почту: 2".encode() in response.data
+    assert "Вручную".encode() in response.data
+    run, = database.get_broadcast_runs(campaign_id)
+    assert run["source"] == "manual"
+    assert (run["telegram"], run["email"], run["cabinet"], run["sent"]) == (1, 2, 2, 2)
     assert database.list_cabinet_notifications(42001)[0]["message"] == "Скидка"
     assert database.list_cabinet_notifications(999000000420)[0]["title"] == "Акция"
 

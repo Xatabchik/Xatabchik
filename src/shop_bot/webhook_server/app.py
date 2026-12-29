@@ -1898,192 +1898,172 @@ def create_webhook_app(bot_controller_instance):
 
     # ─── Рассылки ───────────────────────────────────────────────────────────────
 
+    from itsdangerous import BadSignature, URLSafeTimedSerializer
+    from shop_bot.data_manager.db import broadcasts
+
+    def _broadcast_tokens():
+        return URLSafeTimedSerializer(current_app.secret_key, salt='broadcast-preview')
+
+    def _broadcast_confirmation():
+        try:
+            return _broadcast_tokens().loads(request.form.get('preview', ''), max_age=900)
+        except BadSignature:
+            raise ValueError('Перед запуском заново проверьте аудиторию.') from None
+
+    def _broadcast_time(value):
+        if not value:
+            return '—'
+        try:
+            dt = datetime.fromisoformat(value)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone(timedelta(hours=3))).strftime('%d.%m.%Y %H:%M')
+        except ValueError:
+            return '—'
+
     @flask_app.route('/analytics/broadcasts')
     @login_required
     def analytics_broadcasts_page():
-        campaigns = get_broadcast_campaigns()
-        for c in campaigns:
-            c['stats'] = get_broadcast_stats(c['id'])
+        from shop_bot.broadcast_delivery import html_to_plain
+
+        view = request.args.get('view', 'list')
+        if view not in {'list', 'new', 'edit', 'preview', 'history'}:
+            abort(404)
+        campaigns = get_broadcast_campaigns() if view == 'list' else []
+        campaign = None
+        preview = None
+        page = min(1000000, max(1, request.args.get('page', 1, type=int)))
+        runs = []
+        if view in {'edit', 'preview', 'history'}:
+            campaign = get_broadcast_campaign(request.args.get('campaign_id', 0, type=int))
+            if not campaign:
+                abort(404)
+            if broadcast_campaign_finished(campaign):
+                view = 'history'
+            if view == 'preview':
+                preview = broadcasts.broadcast_preview(campaign)
+                preview.pop('recipients')
+                preview['token'] = _broadcast_tokens().dumps(preview.pop('fingerprint'))
+                preview['body'] = html_to_plain(campaign['text_html'])
+            if view == 'history':
+                runs = broadcasts.get_broadcast_runs(campaign['id'], limit=21, offset=(page - 1) * 20)
+        for c in campaigns or ([campaign] if campaign else []):
+            c['state'] = broadcasts.broadcast_campaign_state(c)
             c['audience_label'] = broadcast_audience_label(c)
-            try:
-                c['selected_hosts'] = json.loads(c.get('filter_hosts') or '[]')
-            except (TypeError, ValueError):
-                c['selected_hosts'] = []
-            try:
-                c['selected_plans'] = [int(item) for item in json.loads(c.get('filter_plans') or '[]')]
-            except (TypeError, ValueError):
-                c['selected_plans'] = []
+            c.update(broadcasts.broadcast_targeting_fields(c))
+            c['stats'] = get_broadcast_stats(c['id'])
+            last = broadcasts.get_broadcast_runs(c['id'], limit=1)
+            c['latest'] = last[0] if last else None
+            if last and last[0]['status'] == 'running':
+                c['state'] = 'running'
+                if view in {'edit', 'preview'}:
+                    return redirect(url_for('analytics_broadcasts_page', view='history', campaign_id=c['id']))
         hosts = []
-        for host in get_all_hosts() or []:
-            host_name = str(host.get('host_name') or '').strip()
-            if not host_name:
-                continue
-            hosts.append({
-                'host_name': host_name,
-                'plans': get_plans_for_host(host_name) or [],
-            })
-        common_data = get_common_template_data()
+        if view in {'new', 'edit', 'preview'}:
+            for host in get_all_hosts() or []:
+                name = str(host.get('host_name') or '').strip()
+                if name:
+                    hosts.append({'host_name': name, 'plans': get_plans_for_host(name) or []})
+            if campaign:
+                names = {p['plan_id']: p['plan_name'] for h in hosts for p in h['plans']}
+                campaign['plan_titles'] = [names.get(pid, f'Тариф #{pid}') for pid in campaign['selected_plans']]
+                campaign['missing_plans'] = [pid for pid in campaign['selected_plans'] if pid not in names]
+                campaign['missing_hosts'] = [
+                    name for name in campaign['selected_hosts'] if name not in {h['host_name'] for h in hosts}
+                ]
         return render_template(
-            'analytics/broadcasts.html',
-            active_tab='broadcasts',
-            campaigns=campaigns,
-            broadcast_hosts=hosts,
-            **common_data,
+            'analytics/broadcasts.html', active_tab='broadcasts', campaigns=campaigns, campaign=campaign,
+            broadcast_hosts=hosts, view=view, preview=preview, runs=runs[:20], has_next=len(runs) > 20,
+            page=page, broadcast_time=_broadcast_time, **get_common_template_data(),
         )
+
+    def _save_broadcast(campaign_id=None):
+        from shop_bot.broadcast_delivery import html_to_plain
+
+        name = request.form.get('name', '').strip()
+        text = request.form.get('text_html', '').strip()
+        mode = request.form.get('schedule_mode', 'once')
+        try:
+            if not name or not html_to_plain(text):
+                raise ValueError('Заполните название и текст рассылки.')
+            interval = request.form.get('interval_hours', '72')
+            if not interval.isdecimal() or len(interval) > 4 or not 1 <= int(interval) <= 8760:
+                raise ValueError('Интервал должен быть от 1 до 8760 часов.')
+            plans = request.form.getlist('filter_plans')
+            if any(not pid.isdecimal() or len(pid) > 18 or int(pid) < 1 for pid in plans):
+                raise ValueError('Проверьте выбранные тарифы.')
+            params = dict(
+                name=name, text_html=text, interval_hours=int(interval), draft=True, schedule_mode=mode,
+                target_segment=request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''), spend_amount=request.form.get('spend_amount'),
+                filter_hosts=request.form.getlist('filter_hosts'), filter_plans=plans,
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+            if campaign_id is None:
+                campaign_id = create_broadcast_campaign(**params)
+            elif not update_broadcast_campaign(campaign_id, **params):
+                campaign_id = None
+            if not campaign_id:
+                raise ValueError('Не удалось сохранить черновик. Проверьте статус рассылки.')
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('analytics_broadcasts_page', view='edit' if campaign_id else 'new',
+                                    campaign_id=campaign_id))
+        flash('Черновик сохранён. Отправка не запущена.', 'success')
+        return redirect(url_for('analytics_broadcasts_page', view='preview', campaign_id=campaign_id))
 
     @flask_app.route('/analytics/broadcasts/create', methods=['POST'])
     @login_required
     def analytics_broadcasts_create():
-        name = (request.form.get('name') or '').strip()
-        text_html = (request.form.get('text_html') or '').strip()
-        interval_hours = request.form.get('interval_hours', '72')
-        if not name or not text_html:
-            flash('Заполните название и текст рассылки.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        try:
-            interval_hours = max(1, int(interval_hours))
-        except (ValueError, TypeError):
-            interval_hours = 72
-        try:
-            targeting = normalize_broadcast_targeting(
-                request.form.get('target_segment', 'inactive'),
-                spend_compare=request.form.get('spend_compare', ''),
-                spend_amount=request.form.get('spend_amount', ''),
-                filter_hosts=request.form.getlist('filter_hosts'),
-                filter_plans=request.form.getlist('filter_plans'),
-                no_repeat=request.form.get('no_repeat') == '1',
-            )
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        cid = create_broadcast_campaign(
-            name,
-            text_html,
-            interval_hours,
-            targeting['target_segment'],
-            spend_compare=targeting['spend_compare'],
-            spend_amount=targeting['spend_amount'],
-            filter_hosts=targeting['filter_hosts'],
-            filter_plans=targeting['filter_plans'],
-            no_repeat=bool(targeting['no_repeat']),
-        )
-        if cid:
-            flash(f'Рассылка «{name}» создана.', 'success')
-        else:
-            flash('Ошибка при создании рассылки.', 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+        return _save_broadcast()
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/update', methods=['POST'])
     @login_required
     def analytics_broadcasts_update(campaign_id):
-        name = (request.form.get('name') or '').strip()
-        text_html = (request.form.get('text_html') or '').strip()
-        interval_hours = request.form.get('interval_hours', '72')
-        if not name or not text_html:
-            flash('Заполните название и текст рассылки.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        try:
-            interval_hours = max(1, int(interval_hours))
-        except (ValueError, TypeError):
-            interval_hours = 72
-        try:
-            targeting = normalize_broadcast_targeting(
-                request.form.get('target_segment', 'inactive'),
-                spend_compare=request.form.get('spend_compare', ''),
-                spend_amount=request.form.get('spend_amount', ''),
-                filter_hosts=request.form.getlist('filter_hosts'),
-                filter_plans=request.form.getlist('filter_plans'),
-                no_repeat=request.form.get('no_repeat') == '1',
-            )
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        ok = update_broadcast_campaign(
-            campaign_id,
-            name=name,
-            text_html=text_html,
-            interval_hours=interval_hours,
-            target_segment=targeting['target_segment'],
-            spend_compare=targeting['spend_compare'],
-            spend_amount=targeting['spend_amount'],
-            filter_hosts=targeting['filter_hosts'],
-            filter_plans=targeting['filter_plans'],
-            no_repeat=bool(targeting['no_repeat']),
-        )
-        flash('Рассылка обновлена.' if ok else 'Ошибка при обновлении.', 'success' if ok else 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+        return _save_broadcast(campaign_id)
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/toggle', methods=['POST'])
     @login_required
     def analytics_broadcasts_toggle(campaign_id):
-        new_state = toggle_broadcast_campaign(campaign_id)
-        flash(f"Рассылка {'включена' if new_state else 'выключена'}.", 'success')
+        try:
+            enable = request.form.get('action') == 'enable'
+            toggle_broadcast_campaign(campaign_id, enable=enable, preview=_broadcast_confirmation() if enable else None)
+            flash('Расписание включено.' if enable else 'Рассылка приостановлена.', 'success')
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+        except sqlite3.Error:
+            flash('Не удалось изменить расписание.', 'danger')
         return redirect(url_for('analytics_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/delete', methods=['POST'])
     @login_required
     def analytics_broadcasts_delete(campaign_id):
-        c = get_broadcast_campaign(campaign_id)
         ok = delete_broadcast_campaign(campaign_id)
-        name = (c or {}).get('name', f'#{campaign_id}')
-        flash(f'Рассылка «{name}» удалена.' if ok else 'Ошибка при удалении.', 'success' if ok else 'danger')
+        flash('Рассылка удалена.' if ok else 'Не удалось удалить рассылку.', 'success' if ok else 'danger')
         return redirect(url_for('analytics_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/send-now', methods=['POST'])
     @login_required
     def analytics_broadcasts_send_now(campaign_id):
-        c = get_broadcast_campaign(campaign_id)
-        if not c:
-            flash('Рассылка не найдена.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        if broadcast_campaign_finished(c):
-            flash('Эта разовая рассылка уже завершена и повторно не отправляется.', 'warning')
-            return redirect(url_for('analytics_broadcasts_page'))
-        interval_hours = int(c.get('interval_hours') or 72)
-        recipients = get_pending_broadcast_recipients(campaign_id, interval_hours)
-        mark_broadcast_run(campaign_id)
-        if not recipients:
-            flash('Нет пользователей для отправки: никто не подходит под условия или все уже получили сообщение.', 'warning')
-            return redirect(url_for('analytics_broadcasts_page'))
-        from shop_bot.broadcast_delivery import (
-            can_receive_telegram,
-            html_to_plain,
-            send_broadcast_email,
-            store_broadcast_notification,
-            user_email,
-        )
+        from shop_bot.broadcast_delivery import send_broadcast_email, store_broadcast_notification
+        from shop_bot.data_manager.scheduler import run_broadcast_campaign
 
-        text = c.get('text_html') or ''
-        email_body = html_to_plain(text)
-        email_subject = str(c.get('name') or '').strip() or 'Рассылка'
-        sent_ids = []
-        failed = 0
-        emailed = 0
-        for uid in recipients:
-            user = get_user(int(uid)) or {'telegram_id': int(uid)}
-            bot_ok = False
-            email_ok = False
-            if can_receive_telegram(user):
-                try:
-                    bot_ok = _send_bot_message_now(int(uid), text)
-                except Exception:
-                    bot_ok = False
-            if user_email(user):
-                email_ok = send_broadcast_email(user, email_subject, email_body)
-                if email_ok:
-                    emailed += 1
-            cabinet_ok = store_broadcast_notification(int(uid), email_subject, email_body)
-            if bot_ok or email_ok or cabinet_ok:
-                sent_ids.append(int(uid))
-            else:
-                failed += 1
-        if sent_ids:
-            record_broadcast_sends(campaign_id, sent_ids)
-        flash(
-            f'Отправлено: {len(sent_ids)}, не доставлено: {failed}, на почту: {emailed}.',
-            'success' if sent_ids else 'warning',
-        )
-        return redirect(url_for('analytics_broadcasts_page'))
+        async def telegram_send(uid, text):
+            return await asyncio.to_thread(_send_bot_message_now, uid, text)
+
+        try:
+            asyncio.run(run_broadcast_campaign(
+                campaign_id, source='manual', preview=_broadcast_confirmation(), telegram_send=telegram_send,
+                email_send=send_broadcast_email, notify=store_broadcast_notification,
+            ))
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+            return redirect(url_for('analytics_broadcasts_page'))
+        except Exception:
+            logger.exception('Broadcast %s: ручной запуск прерван', campaign_id)
+            flash('Не удалось завершить рассылку. Проверьте историю запусков.', 'danger')
+        return redirect(url_for('analytics_broadcasts_page', view='history', campaign_id=campaign_id))
+
 
     # ─── Webapp auto-setup ────────────────────────────────────────────────────
 
