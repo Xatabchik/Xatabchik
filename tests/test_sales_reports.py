@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from conftest import insert_user
+
 
 @pytest.fixture
 def admin(temp_db):
@@ -44,3 +46,38 @@ def test_tariff_orders_keep_package_snapshot_and_separate_repeats(temp_db, admin
     html = admin.get("/analytics/plans?package=Family&days=7&sort=revenue").text
     assert "500.00 ₽" in html and "250.00 ₽" not in html and "Archived" not in html
     assert "Family · " in admin.get("/statistics").text.replace("\\u00b7", "·")
+
+
+def test_referral_metrics_distinguish_active_paid_from_external_payments(temp_db, admin):
+    for uid in (10, 11, 12):
+        insert_user(temp_db.DB_FILE, uid, referred_by=7)
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        for i, uid in enumerate((10, 10, 11)):
+            tag = "trial" if uid == 11 else "paid"
+            key = db.execute("""
+                INSERT INTO vpn_keys(user_id, host_name, key_email, expire_at, tag)
+                VALUES (?, 'Basic', ?, datetime('now','+3 days'), ?)
+            """, (uid, f"{i}@example.org", tag)).lastrowid
+            if uid == 10:
+                db.execute("""
+                    INSERT INTO referral_paid_periods(payment_id,user_id,key_id,starts_at,ends_at)
+                    VALUES (?, ?, ?, datetime('now','-1 day'), datetime('now','+3 days'))
+                """, (str(i), uid, key))
+        db.executemany("""
+            INSERT INTO transactions(payment_id,user_id,amount_rub,status,payment_method)
+            VALUES (?, ?, ?, 'paid', ?)
+        """, [("a", 10, 200, "Balance"), ("b", 11, -50, "referral_payout"),
+              ("c", 12, 300, "YooKassa"), ("d", 12, 500, "YooKassa")])
+    stats = temp_db.get_referrals_analytics()
+    assert stats["active_paid_referrals"] == stats["paying_referrals"] == 1
+    assert stats["referrals_count"] == 3 and stats["active_referrals"] == 2
+    assert stats["revenue_from_referrals"] == 800
+    partner, = temp_db.get_top_referrers()
+    assert partner["active_paid_count"] == partner["paying_count"] == 1
+    web = admin.get("/analytics/referrals").text
+    assert "800.00 ₽" in web and "Топ покупателей" not in web
+    stats_nav, promo_nav = web.split("<h3>Статистики</h3>")[1].split("<h3>Продвижение</h3>")
+    assert '/analytics/referrals' in stats_nav and '/analytics/broadcasts' in promo_nav
+    stats_mobile, promo_mobile = web.split('<optgroup label="Статистики">')[1].split('<optgroup label="Продвижение">')
+    assert 'value="/analytics/referrals" selected' in stats_mobile
+    assert 'value="/analytics/referrals"' not in promo_mobile

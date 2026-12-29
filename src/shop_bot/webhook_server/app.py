@@ -1509,14 +1509,12 @@ def create_webhook_app(bot_controller_instance):
     def analytics_referrals_page():
         referrals = get_referrals_analytics()
         top_referrers = get_top_referrers(limit=15)
-        top_buyers = get_top_buyers(limit=15)
         common_data = get_common_template_data()
         return render_template(
             'analytics/referrals.html',
             active_tab='referrals',
             referrals=referrals,
             top_referrers=top_referrers,
-            top_buyers=top_buyers,
             **common_data,
         )
 
