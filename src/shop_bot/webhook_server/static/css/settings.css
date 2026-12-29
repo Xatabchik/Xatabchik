@@ -57,8 +57,42 @@
 .settings-layout nav a[aria-current] { background: var(--surface-1); color: var(--text-0); }
 .settings-layout nav i { font-size: 19px; }
 #settings-picker { display: none; }
+.settings-unsaved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(227, 170, 91, 0.35);
+  border-radius: var(--radius-md);
+  background: var(--warning-bg);
+  color: var(--text-0);
+}
+.settings-unsaved strong { display: block; font-size: 14px; }
+.settings-unsaved span { display: block; margin-top: 2px; color: var(--text-1); font-size: 13px; }
+.settings-unsaved .btn { flex: 0 0 auto; }
+.settings-leave {
+  position: fixed;
+  inset: 0;
+  width: min(440px, calc(100vw - 32px));
+  height: fit-content;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  color: var(--text-0);
+}
+.settings-leave .btn-outline-secondary { color: var(--text-0); border-color: var(--border-1); }
+.settings-leave::backdrop { background: rgba(5, 6, 8, 0.72); }
+.settings-leave form { padding: 22px 22px 18px; }
+.settings-leave h2 { margin: 0 0 8px; font: 600 18px/1.3 var(--font-body); }
+.settings-leave p { margin: 0 0 12px; color: var(--text-1); }
+.settings-leave ul { margin: 0 0 18px; padding-left: 18px; }
+.settings-leave-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .settings-workspace {
-  padding: 22px 24px 8px;
+  padding: 18px;
   background: var(--bg-1);
   border: 1px solid var(--border-1);
   border-radius: var(--radius-lg);
@@ -66,12 +100,15 @@
 }
 .settings-workspace h2 {
   font: 600 18px/1.4 var(--font-body);
-  margin: 0 0 16px;
+  margin: 0 0 14px;
   padding-bottom: 0;
   border: 0;
 }
 .settings-block, .settings-link, #other-payments {
-  border-top: 1px solid var(--border-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-0);
+  margin-bottom: 8px;
   scroll-margin-top: 90px;
 }
 .settings-workspace summary, .settings-workspace .settings-link {
@@ -83,7 +120,7 @@
   cursor: pointer;
   text-decoration: none;
   color: var(--text-0);
-  padding: 16px 2px;
+  padding: 14px 16px;
   font-size: 14px;
   font-weight: 500;
 }
@@ -106,10 +143,11 @@
 #other-payments .settings-block { margin-left: 14px; }
 #restore > summary strong { color: var(--error); }
 .settings-body {
-  background: var(--bg-0);
-  border-radius: var(--radius-md);
-  padding: 18px;
-  margin-bottom: 18px;
+  background: transparent;
+  border-top: 1px solid var(--border-1);
+  border-radius: 0;
+  padding: 16px;
+  margin: 0;
 }
 .settings-body fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
 .settings-body :is(.form-group, .row > *, .d-flex > *) { min-width: 0; }
@@ -157,16 +195,18 @@
 .settings-block.is-dirty summary strong::after,
 .settings-layout nav .is-dirty::after,
 #other-payments:has(.is-dirty) > summary [data-count]::after {
-  content: '';
+  content: 'не сохранено';
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warning);
   margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
   vertical-align: middle;
 }
-.settings-layout nav .is-dirty::after { margin-left: auto; }
+.settings-layout nav .is-dirty::after { margin-left: auto; content: ''; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--warning); }
 #settings :is(a, summary, button):focus-visible { outline: 2px solid var(--text-0); outline-offset: 2px; }
 #settings :is(input, select, textarea) { scroll-margin-block: 100px; }
 
@@ -174,12 +214,12 @@
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .settings-layout nav { display: none; }
   #settings-picker { display: block; }
-  .settings-workspace { padding: 16px 14px 4px; }
+  .settings-workspace { padding: 12px; }
   .settings-workspace h2 { display: none; }
   #settings-results h2 { display: block; font-size: 16px; }
-  .settings-workspace h2 + :is(details, .settings-link) { border-top: 0; }
-  .settings-workspace h2 + details > summary, .settings-workspace h2 + .settings-link { padding-top: 2px; }
-  .settings-body { margin-inline: -6px; padding: 14px; }
+  .settings-body { padding: 14px; }
+  .settings-unsaved { align-items: stretch; flex-direction: column; }
+  .settings-leave-actions .btn { flex: 1 1 auto; }
   #settings :is(.form-control, .form-select, .form-group input:not([type=checkbox])) {
     min-height: 44px;
     font-size: 16px !important;

@@ -7,6 +7,9 @@
   const results = root.querySelector('#settings-results');
   const other = root.querySelector('#other-payments');
   const dirty = new Set();
+  const unsaved = document.getElementById('settings-unsaved');
+  const leave = document.getElementById('settings-leave');
+  let pendingLeave = null;
 
   function groupPayments() {
     for (const block of root.querySelectorAll('[data-configured]')) {
@@ -144,6 +147,10 @@
     updateBadges();
   }
 
+  function dirtyNames() {
+    return [...dirty].map(form => form.closest('.settings-block').querySelector('strong').textContent.trim());
+  }
+
   function updateBadges() {
     for (const option of picker.options) {
       const group = document.getElementById(option.value);
@@ -151,6 +158,20 @@
       option.textContent = group.dataset.settingsGroup + (changed ? ' · изменено' : '');
       links.find(link => link.dataset.group === group.id).classList.toggle('is-dirty', changed);
     }
+    const names = dirtyNames();
+    unsaved.hidden = !names.length;
+    unsaved.querySelector('#settings-unsaved-list').textContent = names.join(', ');
+  }
+
+  function askLeave(href) {
+    pendingLeave = href;
+    const list = leave.querySelector('#settings-leave-list');
+    list.replaceChildren(...dirtyNames().map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    leave.showModal();
   }
 
   function onEdit(event) {
@@ -167,6 +188,34 @@
     if (!dirty.size) return;
     event.preventDefault();
     event.returnValue = true;
+  });
+  // In-app links get a panel dialog. Closing the tab still uses the browser prompt.
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || !dirty.size || event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (link.target && link.target !== '_self') return;
+    const href = link.getAttribute('href') || '';
+    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin) return;
+    if (url.pathname === location.pathname && url.searchParams.get('tab') !== 'hosts' && !url.pathname.endsWith('/settings') && url.hash) return;
+    if (url.pathname === location.pathname && (url.searchParams.get('tab') || '') === (new URLSearchParams(location.search).get('tab') || '') && url.hash) return;
+    event.preventDefault();
+    askLeave(url.href);
+  });
+  leave.addEventListener('close', () => {
+    const href = pendingLeave;
+    pendingLeave = null;
+    if (leave.returnValue !== 'leave' || !href) return;
+    dirty.clear();
+    location.href = href;
+  });
+  document.getElementById('settings-unsaved-jump').addEventListener('click', () => {
+    const block = [...dirty][0]?.closest('.settings-block');
+    if (!block) return;
+    remember(block.id);
+    navigate(block.id, true);
   });
 
   // Refresh server-derived summaries, masked credentials and QR state without

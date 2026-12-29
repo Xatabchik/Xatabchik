@@ -21,7 +21,7 @@
       {% if standalone %}
         {{ caller() }}
       {% else %}
-        <form action="{{ url_for('settings_page') }}" method="post" data-settings-form
+        <form action="{{ url_for('settings_page') }}" method="post" data-settings-form autocomplete="off"
               {% if id == 'webapp' %}enctype="multipart/form-data"{% endif %}>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="settings_block" value="{{ id }}">
@@ -50,6 +50,13 @@
       <input class="form-control" type="search" id="settings-search" autocomplete="off"
              aria-label="Поиск по настройкам" placeholder="Найти настройку: СБП, триал, SMTP…">
     </label>
+  </div>
+  <div id="settings-unsaved" class="settings-unsaved" hidden>
+    <div>
+      <strong>Есть несохранённые изменения</strong>
+      <span id="settings-unsaved-list"></span>
+    </div>
+    <button type="button" class="btn btn-outline-secondary" id="settings-unsaved-jump">Показать</button>
   </div>
   <div id="settings-readiness">
     {% if not all_settings_ok or not support_settings_ok %}
@@ -85,5 +92,16 @@
     </div>
   </div>
 </div>
+<dialog id="settings-leave" class="settings-leave" aria-labelledby="settings-leave-title">
+  <form method="dialog">
+    <h2 id="settings-leave-title">Уйти без сохранения?</h2>
+    <p>Изменения в этих блоках пропадут, если покинуть страницу.</p>
+    <ul id="settings-leave-list"></ul>
+    <div class="settings-leave-actions">
+      <button type="submit" class="btn btn-primary" value="stay">Остаться</button>
+      <button type="submit" class="btn btn-outline-secondary" value="leave">Уйти без сохранения</button>
+    </div>
+  </form>
+</dialog>
 <script defer src="{{ url_for('static', filename='js/settings.js') }}"></script>
 {% endblock %}
