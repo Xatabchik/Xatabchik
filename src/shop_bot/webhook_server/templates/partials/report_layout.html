@@ -15,7 +15,8 @@
       <div class="settings-nav-head">{{ groups[0][0] if groups|length == 1 else "Разделы" }}</div>
       <label class="settings-search">
         <i class="ti ti-search" aria-hidden="true"></i>
-        <input type="search" class="form-control" id="analytics-search" aria-label="Поиск по разделам" placeholder="Найти раздел" autocomplete="off">
+        <input type="search" class="form-control" id="analytics-search" aria-label="Поиск: {{ section_title }}"
+               placeholder="{{ 'Найти инструмент' if groups|length == 1 else 'Найти раздел' }}" autocomplete="off">
       </label>
       <nav aria-label="{{ section_title }}">
         {% for group, pages in groups %}
@@ -31,7 +32,7 @@
           </div>
         {% endfor %}
       </nav>
-      <div data-no-matches hidden role="status">Разделы не найдены</div>
+      <div data-no-matches hidden role="status">{{ 'Инструменты не найдены' if groups|length == 1 else 'Разделы не найдены' }}</div>
     </aside>
     <select id="analytics-picker" class="form-select d-print-none" aria-label="Выбрать раздел">
       {% for group, pages in groups %}
