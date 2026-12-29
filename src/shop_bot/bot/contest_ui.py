@@ -9,7 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from shop_bot import contests
-from shop_bot.bot.phone_ui import current_phone
+from shop_bot.bot.phone_ui import phone_is_required
 
 MSK = timezone(timedelta(hours=3))
 
@@ -43,7 +43,7 @@ def _phone_gate():
 async def contest_screen_for(user_id, view="", requested_page=0):
     if await asyncio.to_thread(contests.ui_hidden):
         return _hidden_screen()
-    if not await asyncio.to_thread(current_phone, user_id):
+    if await asyncio.to_thread(phone_is_required, user_id):
         return _phone_gate()
     state = await asyncio.to_thread(
         contests.public_state,
@@ -207,7 +207,7 @@ def register_contest(router):
                 raise
         if (
             not await asyncio.to_thread(contests.ui_hidden)
-            and not await asyncio.to_thread(current_phone, callback.from_user.id)
+            and await asyncio.to_thread(phone_is_required, callback.from_user.id)
         ):
             from shop_bot.bot.phone_ui import prompt_phone_request
 
@@ -219,7 +219,7 @@ def register_contest(router):
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
         if (
             not await asyncio.to_thread(contests.ui_hidden)
-            and not await asyncio.to_thread(current_phone, message.from_user.id)
+            and await asyncio.to_thread(phone_is_required, message.from_user.id)
         ):
             from shop_bot.bot.phone_ui import prompt_phone_request
 

@@ -251,7 +251,10 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert site.get("/api/site/notifications").json() == {"notifications": []}
     assert site.get("/api/site/gifts").json()["gifts"] == []
     assert site.get("/api/site/settings").status_code == 200
-    assert site.get("/api/site/settings").json() == {"expiry_notifications": True}
+    assert site.get("/api/site/settings").json() == {
+        "expiry_notifications": True,
+        "phone_request_enabled": True,
+    }
     disabled = site.post("/api/site/settings", json={"expiry_notifications": False})
     assert disabled.json() == {"expiry_notifications": False}
     assert temp_db.is_subscription_expiry_notifications_enabled(21435) is False

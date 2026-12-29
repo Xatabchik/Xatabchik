@@ -1377,6 +1377,15 @@
 							<input class="form-control" type="url" id="site_origin" name="site_origin" value="{{ settings.site_origin or '' }}" placeholder="https://example.com" autocomplete="off" spellcheck="false" />
 							<div class="form-text text-secondary">Полный адрес без пути. После оплаты на сайте пользователь вернётся в кабинет по этому адресу. Можно также задать переменную <code>SHOPBOT_SITE_ORIGIN</code>.</div>
 						</div>
+						<div class="mb-3">
+							<input type="hidden" name="phone_request_enabled" value="off">
+							<div class="form-check form-switch">
+								<input class="form-check-input" type="checkbox" role="switch" id="phone_request_enabled" name="phone_request_enabled" value="true"
+									{% if settings.phone_request_enabled != 'false' %}checked{% endif %} />
+								<label class="form-check-label" for="phone_request_enabled">Запрашивать номер телефона</label>
+							</div>
+							<div class="form-text text-secondary">Если выключено, бот, конкурс и кабинет не просят телефон. Уже сохранённые номера остаются в карточке пользователя.</div>
+						</div>
 
 						<hr class="my-4">
 

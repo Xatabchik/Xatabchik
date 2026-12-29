@@ -26,6 +26,14 @@ def current_phone(user_id) -> str:
     return database.get_user_phone(int(user_id))
 
 
+def phone_request_enabled() -> bool:
+    return database.phone_request_enabled()
+
+
+def phone_is_required(user_id) -> bool:
+    return phone_request_enabled() and not current_phone(user_id)
+
+
 def phone_prompt_text(phone: str = "") -> str:
     if phone:
         return (
@@ -62,7 +70,7 @@ def phone_cancel_keyboard(back: str) -> InlineKeyboardMarkup:
 
 async def prompt_phone_request(message, user_id: int, *, back: str = "show_profile"):
     """Показывает кнопку запроса номера, только если телефона нет."""
-    if message is None or await asyncio.to_thread(current_phone, user_id):
+    if message is None or not await asyncio.to_thread(phone_is_required, user_id):
         return False
     await message.answer(
         phone_prompt_text(),
@@ -73,6 +81,12 @@ async def prompt_phone_request(message, user_id: int, *, back: str = "show_profi
 
 
 async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
+    if not phone_request_enabled():
+        await message.answer(
+            "Запрос телефона сейчас выключен.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
+        return
     await state.set_state(PhoneForm.waiting)
     await state.update_data(phone_back=back)
     phone = await asyncio.to_thread(current_phone, user_id)
@@ -147,11 +161,17 @@ def register_phone(router) -> None:
         except ValueError as exc:
             await callback.message.answer(str(exc))
             return
+        if phone_request_enabled():
+            await callback.message.answer(
+                "Телефон удалён.",
+                reply_markup=phone_request_keyboard(),
+            )
+            await prompt_phone_request(callback.message, callback.from_user.id)
+            return
         await callback.message.answer(
             "Телефон удалён.",
-            reply_markup=phone_request_keyboard(),
+            reply_markup=keyboards.main_reply_keyboard,
         )
-        await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.callback_query(F.data.in_({"phone_cancel_profile", "phone_cancel_contest"}))
     async def cancel_phone(callback, state: FSMContext):
@@ -163,7 +183,7 @@ def register_phone(router) -> None:
             "Ввод телефона отменён.",
             reply_markup=keyboards.main_reply_keyboard,
         )
-        if not await asyncio.to_thread(current_phone, callback.from_user.id):
+        if await asyncio.to_thread(phone_is_required, callback.from_user.id):
             await prompt_phone_request(callback.message, callback.from_user.id)
 
     @router.message(PhoneForm.waiting, F.chat.type == "private", F.contact)
@@ -183,7 +203,7 @@ def register_phone(router) -> None:
         text = (message.text or "").strip()
         if text == "🏠 Главное меню":
             raise SkipHandler()
-        if not message.from_user or await asyncio.to_thread(current_phone, message.from_user.id):
+        if not message.from_user or not await asyncio.to_thread(phone_is_required, message.from_user.id):
             raise SkipHandler()
         if not await asyncio.to_thread(database.get_user, message.from_user.id):
             raise SkipHandler()
@@ -195,6 +215,8 @@ def register_phone(router) -> None:
 
 
 async def _save_contact(message, state: FSMContext):
+    if not phone_request_enabled():
+        raise SkipHandler()
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
         await message.answer(
@@ -212,6 +234,14 @@ async def _save_contact(message, state: FSMContext):
 
 
 async def _save_phone_message(message, state: FSMContext, raw):
+    if not phone_request_enabled():
+        if state is not None:
+            await state.clear()
+        await message.answer(
+            "Запрос телефона сейчас выключен.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
+        return
     try:
         phone = await asyncio.to_thread(database.set_user_phone, message.from_user.id, raw)
     except ValueError as exc:

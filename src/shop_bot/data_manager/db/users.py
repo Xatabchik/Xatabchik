@@ -46,6 +46,7 @@ __all__ = (
     "get_user_phone",
     "set_user_phone",
     "clear_user_phone",
+    "phone_request_enabled",
     "link_telegram_to_email_user",
 )
 
@@ -79,6 +80,14 @@ def telegram_phone_link(telegram_id, phone) -> str:
     except ValueError:
         return ""
     return f"https://t.me/{normalized}"
+
+
+def phone_request_enabled() -> bool:
+    """Запрос телефона включён, пока админ явно не выключил его."""
+    from ._core import get_setting
+
+    value = str(get_setting("phone_request_enabled") or "").strip().lower()
+    return value not in {"0", "false", "no", "off"}
 
 
 def get_user_phone(telegram_id: int) -> str:

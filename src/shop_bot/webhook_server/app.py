@@ -475,6 +475,7 @@ ALL_SETTINGS_KEYS = [
     "webapp_logo",
     "webapp_icon",
     "site_origin",
+    "phone_request_enabled",
     "smtp_host",
     "smtp_port",
     "smtp_user",
@@ -4630,6 +4631,7 @@ def create_webhook_app(bot_controller_instance):
                 "franchise_enabled",
                 "franchise_menu_button_visible",
                 "webapp_enabled",
+                "phone_request_enabled",
                 "auto_renew_globally_enabled",
                 "smtp_use_tls",
             ]
