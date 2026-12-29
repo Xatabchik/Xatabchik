@@ -162,7 +162,7 @@ def test_claim_prevents_concurrent_delivery_and_crash_replay(temp_db):
     with pytest.raises(RuntimeError):
         db.reserve_broadcast_delivery(run_id, 51)
     with sqlite3.connect(db.DB_FILE) as conn:
-        conn.execute("UPDATE broadcast_runs SET heartbeat_at=datetime('now','-2 hours')")
+        conn.execute("UPDATE broadcast_dispatch_runs SET heartbeat_at=datetime('now','-2 hours')")
     db.recover_broadcast_runs()
     assert db.get_broadcast_runs(cid)[0]["status"] == "interrupted"
     assert not db.get_broadcast_campaign(cid)["is_active"]
@@ -170,3 +170,55 @@ def test_claim_prevents_concurrent_delivery_and_crash_replay(temp_db):
     assert db.get_broadcast_stats(cid)["total_sends"] == 0
     assert db.delete_broadcast_campaign(cid)
     assert not db.get_broadcast_runs(cid)
+
+
+def test_legacy_runs_preserved_and_changed_segments_need_review(temp_db):
+    db = temp_db
+    insert_user(db.DB_FILE, 61)
+    insert_user(db.DB_FILE, 62)
+    with sqlite3.connect(db.DB_FILE) as conn:
+        # Имитируем установку до обновления, в том числе занятые имена индексов.
+        conn.executescript("""
+            DROP TABLE broadcast_dispatch_deliveries;
+            DROP TABLE broadcast_dispatch_runs;
+            ALTER TABLE broadcast_campaigns DROP COLUMN dispatch_targeting_v2;
+            CREATE TABLE broadcast_runs (
+                id INTEGER PRIMARY KEY, campaign_id INTEGER, started_at TIMESTAMP, completed_at TIMESTAMP,
+                status TEXT, audience_snapshot TEXT, sent_count INTEGER, failed_count INTEGER, unreachable_count INTEGER
+            );
+            CREATE INDEX idx_broadcast_runs_campaign ON broadcast_runs(campaign_id);
+            ALTER TABLE broadcast_sends ADD COLUMN run_id INTEGER REFERENCES broadcast_runs(id);
+            ALTER TABLE broadcast_sends ADD COLUMN status TEXT DEFAULT 'sent';
+            ALTER TABLE broadcast_sends ADD COLUMN error_code TEXT;
+            ALTER TABLE broadcast_sends ADD COLUMN error_message TEXT;
+            INSERT INTO broadcast_campaigns(id,name,text_html,target_segment,filter_hosts,filter_plans,no_repeat)
+                VALUES (1,'Прошлые','Текст','inactive','["A"]',NULL,1),
+                       (2,'Пакет и тариф','Текст','all','["B"]','[1]',1),
+                       (3,'Обычная','Текст','all',NULL,NULL,1);
+            INSERT INTO broadcast_runs VALUES(1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'completed','{}',1,0,0);
+            INSERT INTO broadcast_sends(campaign_id,user_id,run_id,status) VALUES(1,61,1,'sent');
+            INSERT INTO transactions (payment_id,user_id,status,amount_rub,metadata)
+                VALUES ('old',61,'paid',10,'{"action":"new","host_name":"A"}'),
+                       ('fresh',62,'paid',10,'{"action":"new","host_name":"A"}');
+        """)
+        legacy = conn.execute("SELECT * FROM broadcast_runs").fetchall()
+        old_sends = conn.execute("SELECT * FROM broadcast_sends").fetchall()
+    db.run_migration()
+    db.run_migration()
+    for cid in (1, 2):
+        assert db.broadcast_campaign_state(db.get_broadcast_campaign(cid)) == "review"
+        assert db.start_broadcast_run(cid, source="scheduled") is None
+    assert db.broadcast_campaign_state(db.get_broadcast_campaign(3)) == "active"
+    assert not db.get_broadcast_runs(1)
+    snapshot = db.broadcast_preview(db.get_broadcast_campaign(1))
+    assert list(snapshot["recipients"]) == [62]
+    assert db.toggle_broadcast_campaign(1, enable=True, preview=snapshot["fingerprint"])
+    run_id, _, _ = db.start_broadcast_run(1, source="scheduled")
+    db.reserve_broadcast_delivery(run_id, 62)
+    db.record_broadcast_delivery(run_id, 62, telegram=True, email=None, cabinet=True)
+    db.finish_broadcast_run(run_id)
+    assert db.get_broadcast_runs(1)[0]["sent"] == 1
+    assert db.get_pending_broadcast_recipients(1, 72) == []
+    with sqlite3.connect(db.DB_FILE) as conn:
+        assert conn.execute("SELECT * FROM broadcast_runs").fetchall() == legacy
+        assert conn.execute("SELECT * FROM broadcast_sends WHERE run_id=1").fetchall() == old_sends

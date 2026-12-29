@@ -1,7 +1,7 @@
 {% extends 'analytics/_layout.html' %}
 {% block title %}Рассылки — Продажи и аналитика{% endblock %}
 {% block analytics_content %}
-{% set states = {'draft': ('Черновик','secondary'), 'active': ('Активна','success'), 'paused': ('Приостановлена','warning'), 'completed': ('Завершена','primary'), 'running': ('Выполняется','info')} %}
+{% set states = {'draft': ('Черновик','secondary'), 'active': ('Активна','success'), 'paused': ('Приостановлена','warning'), 'completed': ('Завершена','primary'), 'running': ('Выполняется','info'), 'review': ('Нужна проверка','warning')} %}
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
 {% macro status(c) %}
   <span class="badge text-bg-{{ states[c.state][1] }}">{{ states[c.state][0] }}</span>
@@ -168,6 +168,9 @@
 {% elif view == 'preview' %}
   <h3 class="h5 text-break">Проверка: {{ campaign.name }}</h3>
   <div class="mb-2">{{ status(campaign) }} {{ schedule(campaign) }}</div>
+  {% if campaign.state == 'review' %}
+  <p class="alert alert-warning">Автоматические отправки остановлены: правила выбора тарифов изменились. Проверьте получателей перед повторным включением.</p>
+  {% endif %}
   <p>{{ campaign.audience_label }}{% if campaign.selected_hosts or campaign.plan_titles %}:
     {{ (campaign.selected_hosts + campaign.plan_titles)|join(' или ') }}{% endif %}</p>
   <div class="border rounded p-3 text-break mb-3" style="white-space:pre-wrap">{{ preview.body }}</div>

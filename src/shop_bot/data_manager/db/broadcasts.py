@@ -157,6 +157,7 @@ def _ensure_broadcast_targeting_columns(cursor) -> None:
         "spend_max_rub": "REAL",
         "schedule_mode": "TEXT",
         "status": "TEXT",
+        "dispatch_targeting_v2": "INTEGER DEFAULT 0",
     }
     for column, definition in additions.items():
         if column not in columns:
@@ -275,8 +276,8 @@ def create_broadcast_campaign(
                 """INSERT INTO broadcast_campaigns (
                        name, text_html, interval_hours, target_segment,
                        spend_compare, spend_amount, filter_hosts, filter_plans, no_repeat,
-                       is_active, status, schedule_mode
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       is_active, status, schedule_mode, target_mode, dispatch_targeting_v2
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filtered', 1)""",
                 (
                     name.strip(),
                     text_html.strip(),
@@ -367,11 +368,11 @@ def update_broadcast_campaign(
                        no_repeat=?, schedule_mode=COALESCE(?, schedule_mode),
                        is_active=CASE WHEN ? THEN 0 ELSE is_active END,
                        status=CASE WHEN ? THEN 'draft' ELSE status END,
-                       target_mode=CASE WHEN ? THEN NULL ELSE target_mode END,
-                       plan_ids=CASE WHEN ? THEN NULL ELSE plan_ids END,
+                       target_mode=CASE WHEN ? THEN 'filtered' ELSE target_mode END,
+                       plan_ids=CASE WHEN ? THEN '[]' ELSE plan_ids END,
                        updated_at=CURRENT_TIMESTAMP
                    WHERE id=? AND COALESCE(status, '') != 'completed'
-                     AND NOT EXISTS (SELECT 1 FROM broadcast_runs WHERE campaign_id=broadcast_campaigns.id
+                     AND NOT EXISTS (SELECT 1 FROM broadcast_dispatch_runs WHERE campaign_id=broadcast_campaigns.id
                                      AND status='running')""",
                 (
                     name.strip(),
@@ -402,12 +403,13 @@ def toggle_broadcast_campaign(campaign_id: int, *, enable=None, preview=None) ->
         with sqlite3.connect(DB_FILE) as conn:
             c = _lock_campaign(conn, campaign_id)
             new_state = broadcast_campaign_state(c) != "active" if enable is None else enable
-            if new_state and enable is not None:
+            if new_state and (enable is not None or broadcast_campaign_state(c) == "review"):
                 if c.get("schedule_mode") == "once" or preview != _preview(conn, c)["fingerprint"]:
                     raise ValueError("Проверьте аудиторию и параметры ещё раз.")
             conn.execute(
-                "UPDATE broadcast_campaigns SET is_active=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (int(new_state), "active" if new_state else "paused", campaign_id),
+                """UPDATE broadcast_campaigns SET is_active=?, status=?, updated_at=CURRENT_TIMESTAMP,
+                   dispatch_targeting_v2=CASE WHEN ? THEN 1 ELSE dispatch_targeting_v2 END WHERE id=?""",
+                (int(new_state), "active" if new_state else "paused", new_state, campaign_id),
             )
             return bool(new_state)
     except ValueError:
@@ -427,14 +429,14 @@ def delete_broadcast_campaign(campaign_id: int) -> bool:
             cursor = conn.cursor()
             cursor.execute("BEGIN IMMEDIATE")
             if cursor.execute(
-                "SELECT 1 FROM broadcast_runs WHERE campaign_id=? AND status='running'", (campaign_id,)
+                "SELECT 1 FROM broadcast_dispatch_runs WHERE campaign_id=? AND status='running'", (campaign_id,)
             ).fetchone():
                 return False
             cursor.execute(
-                "DELETE FROM broadcast_deliveries WHERE run_id IN (SELECT id FROM broadcast_runs WHERE campaign_id=?)",
+                "DELETE FROM broadcast_dispatch_deliveries WHERE run_id IN (SELECT id FROM broadcast_dispatch_runs WHERE campaign_id=?)",
                 (campaign_id,),
             )
-            cursor.execute("DELETE FROM broadcast_runs WHERE campaign_id=?", (campaign_id,))
+            cursor.execute("DELETE FROM broadcast_dispatch_runs WHERE campaign_id=?", (campaign_id,))
             cursor.execute("DELETE FROM broadcast_sends WHERE campaign_id = ?", (int(campaign_id),))
             cursor.execute("DELETE FROM broadcast_campaigns WHERE id = ?", (int(campaign_id),))
             conn.commit()
@@ -480,6 +482,13 @@ def broadcast_campaign_state(campaign: dict | None) -> str:
     status = str(campaign.get("status") or "").strip().lower()
     if status in {"completed", "draft", "paused"}:
         return status
+    if campaign.get("is_active") and not campaign.get("dispatch_targeting_v2"):
+        # До обновления неактивные с фильтром не попадали в выборку вообще,
+        # а одновременный выбор пакета и тарифа требовал их пересечения.
+        fields = broadcast_targeting_fields(campaign)
+        hosts, plans = fields["selected_hosts"], fields["selected_plans"]
+        if (hosts and plans) or (fields["target_segment"] != "all" and (hosts or plans)):
+            return "review"
     return "active" if campaign.get("is_active") else "paused"
 
 
@@ -610,12 +619,12 @@ def _preview(conn, campaign):
         """SELECT user_id FROM broadcast_sends WHERE campaign_id=?
            AND (? OR sent_at > datetime('now', ?))
            UNION
-           SELECT d.user_id FROM broadcast_deliveries d JOIN broadcast_runs r ON r.id=d.run_id
+           SELECT d.user_id FROM broadcast_dispatch_deliveries d JOIN broadcast_dispatch_runs r ON r.id=d.run_id
            WHERE r.campaign_id=? AND d.finished_at IS NULL""",
         (cid, bool(once), f"-{interval} hours", cid),
     )}
     recipients = {uid: channels for uid, channels in audience.items() if uid not in sent}
-    latest = conn.execute("SELECT MAX(id) FROM broadcast_runs WHERE campaign_id=?", (cid,)).fetchone()[0]
+    latest = conn.execute("SELECT MAX(id) FROM broadcast_dispatch_runs WHERE campaign_id=?", (cid,)).fetchone()[0]
     fingerprint = hashlib.sha256(json.dumps(
         [campaign, latest, recipients], sort_keys=True, default=str
     ).encode()).hexdigest()
@@ -643,7 +652,7 @@ def _lock_campaign(conn, campaign_id):
     row = conn.execute("SELECT * FROM broadcast_campaigns WHERE id=?", (campaign_id,)).fetchone()
     if not row or broadcast_campaign_finished(dict(row)):
         raise ValueError("Рассылка не найдена или уже завершена.")
-    if conn.execute("SELECT 1 FROM broadcast_runs WHERE campaign_id=? AND status='running'", (campaign_id,)).fetchone():
+    if conn.execute("SELECT 1 FROM broadcast_dispatch_runs WHERE campaign_id=? AND status='running'", (campaign_id,)).fetchone():
         raise ValueError("Рассылка уже выполняется.")
     return dict(row)
 
@@ -669,7 +678,7 @@ def start_broadcast_run(campaign_id: int, *, source: str, preview: str | None = 
             if not snapshot["pending"]:
                 raise ValueError("Сейчас нет получателей для отправки.")
         run_id = conn.execute(
-            "INSERT INTO broadcast_runs (campaign_id, source, audience, recipients) VALUES (?,?,?,?)",
+            "INSERT INTO broadcast_dispatch_runs (campaign_id, source, audience, recipients) VALUES (?,?,?,?)",
             (campaign_id, source, snapshot["audience"], snapshot["pending"]),
         ).lastrowid
         conn.execute("UPDATE broadcast_campaigns SET last_run_at=CURRENT_TIMESTAMP WHERE id=?", (campaign_id,))
@@ -680,8 +689,8 @@ def reserve_broadcast_delivery(run_id, uid):
     """При аварии после внешнего вызова неизвестный результат повторно не отправляем."""
     with sqlite3.connect(DB_FILE) as conn:
         claimed = conn.execute(
-            """INSERT OR IGNORE INTO broadcast_deliveries (run_id, user_id)
-               SELECT id, ? FROM broadcast_runs WHERE id=? AND status='running'""",
+            """INSERT OR IGNORE INTO broadcast_dispatch_deliveries (run_id, user_id)
+               SELECT id, ? FROM broadcast_dispatch_runs WHERE id=? AND status='running'""",
             (uid, run_id),
         )
         if not claimed.rowcount:
@@ -692,21 +701,21 @@ def record_broadcast_delivery(run_id, uid, *, telegram, email, cabinet):
     """NULL — не отправляли, 0 — ошибка, 1 — канал принял сообщение."""
     with sqlite3.connect(DB_FILE) as conn:
         updated = conn.execute(
-            """UPDATE broadcast_deliveries SET telegram=?, email=?, cabinet=?, finished_at=CURRENT_TIMESTAMP
+            """UPDATE broadcast_dispatch_deliveries SET telegram=?, email=?, cabinet=?, finished_at=CURRENT_TIMESTAMP
                WHERE run_id=? AND user_id=? AND finished_at IS NULL""",
             (telegram, email, cabinet, run_id, uid),
         )
         if not updated.rowcount:
             return
-        conn.execute("UPDATE broadcast_runs SET heartbeat_at=CURRENT_TIMESTAMP WHERE id=?", (run_id,))
+        conn.execute("UPDATE broadcast_dispatch_runs SET heartbeat_at=CURRENT_TIMESTAMP WHERE id=?", (run_id,))
         if telegram or email or cabinet:
             conn.execute(
-                "INSERT INTO broadcast_sends (campaign_id, user_id) SELECT campaign_id, ? FROM broadcast_runs WHERE id=?",
+                "INSERT INTO broadcast_sends (campaign_id, user_id) SELECT campaign_id, ? FROM broadcast_dispatch_runs WHERE id=?",
                 (uid, run_id),
             )
             conn.execute(
                 """UPDATE broadcast_campaigns SET send_count=COALESCE(send_count,0)+1
-                   WHERE id=(SELECT campaign_id FROM broadcast_runs WHERE id=?)""",
+                   WHERE id=(SELECT campaign_id FROM broadcast_dispatch_runs WHERE id=?)""",
                 (run_id,),
             )
 
@@ -714,7 +723,7 @@ def record_broadcast_delivery(run_id, uid, *, telegram, email, cabinet):
 def finish_broadcast_run(run_id, *, interrupted=False):
     with sqlite3.connect(DB_FILE) as conn:
         result = conn.execute(
-            "UPDATE broadcast_runs SET status=?, finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
+            "UPDATE broadcast_dispatch_runs SET status=?, finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
             ("interrupted" if interrupted else "completed", run_id),
         )
         if not result.rowcount:
@@ -724,7 +733,7 @@ def finish_broadcast_run(run_id, *, interrupted=False):
                  is_active=CASE WHEN ? OR schedule_mode='once' THEN 0 ELSE is_active END,
                  status=CASE WHEN ? THEN 'paused' WHEN schedule_mode='once' THEN 'completed'
                              WHEN status='draft' THEN 'paused' ELSE status END
-               WHERE id=(SELECT campaign_id FROM broadcast_runs WHERE id=?)""",
+               WHERE id=(SELECT campaign_id FROM broadcast_dispatch_runs WHERE id=?)""",
             (interrupted, interrupted, run_id),
         )
 
@@ -733,7 +742,7 @@ def recover_broadcast_runs():
     """После аварии останавливаем зависшие запуски, не возобновляя их автоматически."""
     with sqlite3.connect(DB_FILE) as conn:
         stale = conn.execute(
-            "SELECT id FROM broadcast_runs WHERE status='running' AND heartbeat_at < datetime('now','-1 hour')"
+            "SELECT id FROM broadcast_dispatch_runs WHERE status='running' AND heartbeat_at < datetime('now','-1 hour')"
         ).fetchall()
     for (run_id,) in stale:
         finish_broadcast_run(run_id, interrupted=True)
@@ -748,8 +757,8 @@ def get_broadcast_runs(campaign_id: int, limit=30, offset=0) -> list[dict]:
                       COALESCE(SUM(d.telegram),0) AS telegram, COUNT(d.telegram) AS telegram_attempts,
                       COALESCE(SUM(d.email),0) AS email, COUNT(d.email) AS email_attempts,
                       COALESCE(SUM(d.cabinet),0) AS cabinet, COUNT(d.cabinet) AS cabinet_attempts
-               FROM (SELECT * FROM broadcast_runs WHERE campaign_id=? ORDER BY id DESC LIMIT ? OFFSET ?) r
-               LEFT JOIN broadcast_deliveries d ON d.run_id=r.id
+               FROM (SELECT * FROM broadcast_dispatch_runs WHERE campaign_id=? ORDER BY id DESC LIMIT ? OFFSET ?) r
+               LEFT JOIN broadcast_dispatch_deliveries d ON d.run_id=r.id
                GROUP BY r.id ORDER BY r.id DESC""",
             (campaign_id, limit, offset),
         )]

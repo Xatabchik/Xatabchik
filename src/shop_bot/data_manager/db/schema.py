@@ -1746,10 +1746,12 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
     _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
-    # Старые broadcast_sends подтверждают только факт отправки, не канал и не запуск.
+    # Не меняем правила активных кампаний до проверки затронутых сегментов.
+    _ensure_table_column(cursor, "broadcast_campaigns", "dispatch_targeting_v2", "INTEGER DEFAULT 0")
+    # В старых установках уже есть broadcast_runs с другой схемой и своими ID.
     cursor.execute(
         """
-        CREATE TABLE IF NOT EXISTS broadcast_runs (
+        CREATE TABLE IF NOT EXISTS broadcast_dispatch_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             campaign_id INTEGER NOT NULL,
             source TEXT NOT NULL,
@@ -1762,14 +1764,14 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
         )
         """
     )
-    _ensure_index(cursor, "idx_broadcast_runs_campaign", "broadcast_runs", "campaign_id, id")
+    _ensure_index(cursor, "idx_broadcast_dispatch_runs_campaign", "broadcast_dispatch_runs", "campaign_id, id")
     cursor.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_broadcast_running "
-        "ON broadcast_runs(campaign_id) WHERE status='running'"
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_broadcast_dispatch_running "
+        "ON broadcast_dispatch_runs(campaign_id) WHERE status='running'"
     )
     cursor.execute(
         """
-        CREATE TABLE IF NOT EXISTS broadcast_deliveries (
+        CREATE TABLE IF NOT EXISTS broadcast_dispatch_deliveries (
             run_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL,
             telegram INTEGER,
