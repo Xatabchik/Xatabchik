@@ -354,7 +354,7 @@
 				{% endif %}
 			{% endwith %}
 
-				<main class="page-content">{% block content %}{% endblock %}</main>
+				<main class="page-content{% if request.endpoint == 'settings_page' %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
 			</div>
 		</div>
 

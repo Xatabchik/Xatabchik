@@ -4006,6 +4006,12 @@ body{
 	max-width: 1540px;
 	margin: 0 auto;
 }
+/* Settings and the host catalog share the topbar edges, including its 6px inset. */
+.page-content.is-settings{
+	max-width: none;
+	padding-inline: 6px;
+	box-sizing: border-box;
+}
 
 /* Cards / containers */
 .card,
