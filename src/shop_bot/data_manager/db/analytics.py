@@ -373,82 +373,66 @@ def get_top_buyers(limit: int = 10, days: int | None = None) -> list[dict]:
 
 
 def get_coupons_analytics() -> list[dict]:
-    """Аналитика купонов/промокодов (Этап 6.3) поверх существующих таблиц
-    promo_codes / promo_code_usages — без создания новой системы купонов."""
-    result: list[dict] = []
+    """Один заказ — одно применение. Не подбираем платёж по пользователю или дате."""
+    from math import ceil
+
     try:
         with sqlite3.connect(DB_FILE) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute("SELECT * FROM promo_codes ORDER BY created_at DESC")
-            codes = [dict(r) for r in cursor.fetchall()]
-
-            cursor.execute(
-                """
-                SELECT code, COUNT(*) AS uses, COALESCE(SUM(applied_amount), 0) AS discount_sum
-                FROM promo_code_usages
-                GROUP BY code
-                """
-            )
-            usage_map = {row["code"]: dict(row) for row in cursor.fetchall()}
-
-            # Выручка по купону: сопоставляем order_id использования с payment_id транзакции,
-            # при отсутствии совпадения по order_id пробуем найти по user_id+ближайшему времени.
-            cursor.execute(
-                f"""
-                SELECT payment_id, user_id, amount_rub, created_date
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                """
-            )
-            tx_by_payment_id = {}
-            tx_by_user: dict[int, list] = {}
-            for payment_id, user_id, amount_rub, created_date in cursor.fetchall() or []:
-                if payment_id:
-                    tx_by_payment_id[payment_id] = float(amount_rub or 0.0)
-                tx_by_user.setdefault(user_id, []).append(float(amount_rub or 0.0))
-
-            cursor.execute("SELECT code, order_id, user_id FROM promo_code_usages")
-            revenue_by_code: dict[str, float] = {}
-            for code, order_id, user_id in cursor.fetchall() or []:
-                amount = None
-                if order_id and order_id in tx_by_payment_id:
-                    amount = tx_by_payment_id[order_id]
-                elif user_id in tx_by_user and tx_by_user[user_id]:
-                    amount = tx_by_user[user_id][0]
-                if amount is not None:
-                    revenue_by_code[code] = revenue_by_code.get(code, 0.0) + amount
-
-            for c in codes:
-                code = c["code"]
-                usage = usage_map.get(code, {"uses": 0, "discount_sum": 0.0})
-                uses = int(usage.get("uses") or 0)
-                limit_total = c.get("usage_limit_total")
-                c["uses"] = uses
-                c["discount_sum"] = float(usage.get("discount_sum") or 0.0)
-                c["revenue"] = float(revenue_by_code.get(code, 0.0))
-                c["usage_conversion_pct"] = (uses / limit_total * 100.0) if limit_total else None
-                try:
-                    c["is_expired"] = bool(c.get("valid_until")) and str(c["valid_until"]) < _now_str()
-                except Exception:
-                    c["is_expired"] = False
-                c["days_left"] = None
-                if c.get("valid_until") and not c["is_expired"]:
-                    try:
-                        vu_raw = str(c["valid_until"])
-                        vu_dt = datetime.fromisoformat(vu_raw.replace(" ", "T")) if "T" not in vu_raw else datetime.fromisoformat(vu_raw)
-                        delta = vu_dt - datetime.now()
-                        c["days_left"] = max(0, delta.days + (1 if delta.seconds > 0 else 0))
-                    except Exception:
-                        c["days_left"] = None
+            # Older databases may have duplicate order IDs (the unique index
+            # could not be installed). Do not give the same payment to two codes.
+            rows = conn.execute(f"""
+                WITH usages AS (
+                    SELECT code, user_id, order_id, applied_amount,
+                           COUNT(*) OVER (PARTITION BY order_id) AS order_uses
+                    FROM promo_code_usages
+                ), totals AS (
+                    SELECT u.code, COUNT(*) AS uses, COUNT(DISTINCT u.user_id) AS unique_users,
+                           SUM(u.applied_amount) AS discount_sum, COUNT(t.payment_id) AS matched_orders,
+                           SUM(CASE WHEN {_income_sql('t')} THEN t.amount_rub ELSE 0 END) AS income
+                    FROM usages u LEFT JOIN transactions t
+                      ON u.order_uses = 1 AND trim(u.order_id) <> '' AND u.order_id = t.payment_id
+                      AND u.user_id = t.user_id AND {_ANALYTICS_SUCCESS_SQL}
+                    GROUP BY u.code
+                )
+                SELECT c.*, COALESCE(a.uses, 0) AS uses, COALESCE(a.unique_users, 0) AS unique_users,
+                       COALESCE(a.discount_sum, 0) AS discount_sum, COALESCE(a.matched_orders, 0) AS matched_orders,
+                       (SELECT COUNT(*) FROM promo_code_reservations r
+                        WHERE r.code = c.code AND r.status = 'reserved') AS reserved,
+                       CASE WHEN a.uses IS NULL THEN 0 WHEN a.matched_orders > 0 THEN a.income END AS revenue,
+                       datetime(c.valid_from, '+3 hours') AS from_msk, datetime(c.valid_until, '+3 hours') AS until_msk,
+                       julianday(c.valid_until) - julianday('now') AS remaining,
+                       julianday(c.valid_from) > julianday('now') AS scheduled
+                FROM promo_codes c LEFT JOIN totals a ON a.code = c.code
+                ORDER BY revenue DESC, c.created_at DESC, c.code
+            """)
+            result = [dict(row) for row in rows]
+            for c in result:
+                c["unmatched_uses"] = c["uses"] - c["matched_orders"]
+                limit_total = c["usage_limit_total"]
+                c["limit_used_pct"] = c["uses"] / limit_total * 100 if limit_total else None
+                # Checkout reserves a slot before redemption, so used_total
+                # can exceed the number of recorded discounts.
+                occupied = max(c["used_total"] or 0, c["uses"] + c["reserved"])
+                remaining = c["remaining"]
+                c["is_expired"] = remaining is not None and remaining < 0
+                c["days_left"] = None if remaining is None or remaining < 0 else ceil(remaining)
+                if c["is_expired"]:
+                    c["status"] = "expired"
+                elif limit_total and occupied >= limit_total:
+                    c["status"] = "exhausted"
+                elif not c["is_active"]:
+                    c["status"] = "disabled"
+                elif c["scheduled"]:
+                    c["status"] = "scheduled"
+                else:
+                    c["status"] = "active"
                 c["targeting_plans_label"] = _promo_plans_label(c.get("applicable_plan_ids"))
                 c["targeting_segment_label"] = _promo_segment_label(c.get("segment_type"), c.get("segment_value"))
-                result.append(c)
-
-            result.sort(key=lambda c: c["revenue"], reverse=True)
+            return result
     except sqlite3.Error as e:
         logging.error(f"Failed to get coupons analytics: {e}")
-    return result
+        return []
 
 
 def get_revenue_forecast() -> dict:

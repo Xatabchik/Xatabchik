@@ -1522,6 +1522,12 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def analytics_coupons_page():
         coupons = get_coupons_analytics()
+        status = request.args.get('status', '')
+        query = request.args.get('q', '').strip().casefold()
+        if status:
+            coupons = [c for c in coupons if c['status'] == status]
+        if query:
+            coupons = [c for c in coupons if query in c['code'].casefold() or query in (c['description'] or '').casefold()]
         plans = get_all_plans() or []
         common_data = get_common_template_data()
         return render_template('analytics/coupons.html', active_tab='coupons', coupons=coupons, plans=plans, **common_data)
@@ -1541,9 +1547,18 @@ def create_webhook_app(bot_controller_instance):
         segment_value_raw = (request.form.get('segment_value') or '').strip()
         plan_ids_raw = request.form.getlist('applicable_plan_ids')
 
+        def promo_time(raw):
+            # datetime-local is displayed in Moscow; the promo service expects naive UTC.
+            if not raw:
+                return None
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone(timedelta(hours=3)))
+            return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
         try:
-            valid_from = datetime.fromisoformat(valid_from_raw) if valid_from_raw else None
-            valid_until = datetime.fromisoformat(valid_until_raw) if valid_until_raw else None
+            valid_from = promo_time(valid_from_raw)
+            valid_until = promo_time(valid_until_raw)
             applicable_plan_ids = None
             if plan_ids_raw:
                 applicable_plan_ids = [int(x) for x in plan_ids_raw if str(x).strip()]
@@ -1565,17 +1580,17 @@ def create_webhook_app(bot_controller_instance):
                 segment_value=segment_value,
             )
         except ValueError as e:
-            flash(f'Не удалось создать купон: {e}', 'danger')
+            flash(f'Не удалось создать промокод: {e}', 'danger')
             return redirect(url_for('analytics_coupons_page'))
         except Exception:
             logger.warning('Ошибка создания промокода', exc_info=True)
-            flash('Не удалось создать купон: некорректные данные.', 'danger')
+            flash('Не удалось создать промокод: некорректные данные.', 'danger')
             return redirect(url_for('analytics_coupons_page'))
 
         if ok:
-            flash(f'Купон {code.strip().upper()} создан.', 'success')
+            flash(f'Промокод {code.strip().upper()} создан.', 'success')
         else:
-            flash('Не удалось создать купон: код уже существует или занят.', 'danger')
+            flash('Не удалось создать промокод: код уже существует или занят.', 'danger')
         return redirect(url_for('analytics_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/toggle', methods=['POST'])
@@ -1584,9 +1599,9 @@ def create_webhook_app(bot_controller_instance):
         make_active = (request.form.get('is_active') == '1')
         ok = rw_repo.update_promo_code_status(code, is_active=make_active)
         if ok:
-            flash(f'Купон {code.strip().upper()} {"активирован" if make_active else "деактивирован"}.', 'success')
+            flash(f'Промокод {code.strip().upper()} {"включён" if make_active else "выключен"}.', 'success')
         else:
-            flash('Не удалось изменить статус купона.', 'danger')
+            flash('Не удалось изменить статус промокода.', 'danger')
         return redirect(url_for('analytics_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/delete', methods=['POST'])
@@ -1594,9 +1609,9 @@ def create_webhook_app(bot_controller_instance):
     def analytics_coupons_delete_route(code):
         ok = rw_repo.delete_promo_code(code)
         if ok:
-            flash(f'Купон {code.strip().upper()} удалён.', 'success')
+            flash(f'Промокод {code.strip().upper()} удалён.', 'success')
         else:
-            flash('Не удалось удалить купон.', 'danger')
+            flash('Не удалось удалить промокод.', 'danger')
         return redirect(url_for('analytics_coupons_page'))
 
     @flask_app.route('/analytics/utm')
