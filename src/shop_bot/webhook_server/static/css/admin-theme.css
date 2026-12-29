@@ -1771,6 +1771,11 @@ a:not(.btn):not(.nav-link):not(.dropdown-item):not(.page-link):hover {
 }
 
 /* Contests admin panel */
+body[data-page="contests_page"] #toast-container {
+  top: auto !important;
+  bottom: 0;
+}
+
 body[data-page="contests_page"] .contest-list-cards,
 body[data-page="contests_page"] .contest-select-all-mobile {
   display: none;
@@ -1898,9 +1903,16 @@ body[data-page="contests_page"] .contest-list-card .btn {
     margin: 0;
   }
 
-  body[data-page="contests_page"] .contest-ticket-label {
+  body[data-page="contests_page"] .contest-ticket-check + .contest-ticket-label {
     grid-column: 2;
+  }
+
+  body[data-page="contests_page"] .contest-ticket-label {
     font-weight: 700;
+  }
+
+  body[data-page="contests_page"] .contest-ticket-label:first-child {
+    grid-column: 1 / -1;
   }
 
   body[data-page="contests_page"] .contest-ticket-user,

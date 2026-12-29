@@ -9,7 +9,7 @@
     </div>
     <div class="col-auto">
       <a class="btn btn-primary" href="{{ url_for('contests_page', new=1) }}">
-        <i class="ti ti-plus me-1"></i>Новый конкурс
+        <i class="ti ti-plus me-1"></i>{{ 'Новый конкурс' if contests_enabled else 'Новый черновик' }}
       </a>
     </div>
   </div>
@@ -27,10 +27,10 @@
           </span>
         </h2>
         {% if contests_enabled %}
-        <p class="text-secondary mb-0">При отключении раздел скроется, выдача билетов, розыгрыши и уведомления остановятся. Билеты и итоги сохранятся.</p>
+        <p class="mb-0">Отключение скроет раздел и остановит выдачу билетов, розыгрыши и уведомления. Билеты и итоги сохранятся.</p>
         {% else %}
-        <p class="mb-1">В боте, на сайте и в Mini App конкурсы недоступны. Билеты можно посмотреть и выгрузить.</p>
-        <p class="text-secondary mb-0">Даты не сдвигаются. После включения возобновятся расписание и отправка ожидающих уведомлений. За оплаты на паузе билеты не начисляются.</p>
+        <p class="mb-1">Раздел скрыт от пользователей. За оплаты на паузе билеты не начисляются.</p>
+        <p class="mb-0">После включения продолжатся розыгрыши и отправка отложенных уведомлений. Даты не сдвигаются.</p>
         {% if due_draw %}
         <div class="alert alert-warning mt-2 mb-0 d-block">
           Срок розыгрыша «{{ due_draw.title }}» уже наступил: {{ display_time(due_draw.draw_at) }} МСК.
@@ -52,13 +52,13 @@
     <form method="post" action="{{ url_for('contests_visibility', **contest_context) }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3 border-top mt-3 pt-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div>
-        <label class="form-check mb-1">
-          <input class="form-check-input" type="checkbox" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
+        <label class="form-check form-switch py-2 mb-0">
+          <input class="form-check-input" type="checkbox" role="switch" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
           <span class="form-check-label">Скрыть кнопки и страницы конкурса</span>
         </label>
-        <div class="text-secondary small">
+        <div>
           {% if contests_enabled %}Скрытие не останавливает начисление билетов, розыгрыши и уведомления.
-          {% else %}Раздел скрыт принудительно. Этот выбор применится после включения конкурсов.{% endif %}
+          {% else %}Настройка показа применится после включения.{% endif %}
         </div>
       </div>
       <button class="btn btn-outline-secondary" type="submit">Сохранить показ</button>
@@ -135,7 +135,7 @@
 {% if creating or not items %}
 <section class="card mb-3">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h2 class="card-title mb-0">Новый конкурс</h2>
+    <h2 class="card-title mb-0">{{ 'Новый конкурс' if contests_enabled else 'Новый черновик' }}</h2>
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('contests_page') }}">К списку</a>
   </div>
   <div class="card-body">
