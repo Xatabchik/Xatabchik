@@ -14,6 +14,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
+from shop_bot import contests
 from shop_bot.bot import keyboards
 from shop_bot.data_manager import database
 
@@ -200,6 +201,9 @@ def register_phone(router) -> None:
 
     @router.callback_query(F.data == "contest:phone")
     async def contest_phone(callback, state: FSMContext):
+        if await asyncio.to_thread(contests.ui_hidden):
+            await callback.answer("Конкурсы сейчас недоступны.")
+            return
         await callback.answer()
         if callback.message is None:
             return
@@ -246,6 +250,8 @@ def register_phone(router) -> None:
             "Ввод телефона отменён.",
             reply_markup=keyboards.main_reply_keyboard,
         )
+        if callback.data == "phone_cancel_contest" and await asyncio.to_thread(contests.ui_hidden):
+            return
         if await asyncio.to_thread(phone_is_required, callback.from_user.id):
             await prompt_phone_request(callback.message, callback.from_user.id)
 
@@ -277,7 +283,19 @@ def register_phone(router) -> None:
         await _save_phone_message(message, state, text)
 
 
+async def _cancel_hidden_contest_phone(message, state: FSMContext) -> bool:
+    if state is None or (await state.get_data()).get("phone_back") != "contest":
+        return False
+    if not await asyncio.to_thread(contests.ui_hidden):
+        return False
+    await state.clear()
+    await restore_main_keyboard(message, message.from_user.id)
+    return True
+
+
 async def _save_contact(message, state: FSMContext):
+    if await _cancel_hidden_contest_phone(message, state):
+        return
     if not phone_request_enabled():
         await restore_main_keyboard(message, message.from_user.id)
         return
@@ -298,6 +316,8 @@ async def _save_contact(message, state: FSMContext):
 
 
 async def _save_phone_message(message, state: FSMContext, raw):
+    if await _cancel_hidden_contest_phone(message, state):
+        return
     if not phone_request_enabled():
         if state is not None:
             await state.clear()

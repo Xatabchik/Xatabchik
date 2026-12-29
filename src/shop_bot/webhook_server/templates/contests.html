@@ -17,14 +17,49 @@
 
 <section class="card mb-3">
   <div class="card-body py-3">
-    <form method="post" action="{{ url_for('contests_visibility') }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <form method="post" action="{{ url_for('contests_switch', **contest_context) }}" class="row align-items-center g-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="enabled" value="{{ '0' if contests_enabled else '1' }}">
+      <div class="col-12 col-md">
+        <h2 class="card-title mb-1">Работа конкурсов
+          <span class="badge {{ 'bg-green-lt' if contests_enabled else 'bg-secondary-lt' }}">
+            {{ 'Включены' if contests_enabled else 'Отключены' }}
+          </span>
+        </h2>
+        {% if contests_enabled %}
+        <p class="text-secondary mb-0">При отключении раздел скроется, выдача билетов, розыгрыши и уведомления остановятся. Билеты и итоги сохранятся.</p>
+        {% else %}
+        <p class="mb-1">В боте, на сайте и в Mini App конкурсы недоступны. Билеты можно посмотреть и выгрузить.</p>
+        <p class="text-secondary mb-0">Даты не сдвигаются. После включения возобновятся расписание и отправка ожидающих уведомлений. За оплаты на паузе билеты не начисляются.</p>
+        {% if due_draw %}
+        <div class="alert alert-warning mt-2 mb-0 d-block">
+          Срок розыгрыша «{{ due_draw.title }}» уже наступил: {{ display_time(due_draw.draw_at) }} МСК.
+          <a href="{{ url_for('contests_page', id=due_draw.id, tab='settings') }}">Проверить даты</a>
+          <label class="form-check mt-2 mb-0">
+            <input class="form-check-input" type="checkbox" name="confirm_draw" value="{{ due_draw.id }}:{{ due_draw.draw_at }}" required>
+            <span class="form-check-label">Подтверждаю розыгрыш сразу после включения</span>
+          </label>
+        </div>
+        {% endif %}
+        {% endif %}
+      </div>
+      <div class="col-12 col-md-auto">
+        <button class="btn {{ 'btn-outline-danger' if contests_enabled else 'btn-primary' }} w-100" type="submit">
+          {{ 'Отключить конкурсы' if contests_enabled else 'Включить конкурсы' }}
+        </button>
+      </div>
+    </form>
+    <form method="post" action="{{ url_for('contests_visibility', **contest_context) }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3 border-top mt-3 pt-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div>
         <label class="form-check mb-1">
           <input class="form-check-input" type="checkbox" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
           <span class="form-check-label">Скрыть кнопки и страницы конкурса</span>
         </label>
-        <div class="text-secondary small">Когда конкурс не намечается, кабинет и бот прячут раздел. Эта страница остаётся.</div>
+        <div class="text-secondary small">
+          {% if contests_enabled %}Скрытие не останавливает начисление билетов, розыгрыши и уведомления.
+          {% else %}Раздел скрыт принудительно. Этот выбор применится после включения конкурсов.{% endif %}
+        </div>
       </div>
       <button class="btn btn-outline-secondary" type="submit">Сохранить показ</button>
     </form>
@@ -186,6 +221,8 @@
     {% else %}
     <p class="mb-0">Действительных билетов не было.</p>
     {% endif %}
+    {% elif not contests_enabled %}
+    <p class="mb-0 text-secondary">Конкурсы отключены. Автоматический розыгрыш приостановлен.</p>
     {% else %}
     <p class="mb-0 text-secondary">Розыгрыш ещё не прошёл. Победители появятся здесь после {{ display_time(selected.draw_at) }} МСК.</p>
     {% endif %}
@@ -211,6 +248,7 @@
       <a class="btn btn-outline-secondary btn-sm contest-export-link"
          href="{{ url_for('contests_tickets_xlsx', id=selected.id, tickets_q=ticket_table.query, tickets_status=ticket_table.status) }}">Выгрузить в Excel</a>
     </form>
+    {% if contests_enabled %}
     <div class="contest-bulk-all mb-3">
       <form method="post" action="{{ url_for('contests_tickets') }}" class="contest-bulk-status" data-confirm="Изменить статус ВСЕХ билетов этого конкурса? Выбор на странице не учитывается.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -276,27 +314,28 @@
         <input type="checkbox" class="form-check-input tickets-select-all" title="Выбрать все на странице" aria-label="Выбрать все на странице">
         <span>Выбрать все на странице</span>
       </label>
+      {% endif %}
       <div class="table-responsive">
         <table class="table table-vcenter table-hover card-table contest-tickets-table">
           <thead>
             <tr>
-              <th class="w-1">
+              {% if contests_enabled %}<th class="w-1">
                 <input type="checkbox" class="form-check-input tickets-select-all" id="tickets-select-all" title="Выбрать все на странице" aria-label="Выбрать все на странице">
-              </th>
+              </th>{% endif %}
               <th>Билет</th>
               <th>Пользователь</th>
               <th>Телефон</th>
               <th>Откуда</th>
               <th>Статус</th>
-              <th></th>
+              {% if contests_enabled %}<th></th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for ticket in ticket_table.tickets %}
             <tr>
-              <td class="w-1 contest-ticket-check">
+              {% if contests_enabled %}<td class="w-1 contest-ticket-check">
                 <input type="checkbox" class="form-check-input ticket-select-cb" name="ticket_ids" value="{{ ticket.id }}" aria-label="Выбрать билет #{{ ticket.label }}">
-              </td>
+              </td>{% endif %}
               <td class="contest-ticket-label">#{{ ticket.label }}</td>
               <td class="contest-ticket-user">
                 {{ ticket.user_id }}
@@ -305,23 +344,26 @@
               <td class="contest-ticket-phone" data-label="Телефон">{{ ticket.phone or 'Не указан' }}</td>
               <td class="contest-ticket-reason" data-label="Откуда">{{ ticket.reason }}</td>
               <td class="contest-ticket-status">
+                {% if contests_enabled %}
                 <select class="form-select form-select-sm" form="ticket-status-{{ ticket.id }}" name="status" aria-label="Статус билета #{{ ticket.label }}">
                   {% for value, label in ticket_statuses.items() %}
                   <option value="{{ value }}"{% if ticket.status == value %} selected{% endif %}>{{ label }}</option>
                   {% endfor %}
                 </select>
+                {% else %}{{ ticket_statuses.get(ticket.status, '—') }}{% endif %}
               </td>
-              <td class="contest-ticket-actions text-nowrap">
+              {% if contests_enabled %}<td class="contest-ticket-actions text-nowrap">
                 <button class="btn btn-outline-secondary btn-sm" type="submit" form="ticket-status-{{ ticket.id }}">Сохранить</button>
                 <button class="btn btn-outline-danger btn-sm" type="submit" form="ticket-delete-{{ ticket.id }}">Удалить</button>
-              </td>
+              </td>{% endif %}
             </tr>
             {% else %}
-            <tr class="contest-ticket-empty"><td colspan="7" class="text-secondary">Билетов по этому фильтру нет.</td></tr>
+            <tr class="contest-ticket-empty"><td colspan="{{ 7 if contests_enabled else 5 }}" class="text-secondary">Билетов по этому фильтру нет.</td></tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
+    {% if contests_enabled %}
     </form>
 
     {% for ticket in ticket_table.tickets %}
@@ -346,6 +388,7 @@
       <input type="hidden" name="tickets_status" value="{{ ticket_table.status }}">
     </form>
     {% endfor %}
+    {% endif %}
 
     {% if ticket_table.total %}
     <div class="contest-ticket-pager mt-3">
@@ -436,9 +479,11 @@
 {% endif %}
 {% endif %}
 
+{% if contests_enabled and not contest_ui_hidden %}
 <p class="text-secondary small mb-0">
   Кнопка конкурса в боте: действие «Callback», значение <code>contest</code>.
   <a href="{{ url_for('button_constructor_page') }}">Конструктор кнопок</a>.
   Экран также открывается командой <code>/contest</code>.
 </p>
+{% endif %}
 {% endblock %}

@@ -69,6 +69,25 @@ def test_site_contest_requires_session_and_is_shown_in_mini_app(temp_db):
     assert mini.get("/api/site/contest").status_code == 200
 
 
+def test_global_pause_hides_both_cabinets_without_changing_saved_visibility(temp_db):
+    from shop_bot.webapp.handlers import app as mini_app
+
+    insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
+    _open_contest()
+    temp_db.update_setting("webapp_enabled", "true")
+    contests.set_module_enabled(False)
+    assert not contests.buttons_hidden()
+    for client, url in ((_site(), "/cabinet"), (TestClient(mini_app), "/")):
+        _login(client, OWNER)
+        page = client.get(url)
+        assert page.status_code == 200
+        assert 'id="contest-page"' not in page.text
+        assert 'data-site-hash="contest"' not in page.text
+        assert client.get("/api/site/contest").json() == {"ok": True, "contest": None, "hidden": True}
+    contests.set_module_enabled(True)
+    assert client.get("/api/site/contest").json()["contest"]["title"]
+
+
 def test_site_contest_returns_own_tickets_and_hides_other_users(temp_db):
     insert_user(temp_db.DB_FILE, telegram_id=OWNER, username="contest-owner")
     insert_user(temp_db.DB_FILE, telegram_id=OTHER, username="contest-other")

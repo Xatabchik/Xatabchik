@@ -87,10 +87,14 @@
   </script>
   <div class="col-12">
     <label class="form-check">
-      <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if form_selected and form_selected.enabled %} checked{% endif %}>
-      <span class="form-check-label">Включить конкурс</span>
+      <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if form_selected and form_selected.enabled %} checked{% elif not contests_enabled %} disabled{% endif %}>
+      <span class="form-check-label">Включить этот конкурс по расписанию</span>
     </label>
-    <p class="text-secondary mb-0">Выключение ставит начисления и розыгрыш на паузу. Старые оплаты не обрабатываются, уведомления о билетах не отправляются.</p>
+    <p class="text-secondary mb-0">
+      {% if contests_enabled %}Эта настройка управляет начислением билетов и розыгрышем только для этого конкурса.
+      {% elif form_selected and form_selected.enabled %}Расписание сохранено, но не действует до включения конкурсов. Чтобы конкурс не возобновился, снимите отметку и сохраните.
+      {% else %}Пока конкурсы отключены, можно сохранить черновик. Для запуска сначала включите конкурсы вверху страницы.{% endif %}
+    </p>
   </div>
   <div class="col-12"><button class="btn btn-primary" type="submit">Сохранить конкурс</button></div>
 </form>

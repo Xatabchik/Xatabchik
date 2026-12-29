@@ -589,7 +589,8 @@ def initialize_db():
                 "auto_renew_globally_enabled": "false",
                 "auto_renew_hours_before": "24",
 
-                # Hide contest buttons and pages until an admin turns them back on.
+                # Preserve existing schedules and the separate visibility preference.
+                "contests_enabled": "true",
                 "contest_ui_hidden": "false",
             }
             run_migration()

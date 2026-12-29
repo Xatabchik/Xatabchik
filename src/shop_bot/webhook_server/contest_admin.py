@@ -1,7 +1,9 @@
 import io
+import sqlite3
+import time
 from datetime import datetime
 
-from flask import abort, flash, redirect, render_template, request, send_file, url_for
+from flask import abort, current_app, flash, redirect, render_template, request, send_file, url_for
 
 from shop_bot import contests
 from shop_bot.bot.contest_ui import MSK
@@ -34,6 +36,11 @@ def _page_tab(selected, creating):
 
 
 def register_contest_admin(app, login_required, common_data):
+    def _page_context():
+        return {key: request.args[key] for key in (
+            "id", "tab", "new", "tickets_page", "tickets_q", "tickets_status"
+        ) if key in request.args}
+
     @app.get("/contests")
     @login_required
     def contests_page():
@@ -53,10 +60,14 @@ def register_contest_admin(app, login_required, common_data):
                 query=request.args.get("tickets_q", ""),
                 status=request.args.get("tickets_status", ""),
             )
+        running = contests.module_enabled()
+        now = int(time.time())
         phases = {
-            item["id"]: contests.contest_phase(item)
+            item["id"]: contests.contest_phase(item, now, running=running)
             for item in items
         }
+        due = next((item for item in items if item["enabled"] and not item["drawn_at"]
+                    and item["draw_at"] <= now), None)
         response = app.make_response(
             render_template(
                 "contests.html",
@@ -75,7 +86,10 @@ def register_contest_admin(app, login_required, common_data):
                 selected_phase=phases.get(selected["id"]) if selected else None,
                 tab=tab,
                 creating=creating,
-                contest_ui_hidden=contests.ui_hidden(),
+                contests_enabled=running,
+                contest_ui_hidden=contests.buttons_hidden(),
+                due_draw=due,
+                contest_context=_page_context(),
                 ticket_rules=contests.ticket_rule_form(selected or None),
                 **common_data(),
             )
@@ -128,15 +142,42 @@ def register_contest_admin(app, login_required, common_data):
         )
         return redirect(target, 303)
 
+    def _return_to_contests():
+        return redirect(url_for("contests_page", **_page_context()), 303)
+
+    @app.post("/contests/switch")
+    @login_required
+    def contests_switch():
+        value = request.form.get("enabled")
+        if value not in {"0", "1"}:
+            abort(400)
+        try:
+            contests.set_module_enabled(value == "1", confirm_draw=request.form.get("confirm_draw"))
+        except ValueError as exc:
+            flash(str(exc), "warning")
+        except sqlite3.Error:
+            current_app.logger.exception("Cannot change the contest switch")
+            flash("Не удалось изменить работу конкурсов. Повторите попытку.", "danger")
+        else:
+            flash("Конкурсы включены." if value == "1" else "Конкурсы отключены.", "success")
+        return _return_to_contests()
+
     @app.post("/contests/visibility")
     @login_required
     def contests_visibility():
-        contests.set_ui_hidden(request.form.get("hidden") == "1")
-        if contests.ui_hidden():
-            flash("Кнопки и страницы конкурса скрыты в кабинете и боте.", "success")
+        try:
+            contests.set_ui_hidden(request.form.get("hidden") == "1")
+        except sqlite3.Error:
+            current_app.logger.exception("Cannot change the contest visibility")
+            flash("Не удалось сохранить настройку показа.", "danger")
         else:
-            flash("Кнопки и страницы конкурса снова видны в кабинете и боте.", "success")
-        return redirect(url_for("contests_page"), 303)
+            if not contests.module_enabled():
+                flash("Показ сохранён. Пока конкурсы отключены, раздел скрыт.", "success")
+            elif contests.buttons_hidden():
+                flash("Кнопки и страницы конкурса скрыты в кабинете и боте.", "success")
+            else:
+                flash("Кнопки и страницы конкурса снова видны в кабинете и боте.", "success")
+        return _return_to_contests()
 
     def _tickets_redirect(contest_id):
         return redirect(

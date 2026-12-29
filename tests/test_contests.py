@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import pytest
+
 from shop_bot import contests
 
 
@@ -105,7 +107,77 @@ def test_admin_can_hide_contest_buttons_and_pages(temp_db):
         assert "contest" in shown_callbacks
 
 
-def test_mini_app_purchase_awards_ticket_after_key_is_saved(temp_db, monkeypatch):
+def test_admin_pause_and_confirm_overdue_draw(temp_db):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    assert temp_db.get_setting("contests_enabled") == "true"
+    now = int(time.time())
+    data = {**contests.DEFAULTS, "starts_at": now - 300, "ends_at": now - 180, "draw_at": now - 60}
+    cid = contests.save(None, data, True, now=now - 300)
+    temp_db.register_user_if_not_exists(89001, "participant", None)
+    assert contests.award("paid", 89001, "new", 100, subscription_days=30, now=now - 240) == 1
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        page = client.get("/contests")
+        token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        url = f"/contests/switch?id={cid}&tab=tickets&tickets_q=participant"
+        assert client.post(url, data={"enabled": "0"}).status_code == 400
+        assert client.post(url, data={"csrf_token": token}).status_code == 400
+        response = client.post(url, data={"enabled": "0", "csrf_token": token})
+        assert response.status_code == 303
+        assert response.location == url.replace("/switch", "")
+        temp_db.initialize_db()
+        assert not contests.module_enabled()
+        page = client.get(response.location).get_data(as_text=True)
+        assert "Общая пауза" in page and "Подтверждаю розыгрыш" in page
+        assert "Статус ВСЕМ" not in page and "Удалить ВСЕ</button>" not in page
+        assert "participant" in page and "Участвует" in page
+        assert client.get(f"/contests/tickets.xlsx?id={cid}").status_code == 200
+        client.post("/contests/visibility", data={"hidden": "1", "csrf_token": token})
+        for old in ("", f"{cid}:{now - 61}"):
+            client.post(url, data={"enabled": "1", "csrf_token": token, "confirm_draw": old})
+            assert not contests.module_enabled()
+        client.post(url, data={"enabled": "1", "csrf_token": token, "confirm_draw": f"{cid}:{now - 60}"})
+        assert contests.module_enabled() and contests.ui_hidden()
+        assert contests.draw_due() == cid
+        assert contests.draw_due() is None
+        contests.set_module_enabled(False)
+        assert "Разыгран" in client.get(f"/contests?id={cid}&tab=results").get_data(as_text=True)
+        assert len(contests.admin_state(cid)[3]) == 1
+
+
+def test_old_contest_phone_buttons_and_pending_contact_are_disabled(temp_db):
+    from aiogram import Router
+    from shop_bot.bot import phone_ui
+    from shop_bot.bot.contest_ui import contest_screen_for
+
+    temp_db.register_user_if_not_exists(89002, "visitor", None)
+    contests.set_module_enabled(False)
+    text, _ = asyncio.run(contest_screen_for(89002))
+    assert "Сейчас конкурсов нет" in text
+    router = Router()
+    phone_ui.register_phone(router)
+    handler = next(h.callback for h in router.callback_query.handlers if h.callback.__name__ == "contest_phone")
+    callback = SimpleNamespace(answer=AsyncMock())
+    state = AsyncMock()
+    state.get_data.return_value = {"phone_back": "contest"}
+    asyncio.run(handler(callback, state))
+    callback.answer.assert_awaited_once_with("Конкурсы сейчас недоступны.")
+    state.set_state.assert_not_awaited()
+    message = SimpleNamespace(from_user=SimpleNamespace(id=89002), answer=AsyncMock())
+    asyncio.run(phone_ui._save_contact(message, state))
+    state.clear.assert_awaited_once()
+    assert temp_db.get_user_phone(89002) == ""
+    state.get_data.return_value = {"phone_back": "show_profile"}
+    asyncio.run(phone_ui._save_phone_message(message, state, "89001112233"))
+    assert temp_db.get_user_phone(89002) == "+79001112233"
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_mini_app_purchase_awards_ticket_after_key_is_saved(temp_db, monkeypatch, running):
     from test_fulfillment_unreachable_chat import (
         _buy_with_balance,
         _fake_bot_class,
@@ -123,6 +195,7 @@ def test_mini_app_purchase_awards_ticket_after_key_is_saved(temp_db, monkeypatch
         },
         True,
     )
+    contests.set_module_enabled(running)
     _fake_bot_class(monkeypatch, send_raises=False)
     _stub_panel(monkeypatch, email_marker="raffle")
     response = _buy_with_balance(
@@ -130,7 +203,8 @@ def test_mini_app_purchase_awards_ticket_after_key_is_saved(temp_db, monkeypatch
     )
     assert response.json().get("paid") is True
     assert len(temp_db.get_user_keys(4343)) == 1
-    assert contests.public_state(4343)[4] == [1]
+    assert contests.admin_state()[2][0] == int(running)
+    assert contests.public_state(4343)[4] == ([1] if running else [])
 
 
 class ContestTest(unittest.TestCase):
@@ -148,6 +222,7 @@ class ContestTest(unittest.TestCase):
         self.addCleanup(mock.stop)
         with closing(sqlite3.connect(path)) as conn:
             conn.executescript("""
+                CREATE TABLE bot_settings(key TEXT PRIMARY KEY, value TEXT);
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,referred_by INTEGER);
                 INSERT INTO users VALUES (1,NULL),(2,1),(3,4),(4,NULL),(5,5),(6,1);
             """)
@@ -159,6 +234,58 @@ class ContestTest(unittest.TestCase):
             "winner_count": 5,
         }
         self.id = contests.save(None, self.data, True, now=900)
+
+    def test_global_pause_is_independent_of_visibility_and_individual_schedule(self):
+        self.assertTrue(contests.module_enabled())  # legacy DB without setting
+        contests.set_ui_hidden(True)
+        self.assertEqual(self.award("before", 2, "new", 189, now=1100), 3)
+        contests.set_module_enabled(False)
+        contests.set_ui_hidden(False)
+        self.assertTrue(contests.ui_hidden())
+        self.assertFalse(contests.buttons_hidden())
+        for action in ("new", "extend", "gift"):
+            self.assertEqual(self.award(action, 2, action, 189, now=1200), 0)
+        self.assertEqual(contests.public_state(2), (None, 0, 0, 1, [], []))
+        self.assertIsNone(contests.draw_due(now=2200))
+        with contests._db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM raffle_events").fetchone()[0], 1)
+        _, original, counts, winners = contests.admin_state(self.id)
+        self.assertTrue(original["enabled"])
+        self.assertEqual(tuple(counts), (3, 2))
+        self.assertFalse(winners)
+        with self.assertRaises(ValueError):
+            contests.save(None, self.data, True, now=1300)
+        draft = contests.save(None, self.data, False, now=1300)
+        with self.assertRaises(ValueError):
+            contests.save(draft, self.data, True, now=1300)
+        with self.assertRaises(ValueError):
+            contests.set_ticket_statuses(self.id, [], "won", all_tickets=True)
+        with self.assertRaises(ValueError):
+            contests.delete_tickets(self.id, [], all_tickets=True)
+        contests.save(self.id, {**self.data, "draw_at": 2500}, True, now=2200)
+        with patch.object(contests.time, "time", return_value=2200):
+            contests.set_module_enabled(True)
+        self.assertFalse(contests.ui_hidden())
+        self.assertEqual(contests.public_state(2)[1], 1)
+        self.assertIsNone(contests.draw_due(now=2200))
+        self.assertEqual(contests.draw_due(now=2500), self.id)
+
+    def test_pause_between_read_and_write_prevents_award_and_draw(self):
+        original_db = contests._db
+
+        def pause_before_lock(write=False):
+            if write:
+                with original_db(write=True) as conn:
+                    conn.execute("INSERT OR REPLACE INTO bot_settings VALUES ('contests_enabled', 'false')")
+            return original_db(write=write)
+
+        with patch.object(contests, "_db", pause_before_lock):
+            self.assertEqual(self.award("late", 2, "new", 10, now=1100), 0)
+        with patch.object(contests.time, "time", return_value=1200):
+            contests.set_module_enabled(True)
+        with patch.object(contests, "_db", pause_before_lock):
+            self.assertIsNone(contests.draw_due(now=2200))
+        self.assertIsNone(contests.admin_state()[1]["drawn_at"])
 
     def test_paid_events_and_referral_attribution(self):
         self.assertEqual(self.award("old", 2, "new", 189, now=999), 0)
@@ -227,6 +354,10 @@ class ContestTest(unittest.TestCase):
             get_status=lambda: {"is_running": True}, get_bot_instance=lambda: bot
         )
         with patch.object(contests.database, "get_setting", return_value="123456"):
+            contests.set_module_enabled(False)
+            asyncio.run(contests.send_draw_notice(controller))
+            bot.send_message.assert_not_awaited()
+            contests.set_module_enabled(True)
             asyncio.run(contests.send_draw_notice(controller))
             asyncio.run(contests.send_draw_notice(controller))
         bot.send_message.assert_awaited_once()
@@ -614,10 +745,19 @@ def test_winner_notice_reaches_bot_and_email(temp_db, monkeypatch):
     monkeypatch.setattr(
         "shop_bot.modules.email_sender.send_plain_email", fake_email
     )
-    bot = SimpleNamespace(send_message=AsyncMock())
+    bot = SimpleNamespace(send_message=AsyncMock(side_effect=lambda *a, **kw: contests.set_module_enabled(False)))
     controller = SimpleNamespace(
         get_status=lambda: {"is_running": True}, get_bot_instance=lambda: bot
     )
+    contests.set_module_enabled(False)
+    asyncio.run(contests.send_winner_notices(controller))
+    bot.send_message.assert_not_awaited()
+    assert not sent
+    contests.set_module_enabled(True)
+    asyncio.run(contests.send_winner_notices(controller))
+    bot.send_message.assert_awaited_once()
+    assert not sent  # switched off while the Telegram delivery was in flight
+    contests.set_module_enabled(True)
     asyncio.run(contests.send_winner_notices(controller))
     asyncio.run(contests.send_winner_notices(controller))
     bot.send_message.assert_awaited_once()

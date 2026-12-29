@@ -498,6 +498,16 @@
             }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error('contest');
+            // The admin may have disabled contests after this cabinet was opened.
+            if (data.hidden) {
+                contestPayload = null;
+                body.replaceChildren();
+                document.body.classList.add('contest-ui-hidden');
+                document.querySelectorAll('[data-site-hash="contest"]').forEach(el => el.remove());
+                if (hashName() === 'contest') go('');
+                return;
+            }
+            if (document.body.classList.contains('contest-ui-hidden')) return;
             contestPayload = data;
             renderContest(data);
         } catch (error) {

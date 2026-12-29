@@ -6,7 +6,7 @@ import math
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from html import escape
 
 from shop_bot.data_manager import database
@@ -24,6 +24,7 @@ DEFAULTS = {
 }
 TEXT_LIMITS = {"title": 70, "description": 270, "prizes": 330, "help_text": 340}
 MONTHLY_TICKET_DAYS = 30
+ENABLED_SETTING = "contests_enabled"
 UI_HIDDEN_SETTING = "contest_ui_hidden"
 TICKET_STATUSES = {
     "participating": "Участвует",
@@ -38,18 +39,39 @@ TICKET_REASONS = {
 TICKETS_PAGE_SIZE = 10
 
 
-def ui_hidden() -> bool:
+def module_enabled(conn=None) -> bool:
+    """Read the switch in the caller's transaction, including after acquiring the write lock."""
+    if conn is None:
+        try:
+            with closing(sqlite3.connect(database.DB_FILE, timeout=5)) as db:
+                return module_enabled(db)
+        except sqlite3.Error:
+            logger.exception("Cannot read the contest switch; skipping contest operations")
+            return False
+    row = conn.execute("SELECT value FROM bot_settings WHERE key=?", (ENABLED_SETTING,)).fetchone()
+    # Existing installations have no switch until the next settings initialization.
+    return row is None or str(row[0]).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def buttons_hidden() -> bool:
+    """Saved display preference, independent of whether contests are running."""
     value = str(database.get_setting(UI_HIDDEN_SETTING) or "").strip().lower()
     return value in {"1", "true", "yes", "on"}
 
 
+def ui_hidden() -> bool:
+    return not module_enabled() or buttons_hidden()
+
+
 def set_ui_hidden(hidden: bool) -> None:
-    database.update_setting(UI_HIDDEN_SETTING, "true" if hidden else "false")
+    database.update_settings_block({UI_HIDDEN_SETTING: "true" if hidden else "false"})
 
 
 def is_contest_callback(value) -> bool:
     text = str(value or "")
     return text == "contest" or text.startswith("contest:")
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS raffle_contests (
     id INTEGER PRIMARY KEY,
@@ -133,6 +155,23 @@ def _db(write=False):
         conn.close()
 
 
+def set_module_enabled(enabled: bool, *, confirm_draw=None):
+    """Pause without changing individual schedules or consuming queued notices."""
+    with _db(write=True) as conn:
+        if enabled and not module_enabled(conn):
+            due = conn.execute(
+                """SELECT id, draw_at FROM raffle_contests
+                   WHERE enabled=1 AND drawn_at IS NULL AND draw_at<=?""",
+                (int(time.time()),),
+            ).fetchone()
+            if due and confirm_draw != f"{due['id']}:{due['draw_at']}":
+                raise ValueError("Срок розыгрыша уже наступил. Подтвердите розыгрыш или измените дату.")
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_settings(key, value) VALUES (?, ?)",
+            (ENABLED_SETTING, "true" if enabled else "false"),
+        )
+
+
 def save(contest_id, data, enabled, *, now=None, ticket_rules=None):
     now = int(time.time()) if now is None else now
     fields = (*DEFAULTS, "starts_at", "ends_at", "draw_at")
@@ -185,6 +224,8 @@ def save(contest_id, data, enabled, *, now=None, ticket_rules=None):
                     raise ValueError(
                         "Нельзя завершить приём билетов раньше уже состоявшегося начисления."
                     )
+        if enabled and not (current and current["enabled"]) and not module_enabled(conn):
+            raise ValueError("Сначала включите конкурсы в общем разделе или сохраните черновик.")
         if (
             enabled
             and values["ends_at"] <= now
@@ -255,9 +296,11 @@ def award(
                AND starts_at<=? AND ends_at>?"""
     # Off by default: don't take the database write lock for ordinary payments.
     with _db() as conn:
-        if not conn.execute(query, (now, now)).fetchone():
+        if not module_enabled(conn) or not conn.execute(query, (now, now)).fetchone():
             return 0
     with _db(write=True) as conn:
+        if not module_enabled(conn):
+            return 0
         contest = conn.execute(query, (now, now)).fetchone()
         if not contest:
             return 0
@@ -329,9 +372,11 @@ def draw_due(*, now=None):
     now = int(time.time()) if now is None else now
     due = "SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL AND draw_at<=?"
     with _db() as conn:
-        if not conn.execute(due, (now,)).fetchone():
+        if not module_enabled(conn) or not conn.execute(due, (now,)).fetchone():
             return None
     with _db(write=True) as conn:
+        if not module_enabled(conn):
+            return None
         contest = conn.execute(due, (now,)).fetchone()
         if not contest:
             return None
@@ -401,6 +446,8 @@ def _claim_draw_notice(now):
         ).fetchone():
             return None
     with _db(write=True) as conn:
+        if not module_enabled(conn):
+            return None
         entry = conn.execute(
             """SELECT n.contest_id, c.title, c.winner_count FROM raffle_draw_notices n
                JOIN raffle_contests c ON c.id=n.contest_id WHERE n.sent_at IS NULL AND n.retry_at<=?
@@ -431,7 +478,7 @@ def _mark_notice_sent(contest_id):
 
 
 async def send_draw_notice(controller):
-    if not controller.get_status().get("is_running"):
+    if not await asyncio.to_thread(module_enabled) or not controller.get_status().get("is_running"):
         return
     bot = controller.get_bot_instance()
     if bot is None:
@@ -457,6 +504,8 @@ async def send_draw_notice(controller):
         lines.append("Нет билетов для розыгрыша.")
     elif len(winners) < winner_count:
         lines.extend(("", "Остальные места не разыграны: не хватило участников."))
+    if not await asyncio.to_thread(module_enabled):
+        return
     try:
         await asyncio.wait_for(
             bot.send_message(int(raw_admin), "\n".join(lines), parse_mode="HTML"),
@@ -511,12 +560,16 @@ async def send_winner_notices(controller):
     from shop_bot.modules.email_sender import send_plain_email
     from shop_bot.modules import telegram_reachability
 
+    if not await asyncio.to_thread(module_enabled):
+        return
     bot = None
     if controller.get_status().get("is_running"):
         bot = controller.get_bot_instance()
     rows = await asyncio.to_thread(_pending_winner_notices)
     for row in rows:
         user = await asyncio.to_thread(database.get_user, row["user_id"]) or {}
+        if not await asyncio.to_thread(module_enabled):
+            return
         text = _winner_notice_text(row["title"], row["place"], row["label"])
         if not row["bot_done"]:
             if is_email_only_user(row["user_id"]):
@@ -547,6 +600,8 @@ async def send_winner_notices(controller):
                         )
         email = str(user.get("auth_email") or "").strip()
         if not row["email_done"]:
+            if not await asyncio.to_thread(module_enabled):
+                return
             if not email:
                 await asyncio.to_thread(
                     _mark_winner_notice, row["contest_id"], row["user_id"], email_done=True
@@ -573,11 +628,12 @@ async def send_winner_notices(controller):
 async def draw_worker(controller):
     while True:
         try:
-            result = await asyncio.to_thread(draw_due)
-            if result is not None:
-                logger.info("Raffle %s drawn", result)
-            await send_draw_notice(controller)
-            await send_winner_notices(controller)
+            if await asyncio.to_thread(module_enabled):
+                result = await asyncio.to_thread(draw_due)
+                if result is not None:
+                    logger.info("Raffle %s drawn", result)
+                await send_draw_notice(controller)
+                await send_winner_notices(controller)
         except Exception:
             logger.exception("Raffle draw worker failed")
         await asyncio.sleep(15)
@@ -607,6 +663,8 @@ def admin_state(contest_id=None):
 def public_state(user_id, page=0, size=20):
     with _db() as conn:
         conn.execute("BEGIN")
+        if not module_enabled(conn):
+            return None, 0, 0, 1, [], []
         # Keep the latest results available even if a new draft is being edited.
         current = conn.execute(
             """SELECT * FROM raffle_contests WHERE enabled=1 OR drawn_at IS NOT NULL
@@ -955,13 +1013,15 @@ def user_ticket_statuses(user_id, contest_id):
     return {str(row["label"]): ticket_status_text(row["status"]) for row in rows}
 
 
-def contest_phase(contest, now=None):
+def contest_phase(contest, now=None, *, running=True):
     """Короткий статус конкурса для админки."""
     now = int(time.time()) if now is None else int(now)
     if contest["drawn_at"]:
         return "drawn", "Разыгран"
     if not contest["enabled"]:
         return "off", "Выключен"
+    if not running:
+        return "paused", "Общая пауза"
     if now < int(contest["starts_at"]):
         return "scheduled", "Ожидает начала"
     if now < int(contest["ends_at"]):
@@ -1146,6 +1206,8 @@ def set_ticket_statuses(contest_id, ticket_ids, status, *, all_tickets=False):
     if status not in TICKET_STATUSES:
         raise ValueError("Выберите статус билета.")
     with _db(write=True) as conn:
+        if not module_enabled(conn):
+            raise ValueError("Конкурсы отключены. Билеты доступны только для просмотра и выгрузки.")
         contest = conn.execute(
             "SELECT id, drawn_at FROM raffle_contests WHERE id=?",
             (contest_id,),
@@ -1203,6 +1265,8 @@ def set_ticket_statuses(contest_id, ticket_ids, status, *, all_tickets=False):
 
 def delete_tickets(contest_id, ticket_ids, *, all_tickets=False):
     with _db(write=True) as conn:
+        if not module_enabled(conn):
+            raise ValueError("Конкурсы отключены. Билеты доступны только для просмотра и выгрузки.")
         contest = conn.execute(
             "SELECT id FROM raffle_contests WHERE id=?",
             (contest_id,),
