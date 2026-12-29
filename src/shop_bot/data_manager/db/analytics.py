@@ -8,6 +8,11 @@ from datetime import datetime, timezone, timedelta
 import logging
 import json
 
+from ..server_costs import (
+    create_server_cost_entry, delete_server_cost_entry, get_economics_summary,
+    get_server_cost_entries, purge_server_cost_entry, update_server_cost_entry,
+)
+
 __all__ = (
     "insert_resource_metric",
     "get_latest_resource_metric",
@@ -22,6 +27,7 @@ __all__ = (
     "create_server_cost_entry",
     "update_server_cost_entry",
     "delete_server_cost_entry",
+    "purge_server_cost_entry",
     "get_economics_summary",
     "get_revenue_forecast",
     "get_broadcast_stats",
@@ -442,140 +448,6 @@ def get_coupons_analytics() -> list[dict]:
             result.sort(key=lambda c: c["revenue"], reverse=True)
     except sqlite3.Error as e:
         logging.error(f"Failed to get coupons analytics: {e}")
-    return result
-
-
-def get_server_cost_entries(*, only_active: bool = False) -> list[dict]:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            query = "SELECT * FROM server_cost_entries"
-            if only_active:
-                query += " WHERE status = 'active'"
-            query += " ORDER BY created_at DESC"
-            cursor.execute(query)
-            return [dict(r) for r in cursor.fetchall()]
-    except sqlite3.Error as e:
-        logging.error(f"Failed to get server cost entries: {e}")
-        return []
-
-
-def create_server_cost_entry(
-    server_label: str,
-    *,
-    linked_host_name: str | None = None,
-    provider: str | None = None,
-    location: str | None = None,
-    monthly_cost: float = 0.0,
-    currency: str = "RUB",
-    status: str = "active",
-    started_at=None,
-    ended_at=None,
-    comment: str | None = None,
-) -> int | None:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                INSERT INTO server_cost_entries
-                    (server_label, linked_host_name, provider, location, monthly_cost, currency, status, started_at, ended_at, comment)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    (server_label or "").strip(),
-                    (linked_host_name or None),
-                    (provider or None),
-                    (location or None),
-                    float(monthly_cost or 0.0),
-                    (currency or "RUB").strip() or "RUB",
-                    (status or "active").strip() or "active",
-                    started_at,
-                    ended_at,
-                    (comment or None),
-                ),
-            )
-            conn.commit()
-            return cursor.lastrowid
-    except sqlite3.Error as e:
-        logging.error(f"Failed to create server cost entry: {e}")
-        return None
-
-
-def update_server_cost_entry(entry_id: int, **fields) -> bool:
-    allowed = {
-        "server_label", "linked_host_name", "provider", "location",
-        "monthly_cost", "currency", "status", "started_at", "ended_at", "comment",
-    }
-    sets, params = [], []
-    for k, v in fields.items():
-        if k in allowed:
-            sets.append(f"{k} = ?")
-            params.append(v)
-    if not sets:
-        return False
-    sets.append("updated_at = CURRENT_TIMESTAMP")
-    params.append(int(entry_id))
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(f"UPDATE server_cost_entries SET {', '.join(sets)} WHERE id = ?", params)
-            conn.commit()
-            return cursor.rowcount > 0
-    except sqlite3.Error as e:
-        logging.error(f"Failed to update server cost entry {entry_id}: {e}")
-        return False
-
-
-def delete_server_cost_entry(entry_id: int) -> bool:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM server_cost_entries WHERE id = ?", (int(entry_id),))
-            conn.commit()
-            return cursor.rowcount > 0
-    except sqlite3.Error as e:
-        logging.error(f"Failed to delete server cost entry {entry_id}: {e}")
-        return False
-
-
-def get_economics_summary() -> dict:
-    """Приблизительная экономика (Этап 7.3): расходы по провайдеру/локации,
-    итог расходов, сопоставление с выручкой за 30 дней (без точной unit-экономики)."""
-    result = {
-        "total_monthly_cost_by_currency": {},
-        "by_provider": [],
-        "by_location": [],
-        "revenue_30d": 0.0,
-        "gross_profit_estimate_by_currency": {},
-    }
-    try:
-        entries = get_server_cost_entries(only_active=True)
-        by_provider: dict[str, float] = {}
-        by_location: dict[str, float] = {}
-        by_currency: dict[str, float] = {}
-        for e in entries:
-            cost = float(e.get("monthly_cost") or 0.0)
-            currency = e.get("currency") or "RUB"
-            provider = e.get("provider") or "N/A"
-            location = e.get("location") or "N/A"
-            by_provider[provider] = by_provider.get(provider, 0.0) + cost
-            by_location[location] = by_location.get(location, 0.0) + cost
-            by_currency[currency] = by_currency.get(currency, 0.0) + cost
-
-        result["total_monthly_cost_by_currency"] = by_currency
-        result["by_provider"] = [{"provider": k, "monthly_cost": v} for k, v in sorted(by_provider.items(), key=lambda x: -x[1])]
-        result["by_location"] = [{"location": k, "monthly_cost": v} for k, v in sorted(by_location.items(), key=lambda x: -x[1])]
-
-        overview = get_sales_overview()
-        revenue_30d = float((overview.get("d30") or {}).get("revenue") or 0.0)
-        result["revenue_30d"] = revenue_30d
-        # Оценка маржи только для RUB (основная валюта проекта), остальные валюты — только расходы без сопоставления.
-        rub_cost = by_currency.get("RUB", 0.0)
-        result["gross_profit_estimate_by_currency"]["RUB"] = revenue_30d - rub_cost
-    except Exception as e:
-        logging.error(f"Failed to get economics summary: {e}")
     return result
 
 

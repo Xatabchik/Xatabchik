@@ -1625,6 +1625,35 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
         """
     )
     _ensure_index(cursor, "idx_server_cost_entries_status", "server_cost_entries", "status")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS server_cost_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL REFERENCES server_cost_entries(id) ON DELETE CASCADE,
+            occurred_at TIMESTAMP NOT NULL,
+            kind TEXT NOT NULL,
+            server_label TEXT NOT NULL,
+            linked_host_name TEXT,
+            provider TEXT,
+            location TEXT,
+            monthly_cents INTEGER NOT NULL,
+            currency TEXT NOT NULL,
+            status TEXT NOT NULL,
+            comment TEXT
+        )
+    """)
+    _ensure_index(cursor, "idx_server_cost_events_entry", "server_cost_events", "entry_id, id")
+    # Не храним даже идентификатор сервера после окончательного удаления.
+    # Числитель в копейках × микросекундах может не поместиться в SQLite INTEGER.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS server_cost_anonymous_daily (
+            day TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            cents_microseconds TEXT NOT NULL,
+            PRIMARY KEY (day, currency)
+        )
+    """)
+    from shop_bot.data_manager import server_costs
+    server_costs.migrate(cursor.connection)
 
     cursor.execute(
         """
