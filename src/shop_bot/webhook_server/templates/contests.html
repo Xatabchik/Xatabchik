@@ -55,7 +55,7 @@
         <label class="form-check form-switch py-2 mb-0">
           <input class="form-check-input" type="checkbox" role="switch" name="hidden" value="1"{% if contest_ui_hidden %} checked{% endif %}>
           <span class="form-check-label">Скрыть кнопки и страницы конкурса</span>
-          <span class="badge bg-yellow-lt" role="status" hidden>Не сохранено</span>
+          <span role="status" hidden><span class="badge bg-yellow-lt">Не сохранено</span></span>
         </label>
         <div>
           {% if contests_enabled %}Скрытие не останавливает начисление билетов, розыгрыши и уведомления.
