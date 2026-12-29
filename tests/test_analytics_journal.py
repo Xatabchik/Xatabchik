@@ -143,6 +143,8 @@ def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
     html = client.get(PATH, query_string=args).text
     assert "2025-01-01" in html and "00:01:00" in html
     assert 'data-journal-key="17"' in html and "my-key@example.org" in html
+    assert '<dt>Пакет</dt><dd>host</dd>' in html
+    assert 'href="/admin/keys?open=17"' in html and "Управление ключом #17" in html
     assert "private-url" not in html and "/admin/keys/0/details" not in html
     assert "№2 · 1.5 ГБ" in html and "provider;id" in html
     links = [unescape(link) for link in re.findall('href="([^"]+)"', html)]
