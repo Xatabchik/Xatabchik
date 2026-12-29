@@ -512,18 +512,22 @@ def test_bot_asks_for_phone_before_contest(temp_db):
 
     mark_phone_keyboard(88003)
     message.answer.reset_mock()
-    sent = Mock()
-    sent.delete = AsyncMock()
-    message.answer.return_value = sent
     assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is True
     dismissed = message.answer.await_args
+    assert dismissed.args[0] == "Кнопка «🏠 Главное меню» снова внизу чата."
     assert "Запрос телефона сейчас выключен." not in dismissed.args
     assert dismissed.kwargs["reply_markup"] is keyboards.main_reply_keyboard
-    sent.delete.assert_awaited()
     assert phone_keyboard_was_shown(88003) is False
     message.answer.reset_mock()
     assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is False
     message.answer.assert_not_awaited()
+
+    from shop_bot.bot.phone_ui import clear_phone_keyboard_mark
+
+    clear_phone_keyboard_mark(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88004)) is True
+    assert message.answer.await_args.args[0] == "Кнопка «🏠 Главное меню» снова внизу чата."
 
     temp_db.update_setting("phone_request_enabled", "true")
     mark_phone_keyboard(88003)
