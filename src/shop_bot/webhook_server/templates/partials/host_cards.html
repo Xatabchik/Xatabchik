@@ -95,6 +95,7 @@
     <div class="hc-picker">
       {% if hosts %}
       <div class="hc-desktop">
+        {{ catalog_actions() }}
         <div class="hc-bar"><h3>Пакеты</h3><span class="hc-count">{{ hosts|length }}</span></div>
         <div class="hc-search">
           <i class="ti ti-search" aria-hidden="true"></i>
@@ -112,12 +113,11 @@
           {% endfor %}
           <p hidden class="hc-hint" data-no-results>Пакет не найден</p>
         </div>
-        {{ catalog_actions() }}
       </div>
+      <div class="hc-picker-mobile">{{ catalog_actions() }}</div>
       <select class="form-select hc-mobile" aria-label="Выбрать пакет" data-host-select>
         {% for host in hosts %}<option value="{{ host.host_name }}">{{ host.host_name }}</option>{% endfor %}
       </select>
-      <div class="hc-picker-mobile">{{ catalog_actions() }}</div>
       {% else %}
       <div class="hc-picker-empty">{{ catalog_actions() }}</div>
       {% endif %}
