@@ -7,9 +7,26 @@
   const results = root.querySelector('#settings-results');
   const other = root.querySelector('#other-payments');
   const dirty = new Set();
+  const editedSecrets = new WeakSet();
   const unsaved = document.getElementById('settings-unsaved');
   const leave = document.getElementById('settings-leave');
   let pendingLeave = null;
+
+  // Password managers fill empty secret fields with the panel login.
+  // Those values are not edits until the user types in the field.
+  function clearAutofill(form) {
+    for (const field of form.elements) {
+      if (field.type === 'password' && !editedSecrets.has(field) && field.value !== field.defaultValue) {
+        field.value = field.defaultValue;
+      }
+    }
+  }
+  function clearPageAutofill() {
+    for (const form of root.querySelectorAll('[data-settings-form]')) {
+      clearAutofill(form);
+      updateDirty(form);
+    }
+  }
 
   function groupPayments() {
     for (const block of root.querySelectorAll('[data-configured]')) {
@@ -132,6 +149,7 @@
   });
 
   function updateDirty(form) {
+    clearAutofill(form);
     const changed = [...form.elements].some(field => {
       if (!field.name || field.type === 'hidden' || field.name === 'smtp_test_email') return false;
       if (field.type === 'checkbox') return field.checked !== field.defaultChecked;
@@ -177,6 +195,9 @@
   function onEdit(event) {
     const form = event.target.closest('[data-settings-form]');
     if (!form) return;
+    if (event.target.matches?.('input[type=password]') && document.activeElement === event.target) {
+      editedSecrets.add(event.target);
+    }
     form.querySelector('.settings-feedback').textContent = '';
     updateDirty(form);
   }
@@ -252,6 +273,8 @@
       return;
     }
     event.preventDefault();
+    clearAutofill(form);
+    updateDirty(form);
     const fields = form.querySelector('fieldset');
     if (fields.disabled || !dirty.has(form)) return;
     const block = form.closest('details');
@@ -300,4 +323,6 @@
   const initial = location.hash.slice(1) || new URLSearchParams(location.search).get('tab');
   navigate(initial, !!initial);
   root.classList.add('settings-ready');
+  clearPageAutofill();
+  for (const delay of [300, 1200, 3000]) setTimeout(clearPageAutofill, delay);
 })();
