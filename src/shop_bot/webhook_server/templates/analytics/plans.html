@@ -1,35 +1,57 @@
-{% extends "base.html" %}
+{% extends "analytics/_layout.html" %}
 
 {% block title %}Продажи и аналитика — Тарифы{% endblock %}
 
-{% block content %}
-<div class="page-header d-print-none mb-3">
-  <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
-</div>
-
-{% include "analytics/_tabs.html" %}
-
-<div class="card">
-  <div class="card-header"><h3 class="card-title">Популярные тарифы</h3></div>
-  <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead>
-        <tr><th>Тариф</th><th>Продаж</th><th>Выручка</th><th>Средний чек</th><th>Повторные покупатели</th></tr>
-      </thead>
-      <tbody>
-        {% for p in plans %}
-        <tr>
-          <td>{{ p.plan_name }}</td>
-          <td>{{ p.sales }}</td>
-          <td>{{ "%.2f"|format(p.revenue) }} ₽</td>
-          <td>{{ "%.2f"|format(p.avg_check) }} ₽</td>
-          <td>{{ p.repeat_buyers }}</td>
-        </tr>
-        {% else %}
-        <tr><td colspan="5" class="text-center text-secondary py-4">Нет данных</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
+{% block analytics_content %}
+<h2>Популярные тарифы</h2>
+<form method="get" class="analytics-tools">
+  <label>Пакет
+    <select class="form-select mt-1" name="package">
+      <option value="">Все пакеты</option>
+      {% for name in packages %}
+        <option value="{{ name }}" {% if package == name %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Период, МСК
+    <select class="form-select mt-1" name="days">
+      <option value="">Всё время</option>
+      {% for n in (7, 30, 90) %}
+        <option value="{{ n }}" {% if days == n %}selected{% endif %}>{{ n }} дней</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Сортировка
+    <select class="form-select mt-1" name="sort">
+      <option value="sales">По числу продаж</option>
+      <option value="revenue" {% if order == 'revenue' %}selected{% endif %}>По сумме заказов</option>
+    </select>
+  </label>
+  <button class="btn btn-primary">Применить</button>
+</form>
+{% if plans %}
+<dl class="analytics-summary">
+  <div><dt>Продаж</dt><dd>{{ plans|sum(attribute='sales') }}</dd></div>
+  <div><dt>Сумма заказов</dt><dd>{{ '%.2f'|format(plans|sum(attribute='revenue')) }} ₽</dd></div>
+  <div><dt>Тарифов</dt><dd>{{ plans|length }}</dd></div>
+</dl>
+<p class="text-secondary small">Учитываются покупки, продления и подарки, в том числе оплаченные с баланса. Раскройте тариф для подробностей.</p>
+{% for p in plans %}
+  <details class="settings-block">
+    <summary>
+      <span class="flex-grow-1"><strong>{{ p.host_name }}</strong><small>Тариф: {{ p.plan_name }}{% if p.plan_id %} · №{{ p.plan_id }}{% endif %}</small></span>
+      <span class="text-end">{{ '%.2f'|format(p.revenue) }} ₽<small>Продаж: {{ p.sales }}</small></span>
+      <i class="ti ti-chevron-down" aria-hidden="true"></i>
+    </summary>
+    <dl class="analytics-summary">
+      <div><dt>Средний чек</dt><dd>{{ '%.2f'|format(p.avg_check) }} ₽</dd></div>
+      <div><dt>Повторных покупателей</dt><dd>{{ p.repeat_buyers }}</dd></div>
+      <div><dt>Продлений</dt><dd>{{ p.extensions }}</dd></div>
+      <div><dt>Подарков</dt><dd>{{ p.gifts }}</dd></div>
+    </dl>
+  </details>
+{% endfor %}
+{% else %}
+<p class="text-secondary">За выбранный период продаж нет. <a href="{{ url_for('analytics_plans_page') }}">Сбросить фильтры</a></p>
+{% endif %}
 {% endblock %}

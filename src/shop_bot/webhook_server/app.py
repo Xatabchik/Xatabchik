@@ -1372,29 +1372,9 @@ def create_webhook_app(bot_controller_instance):
                 for day, cnt in cur.fetchall() or []:
                     referrals_map[str(day)] = int(cnt or 0)
 
-                # Plans popularity (all time, based on metadata.plan_name)
-                cur.execute(
-                    """
-                    SELECT metadata
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                    """
-                )
-                counts: dict[str, int] = {}
-                for (meta,) in cur.fetchall() or []:
-                    if not meta:
-                        name = 'N/A'
-                    else:
-                        try:
-                            m = json.loads(meta)
-                            name = (m.get('plan_name') or 'N/A')
-                        except Exception:
-                            name = 'N/A'
-                    name = str(name).strip() or 'N/A'
-                    counts[name] = counts.get(name, 0) + 1
-                top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
-                plans_labels = [k for k, _ in top]
-                plans_values = [v for _, v in top]
+                top = get_plans_analytics(limit=8)
+                plans_labels = [f"{p['host_name']} · {p['plan_name']}" for p in top]
+                plans_values = [p['sales'] for p in top]
         except Exception:
             pass
 
@@ -1499,9 +1479,23 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/analytics/plans')
     @login_required
     def analytics_plans_page():
-        plans = get_plans_analytics(limit=50)
-        common_data = get_common_template_data()
-        return render_template('analytics/plans.html', active_tab='plans', plans=plans, **common_data)
+        days = request.args.get('days', type=int)
+        days = days if days in (7, 30, 90) else None
+        package = request.args.get('package', '')
+        order = 'revenue' if request.args.get('sort') == 'revenue' else 'sales'
+        plans = get_plans_analytics(limit=None, days=days)
+        packages = sorted({p['host_name'] for p in plans}, key=str.casefold)
+        if package:
+            if package not in packages:
+                packages.append(package)
+            plans = [p for p in plans if p['host_name'] == package]
+        if order == 'revenue':
+            plans.sort(key=lambda p: p['revenue'], reverse=True)
+        return render_template(
+            'analytics/plans.html', active_tab='plans', plans=plans,
+            packages=packages, package=package, days=days, order=order,
+            **get_common_template_data(),
+        )
 
     @flask_app.route('/analytics/payment-methods')
     @login_required

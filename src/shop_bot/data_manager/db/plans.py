@@ -79,56 +79,51 @@ def resolve_plan_for_key(key: dict | None, *, allow_host_fallback: bool = True) 
     return plans[0] if plans else None
 
 
-def get_plans_analytics(limit: int = 10) -> list[dict]:
-    """Аналитика по тарифам (Этап 4.4): выручка, продажи, средний чек, доля повторных покупок."""
-    result: list[dict] = []
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                f"""
-                SELECT metadata, amount_rub, user_id
+def get_plans_analytics(limit: int | None = 10, *, days: int | None = None) -> list[dict]:
+    """Заказы, включая покупки с баланса. Подписи берём из заказа, а не из текущего каталога."""
+    period = ""
+    params = []
+    if days:
+        period = f"AND {_MSK_DAY_SQL} BETWEEN date({_MSK_TODAY_SQL}, ?) AND {_MSK_TODAY_SQL}"
+        params.append(f"-{max(1, int(days)) - 1} days")
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            f"""
+            WITH orders AS (
+                SELECT user_id, amount_rub,
+                       NULLIF(TRIM(json_extract(metadata, '$.host_name')), '') AS package,
+                       NULLIF(TRIM(json_extract(metadata, '$.plan_name')), '') AS title,
+                       NULLIF(TRIM(json_extract(metadata, '$.plan_id')), '') AS plan_id,
+                       json_extract(metadata, '$.action') AS action
                 FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                """
+                WHERE {_ANALYTICS_SUCCESS_SQL} AND amount_rub > 0 AND json_valid(metadata)
+                  AND LOWER(TRIM(COALESCE(payment_method, ''))) NOT IN
+                      ('referral_transfer', 'referraltransfer', 'referral_payout', 'referralpayout')
+                  {period}
+            ), buyers AS (
+                SELECT package, plan_id, title, user_id, COUNT(*) AS purchases,
+                       SUM(amount_rub) AS amount, SUM(action = 'extend') AS extensions,
+                       SUM(action = 'gift') AS gifts
+                FROM orders
+                WHERE (action IN ('new', 'purchase', 'extend', 'gift')
+                    OR (action IS NULL AND (title IS NOT NULL OR plan_id IS NOT NULL)))
+                GROUP BY package, plan_id, title, user_id
             )
-            per_plan: dict[str, dict] = {}
-            user_plan_counts: dict[tuple, int] = {}
-            # Действия, которые НЕ являются покупкой/продлением тарифа и не должны
-            # попадать в статистику "популярные тарифы" (пополнения баланса, докупки
-            # трафика/LTE, сброс трафика и т.п.).
-            _NON_PLAN_ACTIONS = {"top_up", "traffic_gb_topup", "lte_gb_topup", "device_topup", "main_traffic_reset", "referral_payout"}
-            for meta_str, amount, user_id in cursor.fetchall() or []:
-                try:
-                    meta = json.loads(meta_str) if meta_str else {}
-                except Exception:
-                    meta = {}
-                action = (meta.get("action") if isinstance(meta, dict) else None)
-                if action in _NON_PLAN_ACTIONS:
-                    continue
-                plan_name = str((meta.get("plan_name") if isinstance(meta, dict) else None) or "N/A").strip() or "N/A"
-                bucket = per_plan.setdefault(plan_name, {"plan_name": plan_name, "sales": 0, "revenue": 0.0})
-                bucket["sales"] += 1
-                bucket["revenue"] += float(amount or 0.0)
-                key = (plan_name, user_id)
-                user_plan_counts[key] = user_plan_counts.get(key, 0) + 1
-
-            repeat_by_plan: dict[str, int] = {}
-            for (plan_name, _uid), cnt in user_plan_counts.items():
-                if cnt >= 2:
-                    repeat_by_plan[plan_name] = repeat_by_plan.get(plan_name, 0) + 1
-
-            for plan_name, bucket in per_plan.items():
-                sales = bucket["sales"]
-                bucket["avg_check"] = (bucket["revenue"] / sales) if sales > 0 else 0.0
-                bucket["repeat_buyers"] = repeat_by_plan.get(plan_name, 0)
-                result.append(bucket)
-
-            result.sort(key=lambda b: b["revenue"], reverse=True)
-            result = result[: max(1, int(limit))]
-    except sqlite3.Error as e:
-        logging.error(f"Failed to get plans analytics: {e}")
-    return result
+            SELECT COALESCE(package, 'Пакет не указан') AS host_name, plan_id,
+                   COALESCE(title, 'Тариф №' || plan_id, 'Тариф не указан') AS plan_name,
+                   SUM(purchases) AS sales, ROUND(SUM(amount), 2) AS revenue,
+                   SUM(amount) * 1.0 / SUM(purchases) AS avg_check,
+                   SUM(purchases > 1) AS repeat_buyers,
+                   COALESCE(SUM(extensions), 0) AS extensions, COALESCE(SUM(gifts), 0) AS gifts
+            FROM buyers
+            GROUP BY package, plan_id, title
+            ORDER BY sales DESC, revenue DESC, host_name, plan_name, plan_id
+            LIMIT ?
+            """,
+            (*params, -1 if limit is None else max(1, int(limit))),
+        )
+        return [dict(row) for row in rows]
 
 def create_plan(host_name: str, plan_name: str, months: int | None, price: float,
                 duration_days: int | None = None, traffic_limit_bytes: int | None = None,

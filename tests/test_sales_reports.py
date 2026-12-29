@@ -1,0 +1,46 @@
+import json
+import sqlite3
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture
+def admin(temp_db):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        yield client
+
+
+def test_tariff_orders_keep_package_snapshot_and_separate_repeats(temp_db, admin):
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        for i, (package, plan, action, method, amount, age) in enumerate([
+            ("Basic", 1, "new", "Balance", 100, 0),
+            ("Basic", "1", "extend", "YooKassa", 150, 0),
+            ("Family", 2, "gift", "Balance", 500, 0),
+            ("Basic", 1, "top_up", "YooKassa", 500, 0),
+            ("Basic", 1, "lte_gb_topup", "Balance", 20, 0),
+            ("Archived", 3, "new", "YooKassa", 800, 10),
+            (None, None, "new", "Balance", 90, 0),
+        ]):
+            meta = {"action": action, "host_name": package, "plan_id": plan, "plan_name": "1 месяц"}
+            db.execute("""
+                INSERT INTO transactions(payment_id, user_id, amount_rub, status, payment_method, metadata, created_date)
+                VALUES (?, 1, ?, 'paid', ?, ?, datetime('now', ?))
+            """, (str(i), amount, method, json.dumps(meta), f"-{age} days"))
+        db.execute("""INSERT INTO transactions(payment_id, user_id, amount_rub, status, metadata)
+                      VALUES ('corrupt', 2, 100, 'paid', 'invalid-json')""")
+    basic, family, missing = temp_db.get_plans_analytics(days=7)
+    assert basic["host_name"] == "Basic" and basic["sales"] == 2
+    assert basic["avg_check"] == 125 and basic["repeat_buyers"] == 1 and basic["extensions"] == 1
+    assert family["host_name"] == "Family" and family["gifts"] == 1 and not family["repeat_buyers"]
+    assert missing["host_name"] == "Пакет не указан"
+    assert len(temp_db.get_plans_analytics(limit=None)) == 4
+    html = admin.get("/analytics/plans?package=Family&days=7&sort=revenue").text
+    assert "500.00 ₽" in html and "250.00 ₽" not in html and "Archived" not in html
+    assert "Family · " in admin.get("/statistics").text.replace("\\u00b7", "·")
