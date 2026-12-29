@@ -212,6 +212,10 @@ def register_contest(router):
             from shop_bot.bot.phone_ui import prompt_phone_request
 
             await prompt_phone_request(callback.message, callback.from_user.id)
+        elif isinstance(callback.message, Message):
+            from shop_bot.bot.phone_ui import dismiss_phone_keyboard
+
+            await dismiss_phone_keyboard(callback.message, callback.from_user.id)
 
     @router.message(Command("contest"), F.chat.type == "private")
     async def contest_command(message):
@@ -224,3 +228,7 @@ def register_contest(router):
             from shop_bot.bot.phone_ui import prompt_phone_request
 
             await prompt_phone_request(message, message.from_user.id)
+        else:
+            from shop_bot.bot.phone_ui import dismiss_phone_keyboard
+
+            await dismiss_phone_keyboard(message, message.from_user.id)

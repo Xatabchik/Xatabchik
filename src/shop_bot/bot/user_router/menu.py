@@ -217,7 +217,7 @@ async def show_main_menu(message: types.Message, edit_message: bool = False):
         await _safe_edit_or_answer(message, text, reply_markup=keyboard, disable_web_page_preview=True)
     else:
         await message.answer(text, reply_markup=keyboard, disable_web_page_preview=True)
-    from shop_bot.bot.phone_ui import phone_request_enabled
+    from shop_bot.bot.phone_ui import dismiss_phone_keyboard, phone_request_enabled
 
     if (
         user_db_data
@@ -227,9 +227,14 @@ async def show_main_menu(message: types.Message, edit_message: bool = False):
         from shop_bot.bot.phone_ui import prompt_phone_request
 
         await prompt_phone_request(message, user_id)
-        _main_reply_restored.add(user_id)
-    elif user_db_data and edit_message:
-        await _restore_main_reply_keyboard(message, user_id)
+        # Кнопка телефона снова на экране: следующее меню должно вернуть обычную клавиатуру.
+        _main_reply_restored.discard(user_id)
+    elif user_db_data:
+        dismissed = await dismiss_phone_keyboard(message, user_id)
+        if dismissed:
+            _main_reply_restored.add(user_id)
+        elif edit_message:
+            await _restore_main_reply_keyboard(message, user_id)
 
 async def process_successful_onboarding(callback: types.CallbackQuery, state: FSMContext):
     """Завершает онбординг: ставит флаг согласия и открывает главное меню."""

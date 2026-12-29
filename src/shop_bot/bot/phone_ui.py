@@ -34,6 +34,43 @@ def phone_is_required(user_id) -> bool:
     return phone_request_enabled() and not current_phone(user_id)
 
 
+# Пользователи, которым уже показали reply-кнопку «Отправить мой телефон».
+# Telegram держит такую клавиатуру, пока бот не пришлёт другую.
+_phone_keyboard_users: set[int] = set()
+
+
+def mark_phone_keyboard(user_id) -> None:
+    _phone_keyboard_users.add(int(user_id))
+
+
+def phone_keyboard_was_shown(user_id) -> bool:
+    return int(user_id) in _phone_keyboard_users
+
+
+def clear_phone_keyboard_mark(user_id) -> None:
+    _phone_keyboard_users.discard(int(user_id))
+
+
+async def dismiss_phone_keyboard(message, user_id) -> bool:
+    """Убирает кнопку телефона, если запрос больше не нужен.
+
+    Возвращает True, если клавиатура заменена. Перезапуск бота для этого не нужен:
+    достаточно следующего открытия меню, профиля или нажатия старой кнопки.
+    """
+    if message is None or await asyncio.to_thread(phone_is_required, user_id):
+        return False
+    if not phone_keyboard_was_shown(user_id):
+        return False
+    clear_phone_keyboard_mark(user_id)
+    text = (
+        "Запрос телефона сейчас выключен."
+        if not phone_request_enabled()
+        else "Кнопка «🏠 Главное меню» снова внизу чата."
+    )
+    await message.answer(text, reply_markup=keyboards.main_reply_keyboard)
+    return True
+
+
 def phone_prompt_text(phone: str = "") -> str:
     if phone:
         return (
@@ -77,6 +114,7 @@ async def prompt_phone_request(message, user_id: int, *, back: str = "show_profi
         reply_markup=phone_request_keyboard(),
         parse_mode="HTML",
     )
+    mark_phone_keyboard(user_id)
     return True
 
 
@@ -95,6 +133,7 @@ async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
         reply_markup=phone_request_keyboard(),
         parse_mode="HTML",
     )
+    mark_phone_keyboard(user_id)
     await message.answer("Можно отменить ввод.", reply_markup=phone_cancel_keyboard(back))
 
 
@@ -104,6 +143,7 @@ async def _finish_phone(message, state: FSMContext | None, phone: str):
         data = await state.get_data()
         back = data.get("phone_back") or "show_profile"
         await state.clear()
+    clear_phone_keyboard_mark(message.from_user.id)
     await message.answer(
         f"Телефон сохранён: <code>{phone}</code>",
         reply_markup=keyboards.main_reply_keyboard,
@@ -166,8 +206,10 @@ def register_phone(router) -> None:
                 "Телефон удалён.",
                 reply_markup=phone_request_keyboard(),
             )
+            mark_phone_keyboard(callback.from_user.id)
             await prompt_phone_request(callback.message, callback.from_user.id)
             return
+        clear_phone_keyboard_mark(callback.from_user.id)
         await callback.message.answer(
             "Телефон удалён.",
             reply_markup=keyboards.main_reply_keyboard,
@@ -179,6 +221,7 @@ def register_phone(router) -> None:
         await callback.answer()
         if callback.message is None:
             return
+        clear_phone_keyboard_mark(callback.from_user.id)
         await callback.message.answer(
             "Ввод телефона отменён.",
             reply_markup=keyboards.main_reply_keyboard,
@@ -216,7 +259,12 @@ def register_phone(router) -> None:
 
 async def _save_contact(message, state: FSMContext):
     if not phone_request_enabled():
-        raise SkipHandler()
+        clear_phone_keyboard_mark(message.from_user.id)
+        await message.answer(
+            "Запрос телефона сейчас выключен.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
+        return
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
         await message.answer(
@@ -237,6 +285,7 @@ async def _save_phone_message(message, state: FSMContext, raw):
     if not phone_request_enabled():
         if state is not None:
             await state.clear()
+        clear_phone_keyboard_mark(message.from_user.id)
         await message.answer(
             "Запрос телефона сейчас выключен.",
             reply_markup=keyboards.main_reply_keyboard,

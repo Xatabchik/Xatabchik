@@ -125,6 +125,10 @@ async def profile_handler_callback(callback: types.CallbackQuery):
         from shop_bot.bot.phone_ui import prompt_phone_request
 
         await prompt_phone_request(callback.message, user_id)
+    else:
+        from shop_bot.bot.phone_ui import dismiss_phone_keyboard
+
+        await dismiss_phone_keyboard(callback.message, user_id)
 
 
 def register_profile_gifts(user_router: Router) -> None:

@@ -503,6 +503,34 @@ def test_bot_asks_for_phone_before_contest(temp_db):
     assert asyncio.run(prompt_phone_request(message, 88003)) is False
     message.answer.assert_not_awaited()
 
+    from shop_bot.bot.phone_ui import (
+        dismiss_phone_keyboard,
+        mark_phone_keyboard,
+        phone_keyboard_was_shown,
+    )
+    from shop_bot.bot import keyboards
+
+    mark_phone_keyboard(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is True
+    dismissed = message.answer.await_args
+    assert dismissed.args[0] == "Запрос телефона сейчас выключен."
+    assert dismissed.kwargs["reply_markup"] is keyboards.main_reply_keyboard
+    assert phone_keyboard_was_shown(88003) is False
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is False
+    message.answer.assert_not_awaited()
+
+    temp_db.update_setting("phone_request_enabled", "true")
+    mark_phone_keyboard(88003)
+    message.answer.reset_mock()
+    assert asyncio.run(dismiss_phone_keyboard(message, 88003)) is False
+    message.answer.assert_not_awaited()
+    assert phone_keyboard_was_shown(88003) is True
+    from shop_bot.bot.phone_ui import clear_phone_keyboard_mark
+
+    clear_phone_keyboard_mark(88003)
+
 
 def test_admin_ticket_pagination_is_visible(temp_db):
     from shop_bot.webhook_server.app import create_webhook_app
