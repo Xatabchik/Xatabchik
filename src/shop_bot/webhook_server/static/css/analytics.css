@@ -69,6 +69,8 @@
   #analytics .settings-nav { min-height: 0; }
   #analytics .settings-search { margin-bottom: 0; }
   #analytics-picker { display: block; }
+  /* При поиске вместо полного списка остаются только найденные ссылки. */
+  #analytics .settings-nav.has-search + #analytics-picker { display: none; }
   #analytics .settings-nav.has-search nav { display: grid; }
   #analytics .settings-nav.has-search { background: var(--surface-0); border-radius: 14px; }
   #analytics :is(.form-control, .form-select) { min-height: 44px; font-size: 16px !important; }
