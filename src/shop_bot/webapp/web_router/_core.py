@@ -29,6 +29,10 @@ AUTH_RATE_LIMIT = "30/minute"
 # нереален, лимит защищает только от нагрузки (docs/tasks/check-token-load.md).
 AUTH_CHECK_TOKEN_RATE_LIMIT = "300/minute"
 SUPPORT_RATE_LIMIT = "30/minute"
+# Поиск ключей ходит в панель за живыми лимитами, поэтому ограничиваем частоту.
+# 30/мин хватает на набор запроса с debounce 180–350 мс.
+KEYS_SEARCH_RATE_LIMIT = "30/minute"
+KEYS_SEARCH_QUERY_MAX_LEN = 128
 SUPPORT_TEXT_MAX_LEN = 2000
 SUPPORT_CAPTION_MAX_LEN = 500
 SUPPORT_MAX_MESSAGES_PER_TICKET = 200
@@ -110,6 +114,8 @@ __all__ = [
     "limiter",
     "AUTH_RATE_LIMIT",
     "SUPPORT_RATE_LIMIT",
+    "KEYS_SEARCH_RATE_LIMIT",
+    "KEYS_SEARCH_QUERY_MAX_LEN",
     "SUPPORT_TEXT_MAX_LEN",
     "SUPPORT_CAPTION_MAX_LEN",
     "SUPPORT_MAX_MESSAGES_PER_TICKET",

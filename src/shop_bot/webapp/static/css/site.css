@@ -2247,6 +2247,11 @@ body.website-cabinet .site-key-search-hit b {
     white-space: nowrap;
 }
 
+body.website-cabinet .glass-card.site-key-search-target {
+    outline: 2px solid rgba(16, 185, 129, 0.75);
+    outline-offset: 2px;
+}
+
 body.website-cabinet #home-page,
 body.website-cabinet #keys-page,
 body.website-cabinet #purchase-page,
