@@ -1,4 +1,5 @@
 """Сверка финансовых метрик на одном журнале, включая границы дней по Москве."""
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
@@ -114,3 +115,50 @@ def test_only_first_extension_counts_for_trial_estimate(ledger):
     trial = ledger.get_trial_key_stats()
     assert trial["extended_trial_real_money"] == 0
     assert trial["extended_trial_via_referral_balance"] == 1
+
+
+@pytest.fixture
+def panel(temp_db):
+    from shop_bot.webhook_server.app import create_webhook_app
+
+    app = create_webhook_app(Mock())
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        yield client
+
+
+def test_reports_use_one_period_for_summary_chart_and_links(ledger, panel):
+    _tx(ledger, "2024-02-29 21:00:00", 25, "Bank A", "completed")
+    _tx(ledger, "2024-02-20 21:00:00", 20, "Bank B")
+    _tx(ledger, "2024-02-29 21:00:00", 100, "ReferralBalance")
+    page = panel.get("/analytics?days=7")
+    assert page.status_code == 200
+    assert "Поступления и оплаты за 7 дней" in page.text
+    assert "+25.0%" in page.text
+    assert "/analytics/transactions?kind=income&amp;days=7" in page.text
+    assert "/analytics/transactions?reconcile=1&amp;days=7" in page.text
+    assert "Топ покупателей" in page.text
+    methods = panel.get("/analytics/payment-methods?days=7")
+    assert methods.status_code == 200
+    assert "Bank B" not in methods.text and "ReferralBalance" not in methods.text
+    assert "/analytics/transactions?kind=income&amp;days=7&amp;method=Bank+A" in methods.text
+    for days, expected in [(7, 7), (90, 90), (0, 30), (1000000, 30)]:
+        chart = panel.get(f"/analytics/overview_charts.json?days={days}").json
+        assert len(chart["revenue"]) == expected
+        assert sum(chart["revenue"].values()) == (25 if expected == 7 else 45)
+    stats = panel.get("/statistics")
+    assert stats.status_code == 200
+    raw = stats.text.split('id="statistics-chart-data" type="application/json">')[1].split("</script>")[0]
+    assert sum(json.loads(raw)["payments"].values()) == 25
+
+
+def test_plan_shares_include_orders_outside_top_five(temp_db, panel):
+    for number in range(6):
+        metadata = json.dumps({"action": "new", "host_name": f"Pack{number}", "plan_name": "VPN"})
+        _tx(temp_db, str(datetime.now(timezone.utc)), 10, "Balance", meta=metadata)
+    page = panel.get("/analytics/forecast")
+    assert page.status_code == 200
+    assert "Pack0" in page.text and "Pack5" not in page.text
+    assert "16.7%" in page.text and "20.0%" not in page.text

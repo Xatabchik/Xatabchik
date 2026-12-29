@@ -1,79 +1,38 @@
-{% extends "base.html" %}
+{% extends "analytics/_layout.html" %}
+{% block analytics_content %}
+<h2>Прогнозы</h2>
+<h3>К концу месяца · оценка</h3>
+<dl class="analytics-summary">
+  <div><dt>Поступления</dt><dd>{{ "%.2f"|format(forecast.forecast_revenue_month_end) }} ₽</dd></div>
+  <div><dt>Оплаты</dt><dd>{{ forecast.forecast_transactions_month_end }}</dd></div>
+  <div><dt>Уже поступило</dt><dd>{{ "%.2f"|format(forecast.revenue_so_far_this_month) }} ₽</dd></div>
+  <div><dt>Уже оплачено счетов</dt><dd>{{ forecast.transactions_so_far_this_month }}</dd></div>
+</dl>
+<p>За последние 7 полных дней в среднем за день поступало
+  <strong>{{ "%.2f"|format(forecast.daily_avg_revenue_7d) }} ₽</strong>
+  (оплат: {{ "%.1f"|format(forecast.daily_avg_transactions_7d) }}).</p>
+<p class="text-secondary">К сумме с начала месяца, включая сегодня, прибавляем среднее за день × оставшиеся полные дни ({{ forecast.days_left_in_month }}).
+  Дни без оплат учитываем. Расчёт по МСК.</p>
 
-{% block title %}Продажи и аналитика — Прогнозы{% endblock %}
-
-{% block content %}
-<div class="page-header d-print-none mb-3">
-  <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
+{% set sales = plans|sum(attribute='sales') %}
+{% set amount = plans|sum(attribute='revenue') %}
+<h3 class="mt-4">Популярные тарифы за 30 дней · топ-5</h3>
+<p class="text-secondary">Фактические продажи, включая покупки с баланса. Доли рассчитаны по всем тарифам.</p>
+<div class="table-responsive">
+  <table class="table">
+    <thead><tr><th>Пакет</th><th>Тариф</th><th>Продажи</th><th>Доля продаж</th><th>Доля суммы заказов</th></tr></thead>
+    <tbody>
+      {% for plan in plans[:5] %}
+      <tr>
+        <td>{{ plan.host_name }}</td><td>{{ plan.plan_name }}</td><td>{{ plan.sales }}</td>
+        <td>{% if sales %}{{ "%.1f"|format(plan.sales / sales * 100) }}%{% else %}—{% endif %}</td>
+        <td>{% if amount %}{{ "%.1f"|format(plan.revenue / amount * 100) }}%{% else %}—{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">За 30 дней продаж тарифов не было.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </div>
-
-{% include "analytics/_tabs.html" %}
-
-<div class="alert alert-info">
-  Прогноз рассчитывается прозрачной моделью: скользящее среднее выручки/транзакций за последние 7 дней, умноженное на число оставшихся дней месяца, плюс уже полученная в этом месяце сумма. Все значения ниже — оценочные.
-</div>
-
-<div class="row row-deck row-cards mb-3">
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Средняя выручка/день (7д)</div>
-      <div class="h1 mb-0">{{ "%.2f"|format(forecast.daily_avg_revenue_7d) }} ₽</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Среднее число транз./день (7д)</div>
-      <div class="h1 mb-0">{{ "%.1f"|format(forecast.daily_avg_transactions_7d) }}</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Выручка в текущем месяце уже получена</div>
-      <div class="h1 mb-0">{{ "%.2f"|format(forecast.revenue_so_far_this_month) }} ₽</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Осталось дней в месяце</div>
-      <div class="h1 mb-0">{{ forecast.days_left_in_month }}</div>
-    </div></div>
-  </div>
-</div>
-
-<div class="row row-deck row-cards mb-3">
-  <div class="col-sm-6">
-    <div class="card"><div class="card-body">
-      <div class="subheader">Прогноз выручки к концу месяца</div>
-      <div class="h1 mb-0 text-success">{{ "%.2f"|format(forecast.forecast_revenue_month_end) }} ₽</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6">
-    <div class="card"><div class="card-body">
-      <div class="subheader">Прогноз числа транзакций к концу месяца</div>
-      <div class="h1 mb-0 text-success">{{ forecast.forecast_transactions_month_end }}</div>
-    </div></div>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-header"><h3 class="card-title">Прогноз популярности тарифов (текущий тренд, топ-5)</h3></div>
-  <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead><tr><th>Тариф</th><th>Продажи сейчас</th><th>Доля выручки</th></tr></thead>
-      <tbody>
-        {% set total_rev = plans | sum(attribute='revenue') %}
-        {% for p in plans %}
-        <tr>
-          <td>{{ p.plan_name }}</td>
-          <td>{{ p.sales }}</td>
-          <td>{% if total_rev > 0 %}{{ "%.1f"|format(p.revenue / total_rev * 100) }}%{% else %}—{% endif %}</td>
-        </tr>
-        {% else %}
-        <tr><td colspan="3" class="text-center text-secondary py-4">Нет данных</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <div class="card-footer text-secondary small">Экстраполяция доли тарифа в прогнозной выручке — оценка на основе текущего тренда, без учёта сезонности.</div>
-</div>
+<a href="{{ url_for('analytics_plans_page', days=30) }}">Все тарифы за 30 дней</a>
 {% endblock %}

@@ -1217,42 +1217,6 @@ def create_webhook_app(bot_controller_instance):
             clients_active = 0
         clients_no_sub = max(0, clients_total - clients_active)
 
-        # Payments (transactions)
-        payments_total = 0
-        payments_sum = 0.0
-        payments_today = 0
-        payments_today_sum = 0.0
-        try:
-            db_path = str(rw_repo.database.DB_FILE)
-            with sqlite3.connect(db_path) as conn:
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    SELECT COUNT(*), COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    """
-                )
-                row = cur.fetchone() or (0, 0)
-                payments_total = int(row[0] or 0)
-                payments_sum = float(row[1] or 0.0)
-
-                cur.execute(
-                    """
-                    SELECT COUNT(*), COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND date(created_date) = date('now')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    """
-                )
-                row = cur.fetchone() or (0, 0)
-                payments_today = int(row[0] or 0)
-                payments_today_sum = float(row[1] or 0.0)
-        except Exception:
-            pass
-
         # Referrals
         referrals_total = 0
         referrals_today = 0
@@ -1267,7 +1231,7 @@ def create_webhook_app(bot_controller_instance):
                     SELECT COUNT(*)
                     FROM users
                     WHERE referred_by IS NOT NULL
-                      AND date(registration_date) = date('now')
+                      AND date(registration_date, '+3 hours') = date('now', '+3 hours')
                     """
                 )
                 referrals_today = int((cur.fetchone() or [0])[0] or 0)
@@ -1306,10 +1270,10 @@ def create_webhook_app(bot_controller_instance):
             'clients_active': clients_active,
             'clients_no_sub': clients_no_sub,
             'clients_today_new': clients_today_new,
-            'payments_total': payments_total,
-            'payments_sum': payments_sum,
-            'payments_today': payments_today,
-            'payments_today_sum': payments_today_sum,
+            'payments_total': a.get('total_payments', 0),
+            'payments_sum': a.get('total_income', 0.0),
+            'payments_today': a.get('today_payments', 0),
+            'payments_today_sum': a.get('today_income', 0.0),
             'referrals_total': referrals_total,
             'referrals_today': referrals_today,
             'servers_total': servers_total,
@@ -1326,16 +1290,10 @@ def create_webhook_app(bot_controller_instance):
         # Charts
         daily = get_daily_stats_for_charts(days=30) or {'users': {}, 'keys': {}}
 
-        from datetime import date
-        def _labels(days: int) -> list[str]:
-            today = date.today()
-            return [(today - timedelta(days=i)).isoformat() for i in reversed(range(days))]
-
-        labels30 = _labels(30)
-        labels7 = _labels(7)
-
-        payments_map: dict[str, float] = {}
-        referrals_map: dict[str, int] = {}
+        payments_map = get_revenue_series(days=7)['revenue']
+        labels30 = list(daily['users'])
+        labels7 = list(payments_map)
+        referrals_map = dict.fromkeys(labels30, 0)
         plans_labels: list[str] = []
         plans_values: list[int] = []
         try:
@@ -1343,31 +1301,16 @@ def create_webhook_app(bot_controller_instance):
             with sqlite3.connect(db_path) as conn:
                 cur = conn.cursor()
 
-                # Payments series (last 7 days)
-                cur.execute(
-                    """
-                    SELECT date(created_date) AS day, COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND date(created_date) >= date('now', '-6 days')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    GROUP BY day
-                    ORDER BY day
-                    """
-                )
-                for day, total in cur.fetchall() or []:
-                    payments_map[str(day)] = float(total or 0.0)
-
                 # Referrals series (last 30 days)
                 cur.execute(
                     """
-                    SELECT date(registration_date) AS day, COUNT(*)
+                    SELECT date(registration_date, '+3 hours') AS day, COUNT(*)
                     FROM users
                     WHERE referred_by IS NOT NULL
-                      AND date(registration_date) >= date('now', '-29 days')
+                      AND date(registration_date, '+3 hours') BETWEEN ? AND ?
                     GROUP BY day
                     ORDER BY day
-                    """
+                    """, (labels30[0], labels30[-1]),
                 )
                 for day, cnt in cur.fetchall() or []:
                     referrals_map[str(day)] = int(cnt or 0)
@@ -1393,30 +1336,31 @@ def create_webhook_app(bot_controller_instance):
 
     # === Раздел «Продажи и аналитика» ===
 
+    def _analytics_days():
+        days = request.args.get('days', 30, type=int)
+        return days if days in (7, 30, 90) else 30
+
     @flask_app.route('/analytics')
     @login_required
     def analytics_overview_page():
-        overview = get_sales_overview()
-        forecast = get_revenue_forecast()
-        users_no_real_pay = get_users_without_real_payment_with_keys()
-        trial_stats = get_trial_key_stats()
+        days = _analytics_days()
         common_data = get_common_template_data()
         return render_template(
             'analytics/overview.html',
             active_tab='overview',
-            overview=overview,
-            forecast=forecast,
-            users_no_real_pay=users_no_real_pay,
-            trial_stats=trial_stats,
+            days=days,
+            overview=get_sales_overview(days=days),
+            series=get_revenue_series(days=days),
+            top_buyers=get_top_buyers(limit=15, days=days),
+            users_no_real_pay=get_users_without_real_payment_with_keys(),
+            trial_stats=get_trial_key_stats(),
             **common_data,
         )
 
     @flask_app.route('/analytics/overview_charts.json')
     @login_required
     def analytics_overview_charts_json():
-        days = request.args.get('days', 30, type=int)
-        series = get_revenue_series(days=days)
-        return jsonify(series)
+        return jsonify(get_revenue_series(days=_analytics_days()))
 
     def _journal_filters():
         args = request.args
@@ -1539,9 +1483,11 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/analytics/payment-methods')
     @login_required
     def analytics_payment_methods_page():
-        methods = get_payment_methods_analytics()
+        days = _analytics_days()
+        methods = get_payment_methods_analytics(days=days)
         common_data = get_common_template_data()
-        return render_template('analytics/payment_methods.html', active_tab='payment_methods', methods=methods, **common_data)
+        return render_template('analytics/payment_methods.html', active_tab='payment_methods',
+                               methods=methods, days=days, **common_data)
 
     @flask_app.route('/analytics/referrals')
     @login_required
@@ -1942,7 +1888,7 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def analytics_forecast_page():
         forecast = get_revenue_forecast()
-        plans = get_plans_analytics(limit=5)
+        plans = get_plans_analytics(limit=None, days=30)
         common_data = get_common_template_data()
         return render_template(
             'analytics/forecast.html',
