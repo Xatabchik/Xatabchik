@@ -81,7 +81,8 @@ from shop_bot.data_manager.remnawave_repository import (
     get_admin_stats,
 )
 from shop_bot.data_manager.database import (
-    get_button_configs, get_button_configs_admin, create_button_config, update_button_config, 
+    get_button_configs, get_button_configs_admin, get_button_config_by_db_id,
+    create_button_config, update_button_config,
     delete_button_config, reorder_button_configs
 )
 from shop_bot.data_manager.database import update_host_remnawave_settings, get_plan_by_id, SECRET_SETTING_KEYS
@@ -416,9 +417,7 @@ SETTINGS_BLOCKS = {
         "referral_share_text", "gift_share_text", "main_menu_promo_text",
     ),
     "buttons": (
-        "btn_trial_text", "btn_profile_text", "btn_my_keys_text", "btn_buy_key_text",
-        "btn_topup_text", "btn_referral_text", "btn_support_text", "btn_about_text",
-        "btn_admin_text", "btn_back_to_menu_text",
+        "btn_back_to_menu_text",
         "key_info_show_connect_device",
     ),
     "links": (
@@ -428,21 +427,21 @@ SETTINGS_BLOCKS = {
 }
 
 # Older clients can still submit individual known fields without a block.
-ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), {
+MAIN_MENU_LABEL_SETTINGS = {
+    "trial": "btn_trial_text",
+    "profile": "btn_profile_text",
+    "my_keys": "btn_my_keys_text",
+    "buy_key": "btn_buy_key_text",
+    "topup": "btn_topup_text",
+    "referral": "btn_referral_text",
+    "support": "btn_support_text",
+    "about": "btn_about_text",
+    "admin": "btn_admin_text",
+}
+ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), MAIN_MENU_LABEL_SETTINGS.values(), {
     "panel_brand_title", "webapp_logo", "webapp_icon",
     "remnawave_base_url", "remnawave_api_token", "remnawave_subscription_url",
 })
-MAIN_MENU_LABEL_BUTTONS = {
-    "btn_trial_text": "trial",
-    "btn_profile_text": "profile",
-    "btn_my_keys_text": "my_keys",
-    "btn_buy_key_text": "buy_key",
-    "btn_topup_text": "topup",
-    "btn_referral_text": "referral",
-    "btn_support_text": "support",
-    "btn_about_text": "about",
-    "btn_admin_text": "admin",
-}
 ADMIN_MENU_HIDDEN_CALLBACKS = {
     "admin_monitor", "admin_backup_db", "admin_restore_db",
     "admin_admins_menu", "admin_plans", "admin_trial",
@@ -571,25 +570,23 @@ def _save_settings_block(block: str | None):
             extra["revision"] = int(get_setting("referral_revision") or 0)
 
     update_settings_block(changes)
-    if block == "buttons":
-        _sync_main_menu_button_labels(changes)
     if "franchise_enabled" in changes:
         _apply_franchise_runtime(franchise_settings())
     return respond(message, **extra)
 
 
-def _sync_main_menu_button_labels(changes: dict[str, str]) -> None:
-    """Keep constructor button texts in step with the labels saved on that page."""
-    configs = {cfg.get("button_id"): cfg for cfg in get_button_configs_admin("main_menu", include_inactive=True)}
-    for setting_key, button_id in MAIN_MENU_LABEL_BUTTONS.items():
-        text = (changes.get(setting_key) or "").strip()
-        button = configs.get(button_id)
-        if not text or not button:
-            continue
-        if button_id == "my_keys" and "{len(user_keys)}" not in text and "{len(user_keys)}" in (button.get("text") or ""):
-            text = f"{text} ({{len(user_keys)}})"
-        if text != button.get("text"):
-            update_button_config(button["id"], text=text)
+def _sync_main_menu_label_setting(button: dict | None) -> None:
+    """Keep the fallback menu label in step with the constructor button text."""
+    if not button or button.get("menu_type") != "main_menu":
+        return
+    setting_key = MAIN_MENU_LABEL_SETTINGS.get(button.get("button_id"))
+    text = (button.get("text") or "").strip()
+    if not setting_key or not text:
+        return
+    if button.get("button_id") == "my_keys":
+        text = text.replace(" ({len(user_keys)})", "").replace("({len(user_keys)})", "").strip()
+    if text:
+        update_setting(setting_key, text)
 
 
 # === Franchise settings management (module level) ===
@@ -7158,6 +7155,7 @@ def create_webhook_app(bot_controller_instance):
             
             if success:
                 logger.info(f"Successfully updated button {button_id}")
+                _sync_main_menu_label_setting(get_button_config_by_db_id(button_id))
                 return jsonify({'success': True, 'message': 'Button configuration updated'})
             else:
                 logger.error(f"Failed to update button {button_id}")
@@ -7558,17 +7556,9 @@ def create_webhook_app(bot_controller_instance):
     def button_constructor_page():
         """Button constructor page"""
         template_data = get_common_template_data()
-        settings = get_all_settings()
-        button_labels = {}
-        for cfg in get_button_configs_admin("main_menu", include_inactive=True):
-            text = cfg.get("text") or ""
-            if cfg.get("button_id") == "my_keys":
-                text = text.replace(" ({len(user_keys)})", "").replace("({len(user_keys)})", "")
-            button_labels[cfg.get("button_id")] = text
         return render_template(
             'button_constructor.html',
-            settings=settings,
-            button_labels=button_labels,
+            settings=get_all_settings(),
             **template_data,
         )
 

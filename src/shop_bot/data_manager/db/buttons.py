@@ -329,6 +329,58 @@ def ensure_main_menu_referral_button() -> None:
         logging.error(f"Failed to ensure main menu referral button: {e}")
 
 
+def _admin_menu_row_before_back(cursor) -> int:
+    """Return a free admin-menu row and keep the back button under it."""
+    cursor.execute(
+        "SELECT COALESCE(MAX(row_position), -1) FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data != 'back_to_main_menu'"
+    )
+    row_pos = int(cursor.fetchone()[0] or -1) + 1
+    cursor.execute(
+        "SELECT id, row_position FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data = 'back_to_main_menu' LIMIT 1"
+    )
+    back = cursor.fetchone()
+    if back and int(back[1] or 0) <= row_pos:
+        cursor.execute(
+            "UPDATE button_configs SET row_position = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (row_pos + 1, row_pos + 1, back[0]),
+        )
+    return row_pos
+
+
+def _separate_overlapping_admin_buttons(cursor) -> None:
+    """Move admin buttons that share a cell or overflow a two-button row."""
+    cursor.execute(
+        """
+        SELECT id, row_position, column_position, sort_order
+        FROM button_configs
+        WHERE menu_type = 'admin_menu' AND is_active = 1
+        ORDER BY row_position, column_position, sort_order, id
+        """
+    )
+    buttons = cursor.fetchall()
+    seen_cells = set()
+    kept_in_row = {}
+    movers = []
+    for button_id, row_pos, column_pos, sort_order in buttons:
+        cell = (int(row_pos or 0), int(column_pos or 0))
+        row_count = kept_in_row.get(cell[0], 0)
+        if cell in seen_cells or row_count >= 2:
+            movers.append(button_id)
+            continue
+        seen_cells.add(cell)
+        kept_in_row[cell[0]] = row_count + 1
+    for button_id in movers:
+        row_pos = _admin_menu_row_before_back(cursor)
+        cursor.execute(
+            """
+            UPDATE button_configs
+            SET row_position = ?, column_position = 0, sort_order = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (row_pos, row_pos, button_id),
+        )
+
+
 def ensure_admin_menu_groups() -> None:
     """Show the live admin menu: drop buttons the bot already moved into submenus."""
     try:
@@ -342,6 +394,7 @@ def ensure_admin_menu_groups() -> None:
                 f"DELETE FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data IN ({placeholders})",
                 ADMIN_MENU_MOVED_CALLBACKS,
             )
+            missing = []
             for button_id, text, callback_data, column in (
                 ("system_menu", "🖥 Система", "admin_system_menu", 0),
                 ("settings_menu", "⚙️ Настройки", "admin_settings_menu", 1),
@@ -350,21 +403,20 @@ def ensure_admin_menu_groups() -> None:
                     "SELECT 1 FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data = ? LIMIT 1",
                     (callback_data,),
                 )
-                if cursor.fetchone():
-                    continue
-                cursor.execute(
-                    "SELECT COALESCE(MAX(row_position), 0) FROM button_configs WHERE menu_type = 'admin_menu' AND callback_data = 'start_broadcast'"
-                )
-                row = cursor.fetchone()
-                row_pos = int(row[0] or 2)
-                cursor.execute(
-                    """
-                    INSERT INTO button_configs
-                        (menu_type, button_id, text, callback_data, row_position, column_position, sort_order, button_width, is_active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)
-                    """,
-                    ("admin_menu", button_id, text, callback_data, row_pos, column, 100 + column),
-                )
+                if not cursor.fetchone():
+                    missing.append((button_id, text, callback_data, column))
+            if missing:
+                row_pos = _admin_menu_row_before_back(cursor)
+                for button_id, text, callback_data, column in missing:
+                    cursor.execute(
+                        """
+                        INSERT INTO button_configs
+                            (menu_type, button_id, text, callback_data, row_position, column_position, sort_order, button_width, is_active)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)
+                        """,
+                        ("admin_menu", button_id, text, callback_data, row_pos, column, 100 + column),
+                    )
+            _separate_overlapping_admin_buttons(cursor)
             conn.commit()
     except sqlite3.Error as e:
         logging.error(f"Failed to reconcile admin menu buttons: {e}")

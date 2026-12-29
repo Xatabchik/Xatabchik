@@ -2335,7 +2335,8 @@ def create_dynamic_keyboard(
             ]
             gifts_count = len(gift_keys)
         keys_count = len(regular_keys)
-        buy_text_setting = (get_setting("btn_buy_key_text") or "🛒 Купить ключ")
+        buy_button = next((btn for btn in button_configs if btn.get("button_id") == "buy_key" or btn.get("callback_data") == "buy_new_key"), None)
+        buy_text_setting = ((buy_button or {}).get("text") or "").strip() or (get_setting("btn_buy_key_text") or "🛒 Купить ключ")
         replaced_my_keys_with_buy = False
         has_balance = any(btn.get("callback_data") == "referral_my_balance" for btn in button_configs)
         

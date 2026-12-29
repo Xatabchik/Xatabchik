@@ -182,38 +182,18 @@
     <h3 class="card-title">Кнопки</h3>
   </div>
   <div class="card-body">
-    <div class="text-secondary mb-3">Подписи главного меню и кнопки в карточке ключа</div>
+    <div class="text-secondary mb-3">Кнопка возврата в меню и кнопка в карточке ключа</div>
     <form action="{{ url_for('settings_page') }}" method="post" autocomplete="off">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="settings_block" value="buttons">
       <input type="hidden" name="next_page" value="button-constructor">
       <div class="row g-3">
-        {% set label_fields = [
-          ('btn_trial_text', 'trial', 'Пробный период', '🎁 Попробовать бесплатно'),
-          ('btn_profile_text', 'profile', 'Профиль', '👤 Мой профиль'),
-          ('btn_my_keys_text', 'my_keys', 'Мои ключи', '🔑 Мои ключи'),
-          ('btn_buy_key_text', 'buy_key', 'Купить ключ', '🛒 Купить ключ'),
-          ('btn_topup_text', 'topup', 'Пополнить', '💳 Пополнить баланс'),
-          ('btn_referral_text', 'referral', 'Рефералка', '🤝 Реферальная программа'),
-          ('btn_support_text', 'support', 'Поддержка', '🆘 Поддержка'),
-          ('btn_about_text', 'about', 'О проекте', 'ℹ️ О проекте'),
-          ('btn_admin_text', 'admin', 'Админка', '⚙️ Админка'),
-        ] %}
-        {% for name, button_id, label, placeholder in label_fields %}
-        <div class="col-12 col-md-6 col-xl-3">
-          <label class="form-label" for="{{ name }}">{{ label }}</label>
-          <input class="form-control" type="text" id="{{ name }}" name="{{ name }}"
-                 value="{{ button_labels.get(button_id) or settings.get(name) or '' }}"
-                 placeholder="{{ placeholder }}">
-        </div>
-        {% endfor %}
-        <div class="col-12 col-md-6 col-xl-3">
+        <div class="col-12 col-md-6">
           <label class="form-label" for="btn_back_to_menu_text">Назад в меню</label>
           <input class="form-control" type="text" id="btn_back_to_menu_text" name="btn_back_to_menu_text"
                  value="{{ settings.get('btn_back_to_menu_text') or '' }}" placeholder="⬅️ Назад в меню">
         </div>
       </div>
-      <div class="form-text mt-2">У «Мои ключи» счётчик «(N)» добавляется автоматически.</div>
       <div class="mt-3">
         <div class="form-label">Кнопки в карточке ключа</div>
         <div class="form-check">

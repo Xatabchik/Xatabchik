@@ -106,6 +106,7 @@ def test_rendered_forms_match_save_scopes(client, temp_db):
     assert 'name="settings_block" value="buttons"' in constructor
     assert 'name="next_page" value="button-constructor"' in constructor
     assert "key_info_show_connect_device" in constructor and "btn_back_to_menu_text" in constructor
+    assert "btn_trial_text" not in constructor and "btn_about_text" not in constructor and "btn_my_keys_text" not in constructor
     assert "key_info_show_howto" not in constructor and "btn_howto_text" not in constructor
     assert 'value="profile_menu"' not in constructor and 'value="support_menu"' not in constructor
 
@@ -118,15 +119,20 @@ def test_button_labels_save_on_the_constructor_and_update_the_menu(client, temp_
     response = client.post("/settings", data={
         "settings_block": "buttons",
         "next_page": "button-constructor",
-        "btn_about_text": "О сервисе",
-        "btn_my_keys_text": "Ключи",
+        "btn_back_to_menu_text": "В меню",
         "key_info_show_connect_device": "true",
     })
     assert response.status_code == 302
     assert response.location.endswith("/button-constructor")
-    assert temp_db.get_setting("btn_about_text") == "О сервисе"
+    assert temp_db.get_setting("btn_back_to_menu_text") == "В меню"
+    about = temp_db.get_button_config("main_menu", "about")
+    updated = client.put(f"/api/button-configs/{about['id']}", json={"text": "О сервисе"})
+    assert updated.status_code == 200
     assert temp_db.get_button_config("main_menu", "about")["text"] == "О сервисе"
-    assert temp_db.get_button_config("main_menu", "my_keys")["text"] == "Ключи ({len(user_keys)})"
+    assert temp_db.get_setting("btn_about_text") == "О сервисе"
+    my_keys = temp_db.get_button_config("main_menu", "my_keys")
+    client.put(f"/api/button-configs/{my_keys['id']}", json={"text": "Ключи ({len(user_keys)})"})
+    assert temp_db.get_setting("btn_my_keys_text") == "Ключи"
     menu = client.get("/api/button-configs/admin_menu").json["data"]
     callbacks = {item["callback_data"] for item in menu}
     assert "admin_system_menu" in callbacks and "admin_settings_menu" in callbacks
@@ -268,6 +274,44 @@ def test_referrals_return_revision_for_next_edit_and_reject_stale_changes(client
     updated = client.post("/settings", headers=AJAX, data=data)
     assert updated.json["revision"] == revision + 2
     assert temp_db.get_setting("enable_referral_days_bonus") == "true"
+
+
+def test_overlapping_admin_buttons_are_moved_apart(temp_db):
+    import sqlite3
+    from shop_bot.bot.keyboards import create_dynamic_admin_menu_keyboard
+
+    temp_db.initialize_db()
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute(
+            "UPDATE button_configs SET row_position = 4, column_position = 1 WHERE menu_type = 'admin_menu' AND callback_data = 'start_broadcast'"
+        )
+        conn.execute(
+            "UPDATE button_configs SET row_position = 4, column_position = 0 WHERE menu_type = 'admin_menu' AND callback_data = 'admin_system_menu'"
+        )
+        conn.execute(
+            "UPDATE button_configs SET row_position = 4, column_position = 1 WHERE menu_type = 'admin_menu' AND callback_data = 'admin_settings_menu'"
+        )
+        conn.commit()
+    temp_db.ensure_admin_menu_groups()
+    buttons = [cfg for cfg in temp_db.get_button_configs("admin_menu")]
+    cells = [(cfg["row_position"], cfg["column_position"]) for cfg in buttons]
+    assert len(cells) == len(set(cells))
+    assert all(sum(1 for cfg in buttons if cfg["row_position"] == row) <= 2 for row, _ in cells)
+    texts = [button.text for row in create_dynamic_admin_menu_keyboard().inline_keyboard for button in row]
+    assert any("Настройки" in text for text in texts)
+    assert any("Рассылка" in text for text in texts)
+    assert any("Система" in text for text in texts)
+
+
+def test_menu_without_keys_uses_the_constructor_buy_label(temp_db):
+    from shop_bot.bot.keyboards import create_dynamic_main_menu_keyboard
+
+    temp_db.initialize_db()
+    buy = temp_db.get_button_config("main_menu", "buy_key")
+    temp_db.update_button_config(buy["id"], text="🛒 Купить доступ")
+    labels = [button.text for row in create_dynamic_main_menu_keyboard([], False, False).inline_keyboard for button in row]
+    assert "🛒 Купить доступ" in labels
+    assert labels.count("🛒 Купить доступ") == 1
 
 
 def test_fetch_reports_auth_and_csrf_errors_as_json(client):
