@@ -97,9 +97,10 @@
     remember(picker.value);
     navigate(picker.value);
   });
+  let fitting = false;
   root.addEventListener('toggle', event => {
     const block = event.target;
-    if (!block.matches('.settings-block') || block.closest('[hidden]')) return;
+    if (fitting || !block.matches('.settings-block') || block.closest('[hidden]')) return;
     if (block.open) remember(block.id);
     else if (location.hash === '#' + block.id) remember(picker.value);
   }, true);
@@ -319,10 +320,40 @@
   const upload = root.querySelector('#db_file');
   archive.addEventListener('change', () => { upload.value = ''; });
   upload.addEventListener('change', () => { archive.value = ''; });
+  function fitCards() {
+    const workspace = root.querySelector('.settings-workspace');
+    const nav = root.querySelector('.settings-nav');
+    fitting = true;
+    try {
+    workspace.style.minHeight = '';
+    nav.style.minHeight = '';
+    const open = [...root.querySelectorAll('.settings-block')].filter(block => block.open);
+    open.forEach(block => { block.open = false; });
+    const shown = groups.find(group => !group.hidden) || groups[0];
+    const query = search.value;
+    const resultsHidden = results.hidden;
+    results.hidden = true;
+    let max = nav.offsetHeight;
+    for (const group of groups) {
+      for (const other of groups) other.hidden = other !== group;
+      max = Math.max(max, workspace.offsetHeight);
+    }
+    for (const group of groups) group.hidden = group !== shown;
+    results.hidden = resultsHidden;
+    search.value = query;
+    open.forEach(block => { block.open = true; });
+    workspace.style.minHeight = max + 'px';
+    nav.style.minHeight = getComputedStyle(nav.querySelector('nav')).display === 'none' ? '' : max + 'px';
+    } finally {
+      fitting = false;
+    }
+  }
   groupPayments();
   const initial = location.hash.slice(1) || new URLSearchParams(location.search).get('tab');
   navigate(initial, !!initial);
   root.classList.add('settings-ready');
+  fitCards();
+  window.addEventListener('resize', fitCards);
   clearPageAutofill();
   for (const delay of [300, 1200, 3000]) setTimeout(clearPageAutofill, delay);
 })();

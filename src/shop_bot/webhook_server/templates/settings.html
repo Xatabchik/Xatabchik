@@ -45,11 +45,6 @@
 <div id="settings">
   <div class="settings-header">
     <h1 class="page-title">Настройки</h1>
-    <label class="settings-search">
-      <i class="ti ti-search" aria-hidden="true"></i>
-      <input class="form-control" type="search" id="settings-search" autocomplete="off"
-             aria-label="Поиск по настройкам" placeholder="Найти настройку: СБП, триал, SMTP…">
-    </label>
   </div>
   <div id="settings-unsaved" class="settings-unsaved" hidden>
     <div>
@@ -70,6 +65,11 @@
   <div class="settings-layout">
     <aside class="settings-nav">
       <div class="settings-nav-head">Разделы</div>
+      <label class="settings-search">
+        <i class="ti ti-search" aria-hidden="true"></i>
+        <input class="form-control" type="search" id="settings-search" autocomplete="off"
+               aria-label="Поиск по настройкам" placeholder="Найти настройку">
+      </label>
       <nav aria-label="Разделы настроек">
         {% for key, label, icon in groups %}
           <a href="#{{ key }}" data-group="{{ key }}"><i class="ti ti-{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
