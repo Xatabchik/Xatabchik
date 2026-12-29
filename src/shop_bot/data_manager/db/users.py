@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timezone, timedelta
 import logging
 import json
+import math
 import re
 
 PHONE_ERROR = "Укажите телефон цифрами, от 10 до 15 знаков."
@@ -17,7 +18,6 @@ __all__ = (
     "create_utm_link",
     "delete_utm_link",
     "log_utm_visit",
-    "set_user_utm_slug_if_absent",
     "get_utm_analytics",
     "is_email_only_user",
     "get_admin_ids",
@@ -148,9 +148,17 @@ def create_utm_link(
     budget: float | None = None,
     created_by: int | None = None,
 ) -> bool:
-    slug_s = re.sub(r"[^a-zA-Z0-9_\-]", "", (slug or "").strip())
-    if not slug_s:
+    slug_s = (slug or "").strip()
+    # Telegram limits the complete start payload (including "utm_") to 64 characters.
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", slug_s):
         return False
+    if budget is not None:
+        try:
+            budget = float(budget)
+        except (ValueError, TypeError):
+            return False
+        if not math.isfinite(budget) or budget < 0:
+            return False
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
@@ -159,8 +167,7 @@ def create_utm_link(
                 INSERT INTO utm_links (slug, source, medium, campaign, content, term, label, comment, budget, created_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (slug_s, source, medium, campaign, content, term, label, comment,
-                 float(budget) if budget is not None else None, created_by),
+                (slug_s, source, medium, campaign, content, term, label, comment, budget, created_by),
             )
             conn.commit()
             return True
@@ -189,78 +196,77 @@ def delete_utm_link(slug: str) -> bool:
 
 
 def log_utm_visit(slug: str, user_id: int | None, event_type: str) -> None:
-    """Best-effort запись события UTM (клик/старт/регистрация/оплата). Никогда не бросает исключение наружу."""
+    """Записываем только события действующих ссылок, не блокируя онбординг."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT INTO utm_visits (slug, user_id, event_type) VALUES (?, ?, ?)",
-                ((slug or "").strip(), user_id, (event_type or "").strip()),
+            conn.execute(
+                """INSERT INTO utm_visits (slug, user_id, event_type)
+                   SELECT slug, ?, ? FROM utm_links WHERE slug = ? AND is_active = 1""",
+                (user_id, (event_type or "").strip(), (slug or "").strip()),
             )
-            conn.commit()
     except Exception as e:
         logging.warning(f"log_utm_visit failed for slug={slug}: {e}")
 
 
-def set_user_utm_slug_if_absent(user_id: int, slug: str) -> bool:
-    """First-touch атрибуция: записать utm_slug пользователю только если он ещё не задан."""
+def _attribute_new_signup(cursor, user_id: int) -> None:
+    """Called only by the winning INSERT. Starts survive captcha and FSM resets."""
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE users SET utm_slug = ? WHERE telegram_id = ? AND (utm_slug IS NULL OR utm_slug = '')",
-                ((slug or "").strip(), int(user_id)),
-            )
-            conn.commit()
-            return cursor.rowcount > 0
+        # Use the same 24h window as bot invitations, with id breaking same-second ties.
+        first = cursor.execute("""
+            SELECT v.slug FROM utm_visits v JOIN utm_links l ON l.slug = v.slug
+            WHERE v.user_id = ? AND v.event_type = 'start' AND l.is_active = 1
+              AND v.created_at >= l.created_at
+              AND v.created_at BETWEEN datetime('now', '-24 hours') AND CURRENT_TIMESTAMP
+            ORDER BY v.created_at, v.id LIMIT 1
+        """, (user_id,)).fetchone()
+        if first:
+            # Historical users.utm_slug could be set by ANY later /start. Record
+            # proof of signup in this transaction; never infer it from that field alone.
+            cursor.execute("""
+                INSERT INTO utm_visits (slug, user_id, event_type, created_at)
+                SELECT ?, telegram_id, 'registration', registration_date FROM users WHERE telegram_id = ?
+            """, (first[0], user_id))
+            cursor.execute("UPDATE users SET utm_slug = ? WHERE telegram_id = ?", (first[0], user_id))
     except sqlite3.Error as e:
-        logging.error(f"Failed to set utm_slug for user {user_id}: {e}")
-        return False
+        logging.warning("UTM attribution failed for user %s: %s", user_id, e)
 
 
 def get_utm_analytics() -> list[dict]:
-    """Эффективность UTM-меток (Этап 5.4): клики, регистрации, оплаты, выручка, ROI (если задан budget)."""
-    result: list[dict] = []
+    """Все старты; регистрации и внешние платежи — только подтверждённой когорты."""
     try:
         with sqlite3.connect(DB_FILE) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            links = [dict(r) for r in cursor.execute("SELECT * FROM utm_links ORDER BY created_at DESC").fetchall()]
-
-            cursor.execute("SELECT slug, COUNT(*) FROM utm_visits WHERE event_type = 'start' GROUP BY slug")
-            clicks_map = {row[0]: row[1] for row in cursor.fetchall()}
-
-            cursor.execute("SELECT utm_slug, COUNT(*) FROM users WHERE utm_slug IS NOT NULL AND utm_slug <> '' GROUP BY utm_slug")
-            regs_map = {row[0]: row[1] for row in cursor.fetchall()}
-
-            cursor.execute(
-                f"""
-                SELECT u.utm_slug, COUNT(*), COALESCE(SUM(t.amount_rub), 0)
-                FROM transactions t
-                JOIN users u ON u.telegram_id = t.user_id
-                WHERE u.utm_slug IS NOT NULL AND u.utm_slug <> '' AND {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                GROUP BY u.utm_slug
-                """
-            )
-            payments_map = {row[0]: (row[1], row[2]) for row in cursor.fetchall()}
-
-            for link in links:
-                slug = link["slug"]
-                clicks = int(clicks_map.get(slug, 0))
-                regs = int(regs_map.get(slug, 0))
-                pays_cnt, pays_sum = payments_map.get(slug, (0, 0.0))
-                link["clicks"] = clicks
-                link["registrations"] = regs
-                link["payments"] = int(pays_cnt or 0)
-                link["revenue"] = float(pays_sum or 0.0)
-                budget = link.get("budget")
-                link["roi_pct"] = ((link["revenue"] - budget) / budget * 100.0) if budget else None
-                result.append(link)
-
-            result.sort(key=lambda l: l["revenue"], reverse=True)
+            # Transactions written with CURRENT_TIMESTAMP have second precision.
+            rows = conn.execute(f"""
+                WITH starts AS (
+                    SELECT v.slug, COUNT(*) AS starts, COUNT(DISTINCT v.user_id) AS unique_users
+                    FROM utm_visits v JOIN utm_links l ON l.slug = v.slug
+                    WHERE v.event_type = 'start' AND v.created_at >= l.created_at GROUP BY v.slug
+                ), signups AS (
+                    SELECT DISTINCT v.slug, v.user_id, v.created_at
+                    FROM utm_visits v JOIN users u ON u.telegram_id = v.user_id
+                    WHERE v.event_type = 'registration' AND u.utm_slug = v.slug
+                      AND u.registration_date = v.created_at
+                ), metrics AS (
+                    SELECT s.slug, COUNT(DISTINCT s.user_id) AS registrations,
+                           COUNT(DISTINCT t.user_id) AS paid_users, COUNT(t.payment_id) AS payments,
+                           SUM(t.amount_rub) AS revenue
+                    FROM signups s LEFT JOIN transactions t ON t.user_id = s.user_id
+                      AND datetime(t.created_date) >= datetime(s.created_at)
+                      AND {_income_sql('t')}
+                    GROUP BY s.slug
+                )
+                SELECT l.*, COALESCE(s.starts, 0) AS starts, COALESCE(s.unique_users, 0) AS unique_users,
+                       COALESCE(m.registrations, 0) AS registrations, COALESCE(m.paid_users, 0) AS paid_users,
+                       COALESCE(m.payments, 0) AS payments, COALESCE(m.revenue, 0) AS revenue,
+                       CASE WHEN l.budget > 0 THEN COALESCE(m.revenue, 0) * 100.0 / l.budget END AS roas_pct
+                FROM utm_links l LEFT JOIN starts s ON s.slug = l.slug LEFT JOIN metrics m ON m.slug = l.slug
+                ORDER BY revenue DESC, l.created_at DESC, l.id DESC
+            """)
+            return [dict(row) for row in rows]
     except sqlite3.Error as e:
         logging.error(f"Failed to get utm analytics: {e}")
-    return result
+        return []
 
 
 def is_email_only_user(telegram_id: int | None) -> bool:
@@ -327,6 +333,7 @@ def _register_user(cursor, telegram_id: int, username: str, referrer_id) -> bool
         (telegram_id, username, datetime.now(timezone.utc).replace(tzinfo=None), referrer_id),
     )
     if cursor.rowcount:
+        _attribute_new_signup(cursor, telegram_id)
         return True
     cursor.execute("UPDATE users SET username = ? WHERE telegram_id = ?", (username, telegram_id))
     return False
@@ -741,6 +748,7 @@ def delete_user_completely(user_id: int) -> bool:
                 "DELETE FROM captcha_challenges WHERE user_id = ?",
                 (user_id,),
             )
+            cursor.execute("DELETE FROM utm_visits WHERE user_id = ?", (user_id,))
 
             cursor.execute(
                 "DELETE FROM referral_intents WHERE user_id = ? OR referrer_id = ?", (user_id, user_id)

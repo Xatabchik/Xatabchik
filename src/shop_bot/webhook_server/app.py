@@ -1603,7 +1603,13 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def analytics_utm_page():
         links = get_utm_analytics()
-        bot_username = (get_setting('telegram_bot_username') or '').strip()
+        query = request.args.get('q', '').strip().casefold()
+        if query:
+            links = [link for link in links if any(
+                query in (link[key] or '').casefold()
+                for key in ('slug', 'label', 'source', 'medium', 'campaign')
+            )]
+        bot_username = (get_setting('telegram_bot_username') or '').strip().lstrip('@')
         common_data = get_common_template_data()
         return render_template(
             'analytics/utm.html',
@@ -1631,7 +1637,7 @@ def create_webhook_app(bot_controller_instance):
         if ok:
             flash('UTM-метка создана.', 'success')
         else:
-            flash('Не удалось создать метку (пустой/занятый slug).', 'danger')
+            flash('Проверьте бюджет и код метки: он должен быть уникальным, от 1 до 60 символов (A–Z, a–z, 0–9, _ и -).', 'danger')
         return redirect(url_for('analytics_utm_page'))
 
     @flask_app.route('/analytics/utm/<path:slug>/delete', methods=['POST'])
