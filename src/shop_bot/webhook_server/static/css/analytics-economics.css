@@ -1,0 +1,78 @@
+.costs :is(p, small, time, dt) {
+  color: var(--text-1);
+  font-weight: 400;
+  font-size: 13px;
+}
+.costs p { margin: 4px 0 12px; }
+.costs p:empty { display: none; }
+.costs h3 { margin: 24px 0 12px; font-size: 16px; }
+.costs h4 { margin: 0; font-size: 15px; }
+.costs label { display: block; min-width: 0; }
+.costs :is(.form-control, .form-select) { margin-top: 5px; color-scheme: dark; }
+.cost-money, .cost-row small { display: block; }
+.cost-presets, .cost-row, .cost-actions, .cost-server header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.cost-presets { justify-content: start; gap: 4px; margin: 16px 0; }
+.cost-presets a {
+  color: var(--text-1);
+  text-decoration: none;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+.cost-presets a:hover { background: var(--surface-1); color: var(--text-0); }
+.cost-presets a[aria-current], .cost-active {
+  background: var(--success-bg);
+  color: var(--report-accent);
+}
+.costs > .cost-editor, .cost-server {
+  padding: 0 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-1);
+  border-radius: 18px;
+  background: var(--surface-1);
+}
+.costs > .cost-editor > summary { color: var(--report-accent); }
+.cost-server { padding-block: 16px; }
+.cost-server details { border-top: 1px solid var(--border-1); }
+.cost-comment { white-space: pre-wrap; }
+.cost-state { font-size: 12px; border-radius: 20px; padding: 4px 10px; }
+.cost-inactive { color: var(--warning); background: var(--warning-bg); }
+.cost-archived { color: var(--text-1); background: var(--bg-1); }
+.cost-facts, .cost-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.cost-facts dd { margin: 3px 0 0; font-weight: 500; }
+.cost-groups { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.cost-row { padding: 10px 0; font-size: 13px; }
+.cost-row + .cost-row { border-top: 1px solid var(--border-1); }
+.cost-row strong { text-align: right; }
+.cost-scroll, .cost-events { max-height: 23rem; overflow: auto; }
+.cost-events { list-style: none; padding: 0; }
+.cost-events li {
+  display: grid;
+  grid-template-columns: minmax(0, 185px) minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 0 10px 12px;
+  border-left: 2px solid var(--border-2);
+}
+.cost-events li:first-child { border-color: var(--report-accent); }
+.cost-events p { margin: 0; }
+.cost-editor form { padding-bottom: 16px; }
+.costs .cost-danger summary, .costs .cost-danger summary i { color: var(--error); }
+.cost-actions .cost-danger { border: 0; }
+.cost-actions .cost-danger[open] { flex-basis: 100%; }
+@container report (max-width: 520px) {
+  .cost-events li { grid-template-columns: 1fr; }
+  .costs > .cost-editor, .cost-server { padding-inline: 12px; }
+  .costs .settings-fields, .costs .analytics-summary { grid-template-columns: minmax(0, 1fr); }
+  .cost-presets a { padding: 10px 8px; }
+}

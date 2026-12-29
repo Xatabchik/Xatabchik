@@ -1,121 +1,206 @@
-{% extends "base.html" %}
-
-{% block title %}Продажи и аналитика — Серверы и экономика{% endblock %}
-
-{% block content %}
-<div class="page-header d-print-none mb-3">
-  <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
-</div>
-
-{% include "analytics/_tabs.html" %}
-
-<div class="alert alert-warning">
-  Учёт расходов ведётся отдельно от технической конфигурации серверов (раздел «Мониторинг»/хосты не затрагивается).
-  Расчёт маржи — приблизительный: сопоставляются только суммарная выручка и суммарные расходы, без привязки конкретного сервера к конкретному клиенту.
-</div>
-
-<div class="row row-deck row-cards mb-3">
-  {% for currency, cost in summary.total_monthly_cost_by_currency.items() %}
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Расходы в месяц ({{ currency }})</div>
-      <div class="h1 mb-0">{{ "%.2f"|format(cost) }}</div>
-    </div></div>
-  </div>
-  {% endfor %}
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Выручка за 30 дней</div>
-      <div class="h1 mb-0">{{ "%.2f"|format(summary.revenue_30d) }} ₽</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6 col-lg-3">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Gross profit (оценка, RUB)</div>
-      <div class="h1 mb-0">{{ "%.2f"|format(summary.gross_profit_estimate_by_currency.get('RUB', 0)) }} ₽</div>
-    </div></div>
-  </div>
-</div>
-
-<div class="row">
-  <div class="col-lg-6">
-    <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title">По провайдерам</h3></div>
-      <div class="table-responsive">
-        <table class="table table-vcenter card-table">
-          <thead><tr><th>Провайдер</th><th>Расходы/мес</th></tr></thead>
-          <tbody>
-            {% for r in summary.by_provider %}
-            <tr><td>{{ r.provider }}</td><td>{{ "%.2f"|format(r.monthly_cost) }}</td></tr>
-            {% else %}
-            <tr><td colspan="2" class="text-center text-secondary py-4">Нет данных</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
+{% extends 'analytics/_layout.html' %}
+{% block analytics_content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/analytics-economics.css') }}">
+{% set statuses = {'active': 'Активен', 'inactive': 'Неактивен', 'archived': 'В истории'} %}
+{% set kinds = {'created': 'Добавлен', 'updated': 'Изменён', 'archived': 'Удалён', 'migrated': 'Перенесён из старого учёта'} %}
+{% set period = {'start': summary.start, 'end': summary.end} %}
+{% macro money(amount, currency) -%}
+  {{ '{:,.2f}'.format(amount).replace(',', ' ').replace('.', ',') }} {{ currency }}
+{%- endmacro %}
+{% macro amounts(values) %}
+  {% for currency, amount in values.items() %}
+    <span class="cost-money">{{ money(amount, currency) }}</span>
+  {% else %}—{% endfor %}
+{% endmacro %}
+{% macro token(entry=none) %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if entry %}<input type="hidden" name="revision" value="{{ entry.revision }}">{% endif %}
+{% endmacro %}
+{% macro editor(entry=none) %}
+  {% set target = entry.id if entry else 0 %}
+  {% set invalid = edit_id == target %}
+  {% set stale = invalid and entry and request.form.get('revision') and request.form.revision != entry.revision|string %}
+  {% set data = request.form if invalid and not stale else entry or {} %}
+  {% set action = url_for('analytics_economics_edit_route', entry_id=entry.id, **period) if entry else url_for('analytics_economics_create_route', **period) %}
+  <details class="cost-editor" {% if invalid or (not entry and not summary.entries) %}open{% endif %}>
+    <summary><span>{{ 'Редактировать' if entry else 'Добавить сервер' }}</span><i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+    <form action="{{ action }}" method="post">
+      {{ token(entry) }}
+      {% if invalid %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+      <div class="settings-fields">
+        <label>Название сервера
+          <input class="form-control" name="server_label" required maxlength="160" value="{{ data.server_label or '' }}" placeholder="Например, Финляндия 01">
+        </label>
+        <label>Хост <small>необязательно</small>
+          <input class="form-control" name="linked_host_name" maxlength="255" value="{{ data.linked_host_name or '' }}" placeholder="fi-01.example.com">
+        </label>
+        <label>Провайдер
+          <input class="form-control" name="provider" maxlength="160" value="{{ data.provider or '' }}">
+        </label>
+        <label>Локация
+          <input class="form-control" name="location" maxlength="160" value="{{ data.location or '' }}" placeholder="Город или страна">
+        </label>
+        <label>Цена за месяц
+          <input class="form-control" name="monthly_cost" inputmode="decimal" required maxlength="15"
+                 value="{{ data.get('monthly_cost', '') }}" placeholder="0,00">
+        </label>
+        <label>Валюта
+          <input class="form-control" name="currency" required pattern="[A-Za-z]{3}" maxlength="3"
+                 list="cost-currencies" value="{{ data.get('currency', 'RUB') }}" title="Три латинские буквы">
+        </label>
+        <label>Состояние
+          <select name="status" class="form-select">
+            <option value="active">Активен</option>
+            <option value="inactive" {% if data.status == 'inactive' %}selected{% endif %}>Неактивен</option>
+          </select>
+        </label>
+        <label>Комментарий
+          <textarea class="form-control" name="comment" maxlength="2000" rows="2">{{ data.comment or '' }}</textarea>
+        </label>
       </div>
-    </div>
-  </div>
-  <div class="col-lg-6">
-    <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title">По локациям</h3></div>
-      <div class="table-responsive">
-        <table class="table table-vcenter card-table">
-          <thead><tr><th>Локация</th><th>Расходы/мес</th></tr></thead>
-          <tbody>
-            {% for r in summary.by_location %}
-            <tr><td>{{ r.location }}</td><td>{{ "%.2f"|format(r.monthly_cost) }}</td></tr>
-            {% else %}
-            <tr><td colspan="2" class="text-center text-secondary py-4">Нет данных</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Добавить запись о расходах</h3></div>
-  <div class="card-body">
-    <form method="post" action="{{ url_for('analytics_economics_create_route') }}" class="row g-2">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-      <div class="col-md-2"><input class="form-control form-control-sm" name="server_label" placeholder="Название" required></div>
-      <div class="col-md-2"><input class="form-control form-control-sm" name="linked_host_name" placeholder="Хост (необязательно)"></div>
-      <div class="col-md-2"><input class="form-control form-control-sm" name="provider" placeholder="Провайдер"></div>
-      <div class="col-md-2"><input class="form-control form-control-sm" name="location" placeholder="Локация"></div>
-      <div class="col-md-1"><input class="form-control form-control-sm" name="monthly_cost" type="number" step="0.01" placeholder="Цена/мес" required></div>
-      <div class="col-md-1"><input class="form-control form-control-sm" name="currency" placeholder="RUB" value="RUB"></div>
-      <div class="col-md-2"><button class="btn btn-primary btn-sm w-100" type="submit">Добавить</button></div>
+      <p>Цена и состояние действуют с момента сохранения. Прошлые начисления не изменятся.</p>
+      <button type="submit" class="btn btn-primary">{{ 'Сохранить изменения' if entry else 'Добавить сервер' }}</button>
     </form>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-header"><h3 class="card-title">Все записи расходов</h3></div>
-  <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead><tr><th>Название</th><th>Хост</th><th>Провайдер</th><th>Локация</th><th>Цена/мес</th><th>Статус</th><th></th></tr></thead>
-      <tbody>
-        {% for e in entries %}
-        <tr>
-          <td>{{ e.server_label }}</td>
-          <td>{{ e.linked_host_name or '—' }}</td>
-          <td>{{ e.provider or '—' }}</td>
-          <td>{{ e.location or '—' }}</td>
-          <td>{{ "%.2f"|format(e.monthly_cost) }} {{ e.currency }}</td>
-          <td>{{ e.status }}</td>
-          <td>
-            <form method="post" action="{{ url_for('analytics_economics_delete_route', entry_id=e.id) }}" onsubmit="return confirm('Удалить запись?')">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-              <button class="btn btn-outline-danger btn-sm" type="submit">Удалить</button>
-            </form>
-          </td>
-        </tr>
-        {% else %}
-        <tr><td colspan="7" class="text-center text-secondary py-4">Записей пока нет</td></tr>
+  </details>
+{% endmacro %}
+{% macro history(entry) %}
+  <details>
+    <summary>История изменений · {{ entry.events|length }}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+    <ol class="cost-events">
+      {% for event in entry.events|reverse %}
+        <li>
+          <time datetime="{{ event.at.isoformat() }}">{{ event.at.strftime('%d.%m.%Y %H:%M:%S') }} МСК</time>
+          <div>
+            <strong>{{ kinds[event.kind] }} · {{ event.server_label }}</strong>
+            {% set old = loop.nextitem %}
+            <p>
+              {% if old and event.status != old.status %}{{ statuses[old.status] }} → {% endif %}
+              {{ statuses[event.status] }} ·
+              {% if old and (event.currency != old.currency or event.monthly_cents != old.monthly_cents) %}
+                {{ money(old.monthly_cost, old.currency) }} →
+              {% endif %}
+              {{ money(event.monthly_cost, event.currency) }} / мес.
+            </p>
+            {% if event.provider or event.location or event.linked_host_name %}
+              <p>{{ [event.provider, event.location, event.linked_host_name]|select|join(' · ') }}</p>
+            {% endif %}
+            {% if event.comment %}<p class="cost-comment">{{ event.comment }}</p>{% endif %}
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+  </details>
+{% endmacro %}
+{% macro server(entry) %}
+  <article class="cost-server">
+    <header>
+      <h4>{{ entry.server_label }}</h4>
+      <span class="cost-state cost-{{ entry.status }}">{{ statuses[entry.status] }}</span>
+    </header>
+    <p>{{ [entry.provider, entry.location, entry.linked_host_name]|select|join(' · ') }}</p>
+    {% if entry.comment %}<p class="cost-comment">{{ entry.comment }}</p>{% endif %}
+    <dl class="cost-facts">
+      <div><dt>Цена за месяц</dt><dd>{{ money(entry.monthly_cost, entry.currency) }}</dd></div>
+      <div><dt>Расходы за период</dt><dd>{{ amounts(entry.costs) }}</dd></div>
+      <div><dt>{{ 'Удалён' if entry.status == 'archived' else 'В учёте с' }}</dt>
+        <dd>{{ (entry.events[-1] if entry.status == 'archived' else entry.events[0]).at.strftime('%d.%m.%Y %H:%M') }} МСК</dd>
+      </div>
+    </dl>
+    {% if entry.intervals %}
+      <details>
+        <summary>Расчёт за период<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+        {% for interval in entry.intervals|reverse %}
+          <div class="cost-row">
+            <span>{{ interval.start.strftime('%d.%m.%Y %H:%M:%S') }} — {{ interval.end.strftime('%d.%m.%Y %H:%M:%S') }} МСК
+              <small>{{ money(interval.rate, interval.currency) }} / мес.</small>
+            </span>
+            <strong>{{ money(interval.amount, interval.currency) }}</strong>
+          </div>
         {% endfor %}
-      </tbody>
-    </table>
+      </details>
+    {% endif %}
+    {{ history(entry) }}
+    {% if entry.status == 'archived' %}
+      <details class="cost-danger">
+        <summary>Удалить из истории<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+        <form method="post" action="{{ url_for('analytics_economics_purge_route', entry_id=entry.id, **period) }}">
+          {{ token() }}
+          <p>Карточка «{{ entry.server_label }}» и все её события будут удалены навсегда. В расходах останутся только обезличенные суммы по дням и валютам.</p>
+          <label class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="yes" required>
+            Подтверждаю окончательное удаление
+          </label>
+          <button class="btn btn-outline-danger" type="submit">Удалить навсегда</button>
+        </form>
+      </details>
+    {% else %}
+      {{ editor(entry) }}
+      <div class="cost-actions">
+        <form method="post" action="{{ url_for('analytics_economics_status_route', entry_id=entry.id, **period) }}">
+          {{ token(entry) }}
+          <button class="btn btn-outline-secondary" type="submit" name="status" value="{{ 'inactive' if entry.status == 'active' else 'active' }}">
+            {{ 'Остановить начисления' if entry.status == 'active' else 'Начать начисления' }}
+          </button>
+        </form>
+        <details class="cost-danger">
+          <summary>Удалить<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+          <form method="post" action="{{ url_for('analytics_economics_delete_route', entry_id=entry.id, **period) }}">
+            {{ token(entry) }}
+            <p>Начисления остановятся. Карточка и все расходы останутся в истории.</p>
+            <button class="btn btn-outline-danger" type="submit">Перенести в историю</button>
+          </form>
+        </details>
+      </div>
+    {% endif %}
+  </article>
+{% endmacro %}
+
+<h2>Серверы и экономика</h2>
+<div class="costs">
+  <p>Здесь ведётся только учёт расходов. Изменения не затрагивают хосты, ключи и мониторинг.</p>
+  <div class="cost-presets">
+    {% for name, start, end in periods %}
+      <a href="{{ url_for('analytics_economics_page', start=start, end=end) }}"
+         {% if start == summary.start and end == summary.end %}aria-current="true"{% endif %}>{{ name }}</a>
+    {% endfor %}
   </div>
+  <form class="analytics-tools" method="get" action="{{ url_for('analytics_economics_page') }}">
+    <label>С <input type="date" name="start" class="form-control" required value="{{ summary.start }}" max="{{ summary.now.date() }}"></label>
+    <label>По включительно <input type="date" name="end" class="form-control" required value="{{ summary.end }}" max="{{ summary.now.date() }}"></label>
+    <button class="btn btn-primary" type="submit">Показать</button>
+  </form>
+  <dl class="analytics-summary">
+    <div><dt>Расходы за период</dt><dd>{{ amounts(summary.by_currency) }}</dd></div>
+    <div><dt>В месяц сейчас</dt><dd>{{ amounts(summary.total_monthly_cost_by_currency) }}</dd></div>
+    <div><dt>Активных серверов</dt><dd>{{ summary.active_count }} из {{ summary.entries|length }}</dd></div>
+  </dl>
+  <p>Считаем только активное время. Даты — по Москве, сегодня учтено до {{ summary.now.strftime('%H:%M') }} МСК. Дневная ставка — цена за месяц, делённая на число дней в нём. За неполные сутки учитываем фактическое время. Итоги округляем после сложения, валюты не конвертируем.</p>
+  {% if summary.anonymous %}
+    <div class="cost-row"><span>Из них без привязки к серверу<small>После удаления из истории</small></span><strong>{{ amounts(summary.anonymous) }}</strong></div>
+  {% endif %}
+  {% if summary.daily %}
+    <details class="settings-block">
+      <summary>Разбивка расходов за период<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+      <div class="cost-groups">
+        {% for title, rows in [('По провайдерам', summary.by_provider), ('По локациям', summary.by_location), ('По дням', summary.daily)] %}
+          <div>
+            <h4>{{ title }}</h4>
+            <div class="cost-scroll">
+              {% for key, totals in rows.items() %}
+                <div class="cost-row"><span>{{ key if key is string else key.strftime('%d.%m.%Y') }}</span><strong>{{ amounts(totals) }}</strong></div>
+              {% else %}<p>Нет данных</p>{% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </details>
+  {% else %}<p>За этот период начислений нет.</p>{% endif %}
+  <h3>Серверы · {{ summary.entries|length }}</h3>
+  <datalist id="cost-currencies"><option value="RUB"><option value="USD"><option value="EUR"></datalist>
+  {{ editor() }}
+  {% for entry in summary.entries %}{{ server(entry) }}{% endfor %}
+  <details class="settings-block">
+    <summary>История удалённых серверов · {{ summary.archived|length }}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+    {% for entry in summary.archived %}{{ server(entry) }}{% else %}<p>Удалённых серверов пока нет.</p>{% endfor %}
+  </details>
 </div>
 {% endblock %}

@@ -130,7 +130,7 @@ from shop_bot.data_manager.database import get_all_key_ids, extend_key, set_key_
 from shop_bot.data_manager.database import (
     get_sales_overview, get_revenue_series, get_plans_analytics,
     get_payment_methods_analytics, get_referrals_analytics, get_top_referrers,
-    get_top_buyers, get_coupons_analytics, get_server_cost_entries,
+    get_top_buyers, get_coupons_analytics, purge_server_cost_entry,
     create_server_cost_entry, update_server_cost_entry, delete_server_cost_entry,
     get_economics_summary, get_revenue_forecast, get_utm_links, create_utm_link,
     get_utm_analytics, delete_utm_link,
@@ -1848,39 +1848,95 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/analytics/economics')
     @login_required
     def analytics_economics_page():
-        entries = get_server_cost_entries()
-        summary = get_economics_summary()
-        common_data = get_common_template_data()
+        return _economics_view()
+
+    def _economics_view(*, error=None, edit_id=None):
+        from datetime import date
+        from shop_bot.data_manager import server_costs
+
+        today = server_costs.now().date()
+        first = today.replace(day=1)
+        previous = first - timedelta(days=1)
+        periods = [
+            ('Сегодня', today, today),
+            ('7 дней', today - timedelta(days=6), today),
+            ('30 дней', today - timedelta(days=29), today),
+            ('Этот месяц', first, today),
+            ('Прошлый месяц', previous.replace(day=1), previous),
+        ]
+        try:
+            start = date.fromisoformat(request.args.get('start', first.isoformat()))
+            end = date.fromisoformat(request.args.get('end', today.isoformat()))
+            summary = get_economics_summary(start, end)
+        except ValueError:
+            flash('Проверьте даты. Укажите период по сегодняшний день включительно.', 'danger')
+            return redirect(url_for('analytics_economics_page'))
         return render_template(
             'analytics/economics.html',
-            active_tab='economics',
-            entries=entries,
-            summary=summary,
-            **common_data,
-        )
+            active_tab='economics', summary=summary, periods=periods,
+            error=error, edit_id=edit_id, **get_common_template_data(),
+        ), 400 if error else 200
+
+    def _economics_save(operation, message, *, edit_id=None):
+        try:
+            if not operation():
+                flash('Запись не найдена или уже перенесена в историю.', 'warning')
+            else:
+                flash(message, 'success')
+        except ValueError as exc:
+            if edit_id is not None:
+                return _economics_view(error=str(exc), edit_id=edit_id)
+            flash(str(exc), 'danger')
+        except sqlite3.Error:
+            logger.exception('Не удалось сохранить изменения в журнале серверов')
+            flash('Не удалось сохранить изменения. Повторите попытку.', 'danger')
+        return redirect(url_for('analytics_economics_page',
+                                start=request.args.get('start'), end=request.args.get('end')))
+
+    def _economics_fields(*, creating=False):
+        from shop_bot.data_manager.server_costs import FIELDS
+
+        fields = {field: request.form[field] for field in FIELDS if field in request.form}
+        if creating:
+            fields.setdefault('server_label', '')
+            fields.setdefault('monthly_cost', '')
+        return fields
 
     @flask_app.route('/analytics/economics/create', methods=['POST'])
     @login_required
     def analytics_economics_create_route():
-        create_server_cost_entry(
-            request.form.get('server_label') or '',
-            linked_host_name=request.form.get('linked_host_name') or None,
-            provider=request.form.get('provider') or None,
-            location=request.form.get('location') or None,
-            monthly_cost=float(request.form.get('monthly_cost') or 0),
-            currency=request.form.get('currency') or 'RUB',
-            status=request.form.get('status') or 'active',
-            comment=request.form.get('comment') or None,
-        )
-        flash('Запись о расходах добавлена.', 'success')
-        return redirect(url_for('analytics_economics_page'))
+        return _economics_save(lambda: create_server_cost_entry(**_economics_fields(creating=True)),
+                               'Сервер добавлен.', edit_id=0)
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/edit', methods=['POST'])
+    @login_required
+    def analytics_economics_edit_route(entry_id: int):
+        return _economics_save(
+            lambda: update_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             **_economics_fields()),
+            'Изменения сохранены.', edit_id=entry_id)
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/status', methods=['POST'])
+    @login_required
+    def analytics_economics_status_route(entry_id: int):
+        return _economics_save(
+            lambda: update_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             status=request.form.get('status')),
+            'Состояние сервера изменено.')
 
     @flask_app.route('/analytics/economics/<int:entry_id>/delete', methods=['POST'])
     @login_required
     def analytics_economics_delete_route(entry_id: int):
-        delete_server_cost_entry(entry_id)
-        flash('Запись удалена.', 'success')
-        return redirect(url_for('analytics_economics_page'))
+        return _economics_save(
+            lambda: delete_server_cost_entry(entry_id, revision=request.form.get('revision')),
+            'Сервер перенесён в историю. Начисления остановлены.')
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/purge', methods=['POST'])
+    @login_required
+    def analytics_economics_purge_route(entry_id: int):
+        return _economics_save(
+            lambda: purge_server_cost_entry(entry_id, confirmed=request.form.get('confirm') == 'yes'),
+            'Карточка и события удалены. Сохранены только обезличенные суммы по дням и валютам.')
 
     @flask_app.route('/analytics/forecast')
     @login_required
