@@ -354,7 +354,7 @@
 				{% endif %}
 			{% endwith %}
 
-				<main class="page-content{% if request.endpoint == 'settings_page' %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
+				<main class="page-content{% if request.endpoint == 'settings_page' or (request.endpoint and request.endpoint.startswith('analytics_')) %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
 			</div>
 		</div>
 
