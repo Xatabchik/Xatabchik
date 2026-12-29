@@ -1746,6 +1746,40 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
     _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
+    # Старые broadcast_sends подтверждают только факт отправки, не канал и не запуск.
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS broadcast_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'running',
+            started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            heartbeat_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            finished_at TIMESTAMP,
+            audience INTEGER NOT NULL,
+            recipients INTEGER NOT NULL
+        )
+        """
+    )
+    _ensure_index(cursor, "idx_broadcast_runs_campaign", "broadcast_runs", "campaign_id, id")
+    cursor.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_broadcast_running "
+        "ON broadcast_runs(campaign_id) WHERE status='running'"
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS broadcast_deliveries (
+            run_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            telegram INTEGER,
+            email INTEGER,
+            cabinet INTEGER,
+            finished_at TIMESTAMP,
+            PRIMARY KEY (run_id, user_id)
+        )
+        """
+    )
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS cabinet_notifications (

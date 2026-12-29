@@ -272,31 +272,9 @@ def get_pending_broadcast_recipients(campaign_id: int, interval_hours: int) -> l
     campaign = get_broadcast_campaign(campaign_id)
     if not campaign:
         return []
-    audience = list_broadcast_audience(campaign)
-    if not audience:
-        return []
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            if campaign.get("no_repeat"):
-                cursor.execute(
-                    """
-                    SELECT DISTINCT user_id FROM broadcast_sends
-                    WHERE campaign_id = ?
-                    """,
-                    (int(campaign_id),),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT DISTINCT user_id FROM broadcast_sends
-                    WHERE campaign_id = ?
-                      AND sent_at > datetime('now', '-' || ? || ' hours')
-                    """,
-                    (int(campaign_id), int(interval_hours)),
-                )
-            recently_sent = {row[0] for row in cursor.fetchall()}
-        return [uid for uid in audience if uid not in recently_sent]
+        campaign["interval_hours"] = interval_hours
+        return list(broadcast_preview(campaign)["recipients"])
     except sqlite3.Error as e:
         logging.error("Failed to get pending broadcast recipients: %s", e)
         return []
