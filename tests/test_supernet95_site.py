@@ -176,6 +176,8 @@ def test_site_cabinet_requires_session_and_reuses_authenticated_api(temp_db):
     assert "rows.length === 1" in cabinet_js.text
     assert "site-key-search-input" in cabinet_js.text
     assert "data.items" in cabinet_js.text
+    assert "openFoundKey" in cabinet_js.text
+    assert "_pendingKeysPageFocus" in cabinet_js.text
     assert 'class="site-home-overview-head"' in cabinet.text
     assert 'data-site-hash="subscriptions">Все</button>' in cabinet.text
     assert "bindDesktopBrand" in cabinet_js.text

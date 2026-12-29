@@ -592,11 +592,28 @@
         }
     }
 
+    function openFoundKey(item) {
+        closeKeySearch();
+        const field = document.getElementById('site-key-search-input');
+        const clearBtn = document.getElementById('site-key-search-clear');
+        if (field) field.value = '';
+        if (clearBtn) clearBtn.hidden = true;
+        const keyId = parseInt(item && item.key_id, 10);
+        if (keyId) {
+            window._pendingKeysPageFocus = { keyId: keyId, isGift: !!(item && item.is_gift) };
+        }
+        if (hashName() === 'subscriptions') {
+            showMiniPage('keys-page', 'nav-keys');
+            return;
+        }
+        go('subscriptions');
+    }
+
     async function renderKeySearch(query) {
         const panel = document.getElementById('site-key-search-panel');
         const clearBtn = document.getElementById('site-key-search-clear');
         if (!panel) return;
-        const q = query.trim();
+        const q = query.trim().slice(0, 128);
         if (clearBtn) clearBtn.hidden = !q;
         if (q.length < 2) {
             closeKeySearch();
@@ -620,26 +637,20 @@
                 panel.innerHTML = '<div class="site-cabinet-muted">Ключи не найдены</div>';
                 return;
             }
-            const openSearch = () => {
-                closeKeySearch();
-                const field = document.getElementById('site-key-search-input');
-                if (field) field.value = '';
-                if (clearBtn) clearBtn.hidden = true;
-                go('subscriptions');
-            };
-            panel.innerHTML = `<div class="site-key-search-meta">Найдено: ${Number(data.total) || items.length}</div>` + items.map((item) => {
+            panel.innerHTML = `<div class="site-key-search-meta">Найдено: ${Number(data.total) || items.length}</div>` + items.map((item, index) => {
                 const title = escapeText(item.name || 'Подписка');
                 const meta = [item.host_name, item.expire_date_str ? 'до ' + item.expire_date_str : '', item.remaining_str]
                     .filter(Boolean)
                     .map(escapeText)
                     .join(' · ');
-                return `<button type="button" class="site-key-search-hit">
+                return `<button type="button" class="site-key-search-hit" data-search-hit="${index}">
                     <span><strong>${title}</strong><span>${meta}</span></span>
                     <b>${escapeText(item.status_text || '')}</b>
                 </button>`;
             }).join('');
             panel.querySelectorAll('.site-key-search-hit').forEach((node) => {
-                node.addEventListener('click', openSearch);
+                const index = parseInt(node.getAttribute('data-search-hit') || '', 10);
+                node.addEventListener('click', () => openFoundKey(items[index]));
             });
         } catch (error) {
             panel.innerHTML = '<div class="site-cabinet-muted">Не удалось найти ключи</div>';

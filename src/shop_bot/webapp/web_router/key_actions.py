@@ -11,7 +11,7 @@
 # Модули-владельцы маршрутов не регистрируют, поэтому их ранний импорт
 # порядок маршрутов не сдвигает.
 from shop_bot.webapp.web_router._app import app
-from shop_bot.webapp.web_router._core import limiter
+from shop_bot.webapp.web_router._core import KEYS_SEARCH_RATE_LIMIT, limiter
 from shop_bot.webapp.web_router.models import (
     DeleteAllDevicesRequest,
     KeysLiveStateRequest,
@@ -196,6 +196,7 @@ async def api_user_transactions(
 
 
 @app.post("/api/keys/search")
+@limiter.limit(KEYS_SEARCH_RATE_LIMIT)
 async def api_keys_search(req: SearchKeysRequest, request: Request):
     try:
         user = _resolve_user_from_request_token({"token": req.token}, request)
@@ -209,6 +210,8 @@ async def api_keys_search(req: SearchKeysRequest, request: Request):
             return {"ok": False, "error": "Запрос поиска пустой"}
         if len(q) < 2:
             return {"ok": False, "error": "Минимум 2 символа для поиска"}
+        if len(q) > KEYS_SEARCH_QUERY_MAX_LEN:
+            return {"ok": False, "error": "Запрос поиска слишком длинный"}
 
         keys = search_user_keys_by_email(user_id, q)
         found_keys = keys[:20]
@@ -220,6 +223,8 @@ async def api_keys_search(req: SearchKeysRequest, request: Request):
         for key in found_keys:
             data = _process_key_data(key)
             items.append({
+                "key_id": data.get("key_id"),
+                "is_gift": bool(data.get("is_gift")),
                 "name": data.get("user_key_name") or data.get("name") or "Подписка",
                 "host_name": data.get("host_name") or "",
                 "expire_date_str": data.get("expire_date_str") or "",
