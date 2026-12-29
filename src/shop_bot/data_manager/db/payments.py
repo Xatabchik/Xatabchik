@@ -194,33 +194,37 @@ def cleanup_expired_pending_actions(max_age_hours: int = 72) -> int:
         return 0
 
 
-def get_payment_methods_analytics() -> list[dict]:
-    """Аналитика по методам оплаты (Этап 4.5): число транзакций, выручка, успешность, динамика."""
+def get_payment_methods_analytics(days: int | None = None) -> list[dict]:
+    """Положительные внешние попытки и доля успешных среди записей журнала."""
     result: list[dict] = []
+    today = get_msk_time().date()
+    start = (today - timedelta(days=days - 1)).isoformat() if days else None
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """
-                SELECT COALESCE(payment_method, 'N/A') AS pm,
-                       SUM(CASE WHEN status IN ('paid','success','succeeded') THEN 1 ELSE 0 END) AS success_cnt,
-                       SUM(CASE WHEN status IN ('paid','success','succeeded') THEN amount_rub ELSE 0 END) AS success_sum,
-                       COUNT(*) AS total_cnt
+                f"""
+                SELECT trim(payment_method) AS pm,
+                       COUNT(*) FILTER (WHERE {_ANALYTICS_SUCCESS_SQL}) AS success_cnt,
+                       TOTAL(amount_rub) FILTER (WHERE {_ANALYTICS_SUCCESS_SQL}) AS success_sum,
+                       COUNT(*) AS total_cnt,
+                       COUNT(*) FILTER (WHERE lower(trim(status)) = 'pending') AS pending_cnt
                 FROM transactions
-                WHERE LOWER(COALESCE(payment_method, '')) <> 'balance'
-                GROUP BY pm
-                ORDER BY success_sum DESC
-                """
+                WHERE {_EXTERNAL_TX_SQL}
+                  AND (:start IS NULL OR {_MSK_DAY_SQL} BETWEEN :start AND :today)
+                GROUP BY pm COLLATE NOCASE
+                ORDER BY success_sum DESC, pm
+                """,
+                {"start": start, "today": today.isoformat()},
             )
-            for pm, success_cnt, success_sum, total_cnt in cursor.fetchall() or []:
-                total_cnt = int(total_cnt or 0)
-                success_cnt = int(success_cnt or 0)
+            for pm, success_cnt, success_sum, total_cnt, pending_cnt in cursor:
                 result.append({
                     "payment_method": pm,
                     "success_transactions": success_cnt,
-                    "revenue": float(success_sum or 0.0),
+                    "revenue": success_sum,
                     "total_attempts": total_cnt,
-                    "success_rate_pct": (success_cnt / total_cnt * 100.0) if total_cnt > 0 else 0.0,
+                    "pending": pending_cnt,
+                    "success_rate_pct": success_cnt / total_cnt * 100,
                 })
     except sqlite3.Error as e:
         logging.error(f"Failed to get payment methods analytics: {e}")
