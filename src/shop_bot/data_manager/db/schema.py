@@ -1642,6 +1642,8 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
         )
     """)
     _ensure_index(cursor, "idx_server_cost_events_entry", "server_cost_events", "entry_id, id")
+    _ensure_table_column(cursor, "server_cost_events", "actor", "TEXT")
+    _ensure_table_column(cursor, "server_cost_events", "recorded_at", "TIMESTAMP")
     # Не храним даже идентификатор сервера после окончательного удаления.
     # Числитель в копейках × микросекундах может не поместиться в SQLite INTEGER.
     cursor.execute("""

@@ -142,3 +142,50 @@ def test_rollback_if_archive_deletion_fails(temp_db, at):
     assert report["by_currency"] == {"RUB": 100}
     assert not report["anonymous"]
     assert report["archived"][0]["server_label"] == "A"
+
+
+def test_external_income_uses_same_moscow_window_and_only_rub_costs(temp_db, at):
+    at("2025-01-02 00:00")
+    costs.create_server_cost_entry("Foreign", monthly_cost=310, currency="USD")
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("""
+            INSERT INTO transactions(payment_id,user_id,status,payment_method,amount_rub,created_date)
+            VALUES (?,1,?,?,?,?)
+        """, [
+            ("before", "success", "Card", 100, "2025-01-01 20:59:59"),
+            ("left", "paid", "Card", 200, "2025-01-01 21:00:00"),
+            ("middle", "completed", "Card", 10.5, "2025-01-02 08:55:11"),
+            ("internal", "success", "Balance", 5, "2025-01-02 08:55:11"),
+            ("failed", "failed", "Card", 10, "2025-01-02 08:55:11"),
+            ("after", "paid", "Card", 120, "2025-01-02 21:00:00"),
+        ])
+    at("2025-01-02 10:00")
+    today = date(2025, 1, 2)
+    report = costs.get_economics_summary(today)
+    assert report["income_rub"] == 200 and report["difference_rub"] is None
+    key = costs.create_server_cost_entry("Local", monthly_cost=3100, started_at="2025-01-02T00:00+03:00")
+    at("2025-01-03 00:00")
+    costs.delete_server_cost_entry(key)
+    costs.purge_server_cost_entry(key, confirmed=True)
+    report = costs.get_economics_summary(today, today)
+    assert report["income_rub"] == Decimal("210.50")
+    assert report["difference_rub"] == Decimal("110.50")
+    assert report["by_currency"] == {"USD": 10, "RUB": 100}
+
+
+def test_feed_does_not_reconstruct_old_prices_from_filtered_rows(temp_db, at):
+    at("2025-01-01 00:00")
+    key = costs.create_server_cost_entry("A", monthly_cost=25, actor="editor")
+    costs.create_server_cost_entry("B", monthly_cost=50)
+    at("2025-01-02 00:00")
+    costs.update_server_cost_entry(key, monthly_cost=35, status="inactive", actor="admin")
+    at("2025-01-03 00:00")
+    costs.delete_server_cost_entry(key, actor="editor")
+    report = costs.get_economics_summary()
+    entries = report["entries"] + report["archived"]
+    feed = costs.event_feed(entries, server_id=key, kind="price", start=date(2025, 1, 2))
+    assert feed == costs.event_feed(entries, kind="status")
+    assert len(feed) == 1 and feed[0]["actor"] == "admin"
+    assert feed[0]["changes"] == {"monthly_cost": 25, "status": "active"}
+    assert len(costs.event_feed(entries, server_id=key, end=date(2025, 1, 1))) == 1
+    assert costs.event_feed(entries)[0]["kind"] == "archived"

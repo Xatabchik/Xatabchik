@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/analytics-economics.css') }}">
 {% set statuses = {'active': 'Активен', 'inactive': 'Неактивен', 'archived': 'В истории'} %}
 {% set kinds = {'created': 'Добавлен', 'updated': 'Изменён', 'archived': 'Удалён', 'migrated': 'Перенесён из старого учёта'} %}
-{% set period = {'start': summary.start, 'end': summary.end} %}
+{% set period = {'start': request.args.get('start'), 'end': request.args.get('end')} %}
 {% macro money(amount, currency) -%}
   {{ '{:,.2f}'.format(amount).replace(',', ' ').replace('.', ',') }} {{ currency }}
 {%- endmacro %}
@@ -31,8 +31,16 @@
         <label>Название сервера
           <input class="form-control" name="server_label" required maxlength="160" value="{{ data.server_label or '' }}" placeholder="Например, Финляндия 01">
         </label>
-        <label>Хост <small>необязательно</small>
-          <input class="form-control" name="linked_host_name" maxlength="255" value="{{ data.linked_host_name or '' }}" placeholder="fi-01.example.com">
+        <label>Пакет <small>необязательно</small>
+          <select class="form-select" name="linked_host_name">
+            <option value="">Без привязки</option>
+            {% if entry and entry.linked_host_name and entry.linked_host_name not in packages %}
+              <option value="{{ entry.linked_host_name }}" {% if data.linked_host_name == entry.linked_host_name %}selected{% endif %}>{{ entry.linked_host_name }} (прежний)</option>
+            {% endif %}
+            {% for name in packages %}
+              <option value="{{ name }}" {% if data.linked_host_name == name %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
         </label>
         <label>Провайдер
           <input class="form-control" name="provider" maxlength="160" value="{{ data.provider or '' }}">
@@ -57,38 +65,54 @@
         <label>Комментарий
           <textarea class="form-control" name="comment" maxlength="2000" rows="2">{{ data.comment or '' }}</textarea>
         </label>
+        {% if not entry %}
+          <label>Начало учёта, МСК <small>необязательно</small>
+            <input class="form-control" type="datetime-local" name="started_at" min="1970-01-01T00:00"
+                   value="{{ data.started_at or '' }}">
+            <small>Если оставить пустым, учёт начнётся сейчас.</small>
+          </label>
+        {% endif %}
       </div>
-      <p>Цена и состояние действуют с момента сохранения. Прошлые начисления не изменятся.</p>
+      {% if entry %}<p>Цена и состояние действуют с момента сохранения. Прошлые начисления не изменятся.</p>
+      {% else %}<p>Начальную дату можно выбрать только при добавлении. У неактивного сервера начислений нет.</p>{% endif %}
       <button type="submit" class="btn btn-primary">{{ 'Сохранить изменения' if entry else 'Добавить сервер' }}</button>
     </form>
   </details>
 {% endmacro %}
-{% macro history(entry) %}
-  <details>
-    <summary>История изменений · {{ entry.events|length }}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+{% macro events(rows) %}
     <ol class="cost-events">
-      {% for event in entry.events|reverse %}
+      {% for event in rows %}
         <li>
-          <time datetime="{{ event.at.isoformat() }}">{{ event.at.strftime('%d.%m.%Y %H:%M:%S') }} МСК</time>
           <div>
-            <strong>{{ kinds[event.kind] }} · {{ event.server_label }}</strong>
-            {% set old = loop.nextitem %}
+            <time datetime="{{ event.logged_at.isoformat() }}">{{ event.logged_at.strftime('%d.%m.%Y %H:%M:%S') }} МСК</time>
+            <p>{{ event.actor or 'Автор неизвестен' }}</p>
+          </div>
+          <div>
+            {% set old = event.changes %}
+            <strong>{{ kinds[event.kind] }} · {% if 'server_label' in old %}{{ old.server_label }} → {% endif %}{{ event.server_label }} · №{{ event.entry_id }}</strong>
+            {% if event.logged_at != event.at %}<p>В учёте с {{ event.at.strftime('%d.%m.%Y %H:%M:%S') }} МСК</p>{% endif %}
             <p>
-              {% if old and event.status != old.status %}{{ statuses[old.status] }} → {% endif %}
+              {% if 'status' in old %}{{ statuses[old.status] }} → {% endif %}
               {{ statuses[event.status] }} ·
-              {% if old and (event.currency != old.currency or event.monthly_cents != old.monthly_cents) %}
-                {{ money(old.monthly_cost, old.currency) }} →
+              {% if 'currency' in old or 'monthly_cost' in old %}
+                {{ money(old.get('monthly_cost', event.monthly_cost), old.get('currency', event.currency)) }} →
               {% endif %}
               {{ money(event.monthly_cost, event.currency) }} / мес.
             </p>
-            {% if event.provider or event.location or event.linked_host_name %}
-              <p>{{ [event.provider, event.location, event.linked_host_name]|select|join(' · ') }}</p>
-            {% endif %}
-            {% if event.comment %}<p class="cost-comment">{{ event.comment }}</p>{% endif %}
+            {% for field, label in [('linked_host_name','Пакет'), ('provider','Провайдер'), ('location','Локация'), ('comment','Комментарий')] %}
+              {% if event[field] or field in old %}
+                <p>{{ label }}: {% if field in old %}{{ old[field] or '—' }} → {% endif %}{{ event[field] or '—' }}</p>
+              {% endif %}
+            {% endfor %}
           </div>
         </li>
       {% endfor %}
     </ol>
+{% endmacro %}
+{% macro history(entry) %}
+  <details>
+    <summary>История изменений · {{ entry.events|length }}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+    {{ events(entry.events|reverse) }}
   </details>
 {% endmacro %}
 {% macro server(entry) %}
@@ -97,11 +121,12 @@
       <h4>{{ entry.server_label }}</h4>
       <span class="cost-state cost-{{ entry.status }}">{{ statuses[entry.status] }}</span>
     </header>
-    <p>{{ [entry.provider, entry.location, entry.linked_host_name]|select|join(' · ') }}</p>
+    <p>{{ [entry.provider, entry.location]|select|join(' · ') }}</p>
+    {% if entry.linked_host_name %}<p>Пакет: {{ entry.linked_host_name }}</p>{% endif %}
     {% if entry.comment %}<p class="cost-comment">{{ entry.comment }}</p>{% endif %}
     <dl class="cost-facts">
       <div><dt>Цена за месяц</dt><dd>{{ money(entry.monthly_cost, entry.currency) }}</dd></div>
-      <div><dt>Расходы за период</dt><dd>{{ amounts(entry.costs) }}</dd></div>
+      <div><dt>Расходы за {{ summary.start.strftime('%d.%m.%Y') }} – {{ summary.end.strftime('%d.%m.%Y') }}</dt><dd>{{ amounts(entry.costs) }}</dd></div>
       <div><dt>{{ 'Удалён' if entry.status == 'archived' else 'В учёте с' }}</dt>
         <dd>{{ (entry.events[-1] if entry.status == 'archived' else entry.events[0]).at.strftime('%d.%m.%Y %H:%M') }} МСК</dd>
       </div>
@@ -119,8 +144,12 @@
         {% endfor %}
       </details>
     {% endif %}
-    {{ history(entry) }}
-    {% if entry.status == 'archived' %}
+    {% if view == 'expenses' %}
+      <a href="{{ url_for('analytics_economics_page', view='history', server=entry.id) }}">История сервера</a>
+    {% else %}
+      {{ history(entry) }}
+    {% endif %}
+    {% if view == 'history' %}
       <details class="cost-danger">
         <summary>Удалить из истории<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
         <form method="post" action="{{ url_for('analytics_economics_purge_route', entry_id=entry.id, **period) }}">
@@ -132,7 +161,7 @@
           <button class="btn btn-outline-danger" type="submit">Удалить навсегда</button>
         </form>
       </details>
-    {% else %}
+    {% elif view == 'servers' %}
       {{ editor(entry) }}
       <div class="cost-actions">
         <form method="post" action="{{ url_for('analytics_economics_status_route', entry_id=entry.id, **period) }}">
@@ -156,29 +185,81 @@
 
 <h2>Серверы и экономика</h2>
 <div class="costs">
-  <p>Здесь ведётся только учёт расходов. Изменения не затрагивают хосты, ключи и мониторинг.</p>
+  <div class="cost-presets cost-tabs" role="navigation" aria-label="Учёт серверов">
+    {% for key, label in [('servers','Серверы'), ('history','История'), ('expenses','Расходы')] %}
+      <a href="{{ url_for('analytics_economics_page', view=key) }}"
+         {% if view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% if view == 'servers' %}
+    <p>Здесь ведётся только учёт расходов. Изменения не затрагивают пакеты, ключи и мониторинг.</p>
+    <dl class="analytics-summary">
+      <div><dt>Активных серверов</dt><dd>{{ summary.active_count }} из {{ summary.entries|length }}</dd></div>
+      <div><dt>В месяц сейчас</dt><dd>{{ amounts(summary.total_monthly_cost_by_currency) }}</dd></div>
+      <div><dt>Расходы за {{ summary.start.strftime('%d.%m') }} – {{ summary.end.strftime('%d.%m.%Y') }}</dt><dd>{{ amounts(summary.by_currency) }}</dd></div>
+    </dl>
+    <datalist id="cost-currencies"><option value="RUB"><option value="USD"><option value="EUR"></datalist>
+    {{ editor() }}
+    {% for entry in summary.entries %}{{ server(entry) }}{% endfor %}
+  {% elif view == 'history' %}
+    <form class="analytics-tools" method="get" action="{{ url_for('analytics_economics_page') }}">
+      <input type="hidden" name="view" value="history">
+      <label>Сервер
+        <select class="form-select" name="server">
+          <option value="">Все серверы</option>
+          {% for e in entries %}
+            <option value="{{ e.id }}" {% if server_id == e.id %}selected{% endif %}>№{{ e.id }} · {{ e.server_label }}{{ ' (удалён)' if e.status == 'archived' }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Тип события
+        <select class="form-select" name="kind">
+          {% for key, label in event_types.items() %}
+            <option value="{{ key }}" {% if key == kind %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>С, МСК <input type="date" class="form-control" name="start" value="{{ period.start or '' }}" max="{{ summary.now.date() }}"></label>
+      <label>По включительно, МСК <input type="date" class="form-control" name="end" value="{{ period.end or '' }}" max="{{ summary.now.date() }}"></label>
+      <button class="btn btn-primary" type="submit">Показать</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('analytics_economics_page', view='history') }}">Сбросить</a>
+    </form>
+    <h3>Лента событий · {{ feed|length }}</h3>
+    {% if feed %}{{ events(feed) }}{% else %}<p>По этим условиям событий нет.</p>{% endif %}
+    {% set deleted = feed|selectattr('status', 'equalto', 'archived')|map(attribute='entry_id')|list %}
+    {% if deleted %}
+      <h3>Удалённые серверы · {{ deleted|length }}</h3>
+      {% for entry in summary.archived if entry.id in deleted %}{{ server(entry) }}{% endfor %}
+    {% endif %}
+  {% else %}
   <div class="cost-presets">
     {% for name, start, end in periods %}
-      <a href="{{ url_for('analytics_economics_page', start=start, end=end) }}"
+      <a href="{{ url_for('analytics_economics_page', view='expenses', start=start, end=end) }}"
          {% if start == summary.start and end == summary.end %}aria-current="true"{% endif %}>{{ name }}</a>
     {% endfor %}
   </div>
   <form class="analytics-tools" method="get" action="{{ url_for('analytics_economics_page') }}">
+    <input type="hidden" name="view" value="expenses">
     <label>С <input type="date" name="start" class="form-control" required value="{{ summary.start }}" max="{{ summary.now.date() }}"></label>
     <label>По включительно <input type="date" name="end" class="form-control" required value="{{ summary.end }}" max="{{ summary.now.date() }}"></label>
     <button class="btn btn-primary" type="submit">Показать</button>
   </form>
   <dl class="analytics-summary">
     <div><dt>Расходы за период</dt><dd>{{ amounts(summary.by_currency) }}</dd></div>
-    <div><dt>В месяц сейчас</dt><dd>{{ amounts(summary.total_monthly_cost_by_currency) }}</dd></div>
-    <div><dt>Активных серверов</dt><dd>{{ summary.active_count }} из {{ summary.entries|length }}</dd></div>
+    <div><dt>Внешние поступления за период</dt><dd>{{ money(summary.income_rub, 'RUB') }}</dd></div>
+    {% if summary.difference_rub is not none %}
+      <div><dt>Разница после расходов на серверы в RUB</dt><dd>{{ money(summary.difference_rub, 'RUB') }}</dd></div>
+    {% endif %}
   </dl>
+  {% if summary.difference_rub is not none %}
+    <p>Разница частичная: из внешних поступлений вычтены только рублёвые расходы на серверы. Другие расходы и валюты не учтены.</p>
+  {% endif %}
   <p>Считаем только активное время. Даты — по Москве, сегодня учтено до {{ summary.now.strftime('%H:%M') }} МСК. Дневная ставка — цена за месяц, делённая на число дней в нём. За неполные сутки учитываем фактическое время. Итоги округляем после сложения, валюты не конвертируем.</p>
   {% if summary.anonymous %}
     <div class="cost-row"><span>Из них без привязки к серверу<small>После удаления из истории</small></span><strong>{{ amounts(summary.anonymous) }}</strong></div>
   {% endif %}
   {% if summary.daily %}
-    <details class="settings-block">
+    <details class="settings-block" open>
       <summary>Разбивка расходов за период<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
       <div class="cost-groups">
         {% for title, rows in [('По провайдерам', summary.by_provider), ('По локациям', summary.by_location), ('По дням', summary.daily)] %}
@@ -187,20 +268,23 @@
             <div class="cost-scroll">
               {% for key, totals in rows.items() %}
                 <div class="cost-row"><span>{{ key if key is string else key.strftime('%d.%m.%Y') }}</span><strong>{{ amounts(totals) }}</strong></div>
-              {% else %}<p>Нет данных</p>{% endfor %}
+              {% endfor %}
+              {% if summary.anonymous and rows is not sameas summary.daily %}
+                <div class="cost-row"><span>Без привязки</span><strong>{{ amounts(summary.anonymous) }}</strong></div>
+              {% endif %}
             </div>
           </div>
         {% endfor %}
       </div>
     </details>
   {% else %}<p>За этот период начислений нет.</p>{% endif %}
-  <h3>Серверы · {{ summary.entries|length }}</h3>
-  <datalist id="cost-currencies"><option value="RUB"><option value="USD"><option value="EUR"></datalist>
-  {{ editor() }}
-  {% for entry in summary.entries %}{{ server(entry) }}{% endfor %}
-  <details class="settings-block">
-    <summary>История удалённых серверов · {{ summary.archived|length }}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
-    {% for entry in summary.archived %}{{ server(entry) }}{% else %}<p>Удалённых серверов пока нет.</p>{% endfor %}
-  </details>
+  {% if summary.daily %}
+    <h3>По серверам</h3>
+    {% for entry in entries if entry.intervals %}{{ server(entry) }}{% endfor %}
+    {% if summary.anonymous %}
+      <div class="cost-row"><span>Без привязки</span><strong>{{ amounts(summary.anonymous) }}</strong></div>
+    {% endif %}
+  {% endif %}
+  {% endif %}
 </div>
 {% endblock %}

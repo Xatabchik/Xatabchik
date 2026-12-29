@@ -30,6 +30,14 @@
   background: var(--success-bg);
   color: var(--report-accent);
 }
+.cost-tabs {
+  border-bottom: 1px solid var(--border-1);
+  padding-bottom: 12px;
+}
+.cost-tabs a { font-size: 14px; font-weight: 500; }
+.costs > .cost-events { max-height: none; margin-bottom: 20px; }
+.costs .cost-server > a { color: var(--report-accent); }
+.costs .analytics-tools select { width: 100%; text-overflow: ellipsis; }
 .costs > .cost-editor, .cost-server {
   padding: 0 16px;
   margin-bottom: 12px;

@@ -1810,20 +1810,34 @@ def create_webhook_app(bot_controller_instance):
             ('Этот месяц', first, today),
             ('Прошлый месяц', previous.replace(day=1), previous),
         ]
+        view = request.args.get('view', 'servers')
+        if view not in ('servers', 'history', 'expenses') or error:
+            view = 'servers'
+        kind = request.args.get('kind', '')
+        server_id = request.args.get('server', type=int)
         try:
-            start = date.fromisoformat(request.args.get('start', first.isoformat()))
-            end = date.fromisoformat(request.args.get('end', today.isoformat()))
-            summary = get_economics_summary(start, end)
+            start = date.fromisoformat(request.args['start']) if request.args.get('start') else None
+            end = date.fromisoformat(request.args['end']) if request.args.get('end') else today
+            if (start and start > end) or end > today:
+                raise ValueError
         except ValueError:
             flash('Проверьте даты. Укажите период по сегодняшний день включительно.', 'danger')
             return redirect(url_for('analytics_economics_page'))
+        summary = get_economics_summary(start or end.replace(day=1), end, include_income=view == 'expenses')
+        entries = summary['entries'] + summary['archived']
+        feed = []
+        if view == 'history':
+            feed = server_costs.event_feed(entries, server_id=server_id, kind=kind, start=start, end=end)
+        common = get_common_template_data()
+        packages = sorted({row['host_name'] for row in common['hosts'] if row.get('host_name')})
         return render_template(
             'analytics/economics.html',
-            active_tab='economics', summary=summary, periods=periods,
-            error=error, edit_id=edit_id, **get_common_template_data(),
+            active_tab='economics', summary=summary, periods=periods, view=view, packages=packages,
+            feed=feed, event_types=server_costs.EVENT_FILTERS, server_id=server_id, kind=kind,
+            entries=entries, error=error, edit_id=edit_id, **common,
         ), 400 if error else 200
 
-    def _economics_save(operation, message, *, edit_id=None):
+    def _economics_save(operation, message, *, edit_id=None, view=None):
         try:
             if not operation():
                 flash('Запись не найдена или уже перенесена в историю.', 'warning')
@@ -1836,16 +1850,28 @@ def create_webhook_app(bot_controller_instance):
         except sqlite3.Error:
             logger.exception('Не удалось сохранить изменения в журнале серверов')
             flash('Не удалось сохранить изменения. Повторите попытку.', 'danger')
-        return redirect(url_for('analytics_economics_page',
+        return redirect(url_for('analytics_economics_page', view=view,
                                 start=request.args.get('start'), end=request.args.get('end')))
 
+    def _economics_actor():
+        return session.get('username') or get_setting('panel_login') or 'admin'
+
     def _economics_fields(*, creating=False):
-        from shop_bot.data_manager.server_costs import FIELDS
+        from shop_bot.data_manager.server_costs import FIELDS, MSK
 
         fields = {field: request.form[field] for field in FIELDS if field in request.form}
+        fields['actor'] = _economics_actor()
         if creating:
             fields.setdefault('server_label', '')
             fields.setdefault('monthly_cost', '')
+            if request.form.get('started_at'):
+                try:
+                    start = datetime.fromisoformat(request.form['started_at'])
+                    if start.tzinfo is not None or start.year < 1970:
+                        raise ValueError
+                except ValueError:
+                    raise ValueError('Укажите корректное начало учёта по Москве.') from None
+                fields['started_at'] = start.replace(tzinfo=MSK)
         return fields
 
     @flask_app.route('/analytics/economics/create', methods=['POST'])
@@ -1867,22 +1893,24 @@ def create_webhook_app(bot_controller_instance):
     def analytics_economics_status_route(entry_id: int):
         return _economics_save(
             lambda: update_server_cost_entry(entry_id, revision=request.form.get('revision'),
-                                             status=request.form.get('status')),
+                                             status=request.form.get('status'), actor=_economics_actor()),
             'Состояние сервера изменено.')
 
     @flask_app.route('/analytics/economics/<int:entry_id>/delete', methods=['POST'])
     @login_required
     def analytics_economics_delete_route(entry_id: int):
         return _economics_save(
-            lambda: delete_server_cost_entry(entry_id, revision=request.form.get('revision')),
-            'Сервер перенесён в историю. Начисления остановлены.')
+            lambda: delete_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             actor=_economics_actor()),
+            'Сервер перенесён в историю. Начисления остановлены.', view='history')
 
     @flask_app.route('/analytics/economics/<int:entry_id>/purge', methods=['POST'])
     @login_required
     def analytics_economics_purge_route(entry_id: int):
         return _economics_save(
             lambda: purge_server_cost_entry(entry_id, confirmed=request.form.get('confirm') == 'yes'),
-            'Карточка и события удалены. Сохранены только обезличенные суммы по дням и валютам.')
+            'Карточка и события удалены. Сохранены только обезличенные суммы по дням и валютам.',
+            view='history')
 
     @flask_app.route('/analytics/forecast')
     @login_required

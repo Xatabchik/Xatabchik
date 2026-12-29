@@ -72,15 +72,16 @@ def _cents(value):
     return int((Decimal(str(value)) * 100).to_integral_value(rounding=ROUND_HALF_UP))
 
 
-def _record(conn, entry_id, kind, at, data):
+def _record(conn, entry_id, kind, at, data, actor=None, recorded_at=None):
     """Снимок после операции действует до следующего события, не включая его."""
     conn.execute("""
         INSERT INTO server_cost_events
             (entry_id, occurred_at, kind, server_label, linked_host_name, provider,
-             location, monthly_cents, currency, status, comment)
+             location, monthly_cents, currency, status, comment, actor, recorded_at)
         VALUES (:entry_id, :at, :kind, :server_label, :linked_host_name, :provider,
-                :location, :cents, :currency, :status, :comment)
-    """, dict(data, entry_id=entry_id, kind=kind, at=_stamp(at), cents=_cents(data["monthly_cost"])))
+                :location, :cents, :currency, :status, :comment, :actor, :recorded_at)
+    """, dict(data, entry_id=entry_id, kind=kind, at=_stamp(at), cents=_cents(data["monthly_cost"]),
+              actor=actor, recorded_at=_stamp(recorded_at or at)))
 
 
 def migrate(conn):
@@ -131,7 +132,7 @@ def get_server_cost_entries(*, only_active=False, archived=False):
 
 def create_server_cost_entry(server_label, *, monthly_cost=0, currency="RUB", status="active",
                              linked_host_name=None, provider=None, location=None, comment=None,
-                             started_at=None, ended_at=None):
+                             started_at=None, ended_at=None, actor=None):
     data = _validate(dict(server_label=server_label, monthly_cost=monthly_cost, currency=currency,
                           status=status, linked_host_name=linked_host_name, provider=provider,
                           location=location, comment=comment))
@@ -149,13 +150,15 @@ def create_server_cost_entry(server_label, *, monthly_cost=0, currency="RUB", st
                     :currency, :status, :start, :end, :comment, :clock, :clock)
         """, dict(data, start=_stamp(start), end=_stamp(end) if end else None,
                   status="inactive" if end else status, clock=_stamp(clock))).lastrowid
-        _record(conn, entry_id, "created", start, dict(data, status="active") if end else data)
+        _record(conn, entry_id, "created", start, dict(data, status="active") if end else data,
+                actor=actor, recorded_at=clock)
         if end:
-            _record(conn, entry_id, "updated", end, dict(data, status="inactive"))
+            _record(conn, entry_id, "updated", end, dict(data, status="inactive"),
+                    actor=actor, recorded_at=clock)
         return entry_id
 
 
-def _change(entry_id, revision, fields, *, archive=False):
+def _change(entry_id, revision, fields, *, actor, archive=False):
     with _connection(write=True) as conn:
         row = conn.execute("SELECT * FROM server_cost_entries WHERE id = ?", (entry_id,)).fetchone()
         if not row or row["status"] == "archived":
@@ -176,19 +179,19 @@ def _change(entry_id, revision, fields, *, archive=False):
                 ended_at=CASE WHEN :status='active' THEN NULL WHEN status='active' THEN :clock ELSE ended_at END
             WHERE id=:id
         """, dict(data, id=entry_id, clock=_stamp(clock)))
-        _record(conn, entry_id, "archived" if archive else "updated", clock, data)
+        _record(conn, entry_id, "archived" if archive else "updated", clock, data, actor=actor)
         return True
 
 
-def update_server_cost_entry(entry_id, *, revision=None, **fields):
+def update_server_cost_entry(entry_id, *, revision=None, actor=None, **fields):
     if not fields or fields.keys() - set(FIELDS):
         raise ValueError("Изменять прошлые периоды нельзя.")
-    return _change(entry_id, revision, fields)
+    return _change(entry_id, revision, fields, actor=actor)
 
 
-def delete_server_cost_entry(entry_id, *, revision=None):
+def delete_server_cost_entry(entry_id, *, revision=None, actor=None):
     """Переместить в историю с остановкой начислений."""
-    return _change(entry_id, revision, {}, archive=True)
+    return _change(entry_id, revision, {}, archive=True, actor=actor)
 
 
 def _events(conn, entry_id=None):
@@ -201,9 +204,41 @@ def _events(conn, entry_id=None):
     for row in conn.execute(query + " ORDER BY entry_id, id", args):
         event = dict(row)
         event["at"] = _local(row["occurred_at"])
+        event["logged_at"] = _local(row["recorded_at"] or row["occurred_at"])
         event["monthly_cost"] = Decimal(row["monthly_cents"]) / 100
-        grouped[row["entry_id"]].append(event)
+        history = grouped[row["entry_id"]]
+        old = history[-1] if history else None
+        event["changes"] = {k: old[k] for k in FIELDS if old and old[k] != event[k]}
+        history.append(event)
     return grouped
+
+
+EVENT_FILTERS = {
+    "": "Все события", "created": "Добавленные", "updated": "Изменённые",
+    "price": "Изменение цены или валюты", "status": "Изменение активности",
+    "archived": "Удалённые", "migrated": "Перенос из старого учёта",
+}
+
+
+def event_feed(entries, *, server_id=None, kind="", start=None, end=None):
+    """Фильтруем по времени действия администратора, не по дате начала начислений."""
+    events = []
+    for entry in entries:
+        if server_id is not None and entry["id"] != server_id:
+            continue
+        for event in entry["events"]:
+            day = event["logged_at"].date()
+            if (start and day < start) or (end and day > end):
+                continue
+            types = {event["kind"]}
+            if event["kind"] == "updated":
+                if event["changes"].keys() & {"monthly_cost", "currency"}:
+                    types.add("price")
+                if "status" in event["changes"]:
+                    types.add("status")
+            if not kind or kind in types:
+                events.append(event)
+    return sorted(events, key=lambda event: (event["logged_at"], event["id"]), reverse=True)
 
 
 def _active_intervals(events, start, stop):
@@ -264,7 +299,7 @@ def _totals(values):
     return {currency: _money(amount) for currency, amount in sorted(values.items())}
 
 
-def get_economics_summary(start: date | None = None, end: date | None = None):
+def get_economics_summary(start: date | None = None, end: date | None = None, *, include_income=True):
     """Даты включительно, по Москве. Текущие ставки и затраты за период не смешиваются."""
     with _connection() as conn:
         entries = [dict(row) for row in conn.execute("SELECT * FROM server_cost_entries ORDER BY id DESC")]
@@ -275,6 +310,16 @@ def get_economics_summary(start: date | None = None, end: date | None = None):
             raise ValueError("Начало периода должно быть не позже конца, а конец — не позже сегодня.")
         left = datetime.combine(start, time.min, MSK)
         stop = min(datetime.combine(end + DAY, time.min, MSK), clock)
+        income = None
+        if include_income:
+            from .db._core import _INCOME_SQL
+
+            raw = conn.execute(f"""
+                SELECT COALESCE(SUM(amount_rub), 0) FROM transactions
+                WHERE {_INCOME_SQL} AND julianday(created_date) >= julianday(?)
+                  AND julianday(created_date) < julianday(?)
+            """, (_stamp(left), _stamp(stop))).fetchone()[0]
+            income = Decimal(str(raw)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         events = _events(conn)
         anonymous = conn.execute("""
             SELECT * FROM server_cost_anonymous_daily WHERE day BETWEEN ? AND ?
@@ -314,10 +359,13 @@ def get_economics_summary(start: date | None = None, end: date | None = None):
         spent[currency] += amount
         purged[currency] += amount
 
+    totals = _totals(spent)
     return dict(
         start=start, end=end, now=clock, entries=current, archived=archived,
         active_count=sum(e["status"] == "active" for e in current),
-        total_monthly_cost_by_currency=_totals(monthly), by_currency=_totals(spent),
+        total_monthly_cost_by_currency=_totals(monthly), by_currency=totals,
+        income_rub=income,
+        difference_rub=income - totals["RUB"] if income is not None and totals.get("RUB") else None,
         anonymous=_totals(purged),
         by_provider={k: _totals(v) for k, v in sorted(providers.items())},
         by_location={k: _totals(v) for k, v in sorted(locations.items())},
