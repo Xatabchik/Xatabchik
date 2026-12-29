@@ -44,7 +44,8 @@
 
   function navigate(id, scroll = false) {
     if (id === 'hosts') {
-      location.replace(root.querySelector('a[href*="tab=hosts"]').href);
+      const hosts = document.querySelector('a[href*="tab=hosts"]');
+      location.replace(hosts ? hosts.href : location.pathname + '?tab=hosts');
       return;
     }
     const target = document.getElementById(id);

@@ -88,6 +88,7 @@ def test_rendered_forms_match_save_scopes(client, temp_db):
     html = client.get("/settings").text
     assert "must-not-appear-in-html" not in html
     assert "data-host-catalog" not in html
+    assert "Каталог тарифов, устройства, LTE и сквады" not in html
     assert html.count("data-settings-group=") == 6
     assert 'id="settings-picker"' in html and 'id="settings-search"' in html
     forms = re.findall(r'<form [^>]*data-settings-form[^>]*>(.*?)</form>', html, re.S)
