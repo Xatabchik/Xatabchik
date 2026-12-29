@@ -3097,6 +3097,19 @@ def create_webhook_app(bot_controller_instance):
             logger.warning(f"Не удалось отправить уведомление о реферальном балансе: {e}")
         return redirect(url_for('users_page'))
 
+    @flask_app.template_filter('key_msk')
+    def key_msk(value):
+        """Отображение дат ключа: SQLite хранит наивные даты в UTC."""
+        if not value:
+            return ''
+        try:
+            dt = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone(timedelta(hours=3))).strftime('%Y-%m-%d %H:%M:%S')
+        except (ValueError, OverflowError):
+            return str(value)
+
     @flask_app.route('/admin/keys')
     @login_required
     def admin_keys_page():
@@ -3270,6 +3283,8 @@ def create_webhook_app(bot_controller_instance):
                 "key_email": key.get('key_email') or key.get('email'),
                 "expire_at": key.get('expire_at') or key.get('expiry_date'),
                 "created_at": key.get('created_at') or key.get('created_date'),
+                "expire_msk": key_msk(key.get('expire_at') or key.get('expiry_date')),
+                "created_msk": key_msk(key.get('created_at') or key.get('created_date')),
                 "comment": (key.get('comment_key') or key.get('comment') or ''),
                 "comment_key": (key.get('comment_key') or ''),
                 "tag": key.get('tag'),

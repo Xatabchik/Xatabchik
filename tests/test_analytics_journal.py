@@ -164,6 +164,23 @@ def test_links_csv_sort_pagination_and_local_key_details(client, temp_db):
     assert client.get(PATH, query_string={**args, "page": 10**30}).location == next_page
 
 
+def test_admin_key_dates_use_msk_without_changing_raw_timestamps(client, temp_db):
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("""
+            INSERT INTO vpn_keys(key_id, user_id, email, host_name, created_at, expire_at)
+            VALUES (17, 123, 'my-key@example.org', 'test', '2025-12-31 21:01:02', '2026-01-31T23:59:59+03:00')
+        """)
+    page = client.get("/admin/keys?open=17").text
+    assert "Истекает (МСК)" in page and "Создан (МСК)" in page
+    for html in (page, client.get("/admin/keys/table.partial").text):
+        assert "2026-01-01 00:01:02" in html and "2026-01-31 23:59:59" in html
+    key = client.get("/admin/keys/17/details").get_json()["key"]
+    assert key["created_msk"] == "2026-01-01 00:01:02"
+    assert key["expire_msk"] == "2026-01-31 23:59:59"
+    assert key["created_at"] == "2025-12-31 21:01:02"
+    assert key["expire_at"] == "2026-01-31T23:59:59+03:00"
+
+
 def test_export_streams_past_previous_cap(client, temp_db):
     with sqlite3.connect(temp_db.DB_FILE) as conn:
         conn.execute("""

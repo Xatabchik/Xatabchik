@@ -7,7 +7,7 @@
   <td>{{ k.user_id }}</td>
   <td>{{ k.host_name }}</td>
   <td class="text-truncate" style="max-width:140px">{{ k.key_email }}</td>
-  <td class="text-nowrap">{{ k.expiry_date or '' }}</td>
-  <td class="text-nowrap">{{ k.created_date or '' }}</td>
+  <td class="text-nowrap">{{ k.expiry_date|key_msk }}</td>
+  <td class="text-nowrap">{{ k.created_date|key_msk }}</td>
 </tr>
 {% endfor %}

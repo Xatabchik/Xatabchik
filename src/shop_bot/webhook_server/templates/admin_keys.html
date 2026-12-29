@@ -189,24 +189,12 @@
             <th class="sortable" data-sort="user_id"><i class="ti ti-user me-1"></i> Пользователь <i class="ti ti-arrows-sort sort-icon"></i></th>
             <th class="sortable" data-sort="host_name"><i class="ti ti-server me-1"></i> Хост <i class="ti ti-arrows-sort sort-icon"></i></th>
             <th><i class="ti ti-mail me-1"></i> Email</th>
-            <th class="sortable" data-sort="expire_at"><i class="ti ti-calendar me-1"></i> Истекает <i class="ti ti-arrows-sort sort-icon"></i></th>
-            <th class="sortable" data-sort="created_at"><i class="ti ti-clock me-1"></i> Создан <i class="ti ti-arrows-sort sort-icon"></i></th>
+            <th class="sortable" data-sort="expire_at"><i class="ti ti-calendar me-1"></i> Истекает (МСК) <i class="ti ti-arrows-sort sort-icon"></i></th>
+            <th class="sortable" data-sort="created_at"><i class="ti ti-clock me-1"></i> Создан (МСК) <i class="ti ti-arrows-sort sort-icon"></i></th>
           </tr>
         </thead>
         <tbody id="keys-tbody" data-fetch-url="{{ url_for('admin_keys_table_partial', page=current_page, per_page=per_page) }}" data-fetch-interval="10000">
-          {% for k in keys %}
-          <tr class="key-row" data-key-id="{{ k.key_id }}" style="cursor:pointer;">
-            <td class="w-1" onclick="event.stopPropagation()">
-              <input type="checkbox" class="form-check-input key-select-cb" name="key_ids" value="{{ k.key_id }}" aria-label="Выбрать ключ #{{ k.key_id }}" />
-            </td>
-            <td class="text-secondary">#{{ k.key_id }}</td>
-            <td>{{ k.user_id }}</td>
-            <td>{{ k.host_name }}</td>
-            <td class="text-truncate" style="max-width:140px">{{ k.key_email }}</td>
-            <td class="text-nowrap">{{ k.expiry_date or '' }}</td>
-            <td class="text-nowrap">{{ k.created_date or '' }}</td>
-          </tr>
-          {% endfor %}
+          {% include 'partials/admin_keys_table.html' %}
         </tbody>
       </table>
     </div>
@@ -746,11 +734,9 @@
               const host = String(document.getElementById('host_name')?.value||'');
               const email = String((data && data.email) || document.getElementById('key_email')?.value || '');
               const expMs = Number(data.expiry_ms||0);
-              const dt = expMs ? new Date(expMs) : null;
-              const two = n => String(n).padStart(2,'0');
-              const expStr = dt ? `${dt.getFullYear()}-${two(dt.getMonth()+1)}-${two(dt.getDate())} ${two(dt.getHours())}:${two(dt.getMinutes())}` : '';
-              const now = new Date();
-              const createdStr = `${now.getFullYear()}-${two(now.getMonth()+1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())}`;
+              const formatMsk = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Moscow' });
+              const expStr = expMs ? formatMsk(expMs) : '';
+              const createdStr = formatMsk(Date.now());
               const tr = document.createElement('tr');
               tr.className = 'key-row';
               tr.style.cursor = 'pointer';
@@ -1112,7 +1098,7 @@
                 <div class="fw-semibold" id="kd-email">—</div>
               </div>
               <div class="col-12 col-md-6">
-                <div class="text-secondary small mb-1">Истекает / создан</div>
+                <div class="text-secondary small mb-1">Истекает / создан (МСК)</div>
                 <div class="fw-semibold"><span id="kd-expiry">—</span> / <span id="kd-created" class="text-secondary"></span></div>
               </div>
               <div class="col-12 col-md-6">
@@ -1391,8 +1377,8 @@
         document.getElementById('kd-owner').textContent = owner.username ? `@${owner.username} (${owner.telegram_id})` : String(owner.telegram_id || k.user_id || '—');
         document.getElementById('kd-host').textContent = k.host_name || '—';
         document.getElementById('kd-email').textContent = k.key_email || '—';
-        document.getElementById('kd-expiry').textContent = k.expire_at || '—';
-        document.getElementById('kd-created').textContent = k.created_at || '';
+        document.getElementById('kd-expiry').textContent = k.expire_msk || '—';
+        document.getElementById('kd-created').textContent = k.created_msk || '';
         document.getElementById('kd-plan').textContent = plan ? `${plan.plan_name} (${plan.months} мес., ${Number(plan.price||0).toFixed(0)} RUB)` : 'Не определён';
         {% include 'partials/admin_device_limit_js.html' %}
         const trafficParts = [`База: ${fmtBytes(k.traffic_limit_bytes)}`];
@@ -1465,16 +1451,16 @@
       if (keyId) openKeyDetails(keyId);
     });
 
-    // Deep-link из топбар-поиска: /admin/keys?open=<key_id>
-    try {
-      const openKid = new URLSearchParams(location.search).get('open');
-      if (openKid) {
-        const cleanUrl = new URL(location.href);
-        cleanUrl.searchParams.delete('open');
-        history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-        openKeyDetails(openKid);
-      }
-    } catch(_){}
+    // script.js регистрирует showModal на document после этого скрипта.
+    // На window событие приходит уже после обработчиков document.
+    window.addEventListener('DOMContentLoaded', () => {
+      const cleanUrl = new URL(location.href);
+      const openKid = cleanUrl.searchParams.get('open');
+      if (!/^[1-9]\d*$/.test(openKid)) return;
+      openKeyDetails(openKid);
+      cleanUrl.searchParams.delete('open');
+      history.replaceState(history.state, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+    }, { once: true });
 
     document.getElementById('kd-sub-copy')?.addEventListener('click', async () => {
       const input = document.getElementById('kd-sub-link');
