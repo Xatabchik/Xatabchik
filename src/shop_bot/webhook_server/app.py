@@ -1418,29 +1418,53 @@ def create_webhook_app(bot_controller_instance):
         series = get_revenue_series(days=days)
         return jsonify(series)
 
+    def _journal_filters():
+        args = request.args
+        days = args.get('days', type=int)
+        sort_by = args.get('sort_by')
+        return {
+            'search': args.get('q', '').strip(),
+            'status': args.get('status', '').strip().lower(),
+            'method': args.get('method', '').strip(),
+            'purpose': args.get('purpose', '').strip().lower(),
+            'kind': args.get('kind', '').strip().lower(),
+            'days': days if days in (7, 30, 90) else None,
+            'reconcile': args.get('reconcile') == '1',
+            'sort_by': sort_by if sort_by in ('amount', 'payment_method', 'status') else 'date',
+            'sort_dir': 'asc' if args.get('sort_dir', '').lower() == 'asc' else 'desc',
+        }
+
     @flask_app.route('/analytics/transactions')
     @login_required
     def analytics_transactions_page():
-        page = request.args.get('page', 1, type=int)
+        from shop_bot.data_manager.database import get_transaction_filter_options, get_transaction_keys
+
+        filters = _journal_filters()
+
+        def journal_url(endpoint='analytics_transactions_page', **changes):
+            args = {**filters, **changes}
+            args['q'] = args.pop('search')
+            args['reconcile'] = int(args['reconcile'])
+            return url_for(endpoint, **{key: value for key, value in args.items() if value})
+
+        page = max(1, request.args.get('page', 1, type=int))
         per_page = 20
-        search = request.args.get('q')
-        sort_by = request.args.get('sort_by')
-        sort_dir = request.args.get('sort_dir')
-        transactions, total = get_transactions_paginated(
-            page=page, per_page=per_page, search=search, sort_by=sort_by, sort_dir=sort_dir,
-        )
+        transactions, total = get_transactions_paginated(page=page, per_page=per_page, **filters)
         total_pages = max(1, ceil(total / per_page))
-        common_data = get_common_template_data()
+        if page > total_pages:
+            return redirect(journal_url(page=total_pages))
         return render_template(
             'analytics/transactions.html',
             active_tab='transactions',
             transactions=transactions,
+            total=total,
             current_page=page,
             total_pages=total_pages,
-            search=search or '',
-            sort_by=sort_by or '',
-            sort_dir=sort_dir or '',
-            **common_data,
+            filters=filters,
+            options=get_transaction_filter_options(filters['reconcile']),
+            journal_url=journal_url,
+            keys=get_transaction_keys(transactions),
+            **get_common_template_data(),
         )
 
     @flask_app.route('/analytics/transactions.csv')
@@ -1448,32 +1472,47 @@ def create_webhook_app(bot_controller_instance):
     def analytics_transactions_csv():
         import csv
         import io
-        search = request.args.get('q')
-        sort_by = request.args.get('sort_by')
-        sort_dir = request.args.get('sort_dir')
-        transactions, _total = get_transactions_paginated(
-            page=1, per_page=100000, search=search, sort_by=sort_by, sort_dir=sort_dir,
-        )
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=';')
-        writer.writerow(['ID', 'Пользователь', 'Сумма RUB', 'Статус', 'Метод оплаты', 'ID провайдера', 'Тариф', 'Действие', 'Дата'])
-        for t in transactions:
-            writer.writerow([
-                t.get('transaction_id'),
-                t.get('username') or t.get('user_id'),
-                t.get('amount_rub'),
-                t.get('status'),
-                t.get('payment_method'),
-                t.get('provider_transaction_id'),
-                t.get('plan_name'),
-                t.get('action_label'),
-                t.get('created_date'),
-            ])
-        from flask import Response
+        from shop_bot.data_manager.database import iter_transaction_export
+
+        filters = _journal_filters()
+        fields = {
+            'transaction_id': 'ID', 'payment_id': 'payment_id', 'user_id': 'ID пользователя',
+            'username': 'Пользователь', 'amount_rub': 'Сумма RUB', 'status': 'Статус',
+            'payment_method': 'Метод оплаты', 'provider_transaction_id': 'ID провайдера',
+            'plan_name': 'Тариф', 'action_label': 'Назначение', 'package': 'Пакет',
+            'key_id': 'ID ключа из платежа', 'created_msk': 'Дата (МСК)',
+        }
+        if filters['reconcile']:
+            fields.update({
+                'issue': 'Расхождение', 'ledger_status': 'Статус в журнале',
+                'pending_status': 'Статус счёта', 'pending_user_id': 'ID пользователя в счёте',
+                'pending_amount_rub': 'Сумма счёта RUB', 'pending_provider_id': 'ID провайдера в счёте',
+            })
+
+        def csv_value(value):
+            # Текст от пользователя/провайдера не должен стать формулой таблицы.
+            if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+                return "'" + value
+            return value
+
+        def generate():
+            buf = io.StringIO(newline='')
+            buf.write('\ufeff')
+            writer = csv.writer(buf, delimiter=';')
+            writer.writerow(fields.values())
+            for tx in iter_transaction_export(**filters):
+                writer.writerow(csv_value(tx.get(key)) for key in fields)
+                if buf.tell() >= 65536:
+                    yield buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate()
+            if buf.tell():
+                yield buf.getvalue()
+
         return Response(
-            buf.getvalue().encode('utf-8-sig'),
+            generate(),
             mimetype='text/csv',
-            headers={'Content-Disposition': 'attachment; filename=transactions.csv'},
+            headers={'Content-Disposition': 'attachment; filename=transactions.csv', 'Cache-Control': 'no-store'},
         )
 
     @flask_app.route('/analytics/plans')
