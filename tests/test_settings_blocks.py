@@ -158,7 +158,10 @@ def test_phone_request_switch_saves_on_its_own_block(client, temp_db):
     temp_db.update_setting("phone_request_enabled", "true")
     temp_db.update_setting("site_origin", "https://shop.example")
     html = client.get("/settings").text
-    assert 'id="phone_request_enabled"' in html
+    subscriptions = html.split('id="subscriptions"', 1)[1].split('id="payments"', 1)[0]
+    site = html.split('id="site"', 1)[1].split('id="partners"', 1)[0]
+    assert 'id="phone"' in subscriptions and 'id="phone_request_enabled"' in subscriptions
+    assert 'id="phone_request_enabled"' not in site
     assert "checked" in html.split('id="phone_request_enabled"', 1)[1][:180]
 
     response = client.post("/settings", headers=AJAX, data={

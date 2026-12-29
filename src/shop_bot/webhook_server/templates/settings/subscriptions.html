@@ -1,3 +1,13 @@
+{% call setting('phone', 'Запрос телефона', ('Запрашивается' if settings.phone_request_enabled != 'false' else 'Не запрашивается'), 'телефон номер phone') %}
+  <input type="hidden" name="phone_request_enabled" value="off">
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="phone_request_enabled" name="phone_request_enabled" value="true"
+      {% if settings.phone_request_enabled != 'false' %}checked{% endif %} />
+    <label class="form-check-label" for="phone_request_enabled">Запрашивать номер телефона</label>
+    <div class="form-text text-secondary">Если выключено, бот, конкурс и кабинет не просят телефон. Уже сохранённые номера остаются в карточке пользователя.</div>
+  </div>
+{% endcall %}
+
 {% call setting('trial', 'Пробный период', ('Срок: ' ~ (settings.trial_duration_days or 3) ~ ' дн. · ' ~ (settings.trial_default_host or 'Выбор группы автоматически') if settings.trial_enabled in ['true', '1'] else 'Выключен'), 'trial триал пробный доступ') %}
   <div class="mb-3">
     <input type="hidden" name="trial_enabled" value="false" />
