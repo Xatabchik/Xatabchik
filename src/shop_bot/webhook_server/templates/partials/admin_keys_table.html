@@ -4,10 +4,10 @@
     <input type="checkbox" class="form-check-input key-select-cb" name="key_ids" value="{{ k.key_id }}" aria-label="Выбрать ключ #{{ k.key_id }}" />
   </td>
   <td class="text-secondary">#{{ k.key_id }}</td>
-  <td>{{ k.user_id }}</td>
-  <td>{{ k.host_name }}</td>
-  <td class="text-truncate" style="max-width:140px">{{ k.key_email }}</td>
-  <td class="text-nowrap">{{ k.expiry_date|key_msk }}</td>
-  <td class="text-nowrap">{{ k.created_date|key_msk }}</td>
+  <td data-label="Пользователь">{{ k.user_id }}</td>
+  <td data-label="Пакет">{{ k.host_name }}</td>
+  <td data-label="Email" class="text-truncate" style="max-width:140px">{{ k.key_email }}</td>
+  <td data-label="Истекает (МСК)" class="text-nowrap">{{ k.expiry_date|key_msk }}</td>
+  <td data-label="Создан (МСК)" class="text-nowrap">{{ k.created_date|key_msk }}</td>
 </tr>
 {% endfor %}

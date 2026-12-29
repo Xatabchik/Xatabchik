@@ -82,12 +82,12 @@
         </div>
 
         <div class="col-12 col-md-4">
-          <label class="form-label small" for="host_name">Хост</label>
+          <label class="form-label small" for="host_name">Пакет</label>
           <div class="soft-select" id="host_softselect" data-target="host_name">
-            <button type="button" class="soft-select-toggle soft-select-toggle-sm" id="host_name_toggle">Выберите хост...</button>
+            <button type="button" class="soft-select-toggle soft-select-toggle-sm" id="host_name_toggle">Выберите пакет...</button>
             <div class="soft-select-menu" id="host_name_menu"></div>
             <select class="form-select form-select-sm select-soft" id="host_name" name="host_name" required>
-              <option value="" selected disabled>Выберите хост...</option>
+              <option value="" selected disabled>Выберите пакет...</option>
               {% for h in hosts %}
               <option value="{{ h.host_name }}">{{ h.host_name }}</option>
               {% endfor %}
@@ -187,7 +187,7 @@
             </th>
             <th class="w-1"><i class="ti ti-hash"></i></th>
             <th class="sortable" data-sort="user_id"><i class="ti ti-user me-1"></i> Пользователь <i class="ti ti-arrows-sort sort-icon"></i></th>
-            <th class="sortable" data-sort="host_name"><i class="ti ti-server me-1"></i> Хост <i class="ti ti-arrows-sort sort-icon"></i></th>
+            <th class="sortable" data-sort="host_name"><i class="ti ti-server me-1"></i> Пакет <i class="ti ti-arrows-sort sort-icon"></i></th>
             <th><i class="ti ti-mail me-1"></i> Email</th>
             <th class="sortable" data-sort="expire_at"><i class="ti ti-calendar me-1"></i> Истекает (МСК) <i class="ti ti-arrows-sort sort-icon"></i></th>
             <th class="sortable" data-sort="created_at"><i class="ti ti-clock me-1"></i> Создан (МСК) <i class="ti ti-arrows-sort sort-icon"></i></th>
@@ -276,8 +276,38 @@
   .keys-table th.sortable .sort-icon { opacity: .35; font-size: .8em; }
   .keys-table th.sortable.sort-active .sort-icon { opacity: 1; color: var(--tblr-primary); }
   .keys-table tr.key-row:hover { background: rgba(var(--tblr-body-color-rgb), .04); }
-  @media (max-width: 575.98px) {
-    .keys-table th, .keys-table td { padding-left: .5rem; padding-right: .5rem; }
+  @media (max-width: 767px) {
+    .keys-table, .keys-table thead, .keys-table tbody { display: block; width: 100%; }
+    .keys-table thead tr, .keys-table tr.key-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      padding-block: 8px;
+      border-bottom: 1px solid var(--border-1);
+    }
+    .keys-table thead th:not(:first-child, .sortable) { display: none; }
+    .card .keys-table thead th, .keys-table .key-row td {
+      display: flex;
+      align-items: center;
+      width: auto;
+      padding: 8px !important;
+      gap: 5px;
+      border: 0;
+    }
+    .keys-table .key-row td:nth-child(n+3) {
+      flex-basis: 100%;
+      min-width: 0;
+      max-width: 100% !important;
+      white-space: normal !important;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .keys-table .key-row td[data-label]::before {
+      content: attr(data-label);
+      margin-right: auto;
+      color: var(--text-1);
+      text-align: left;
+    }
   }
 
   /* Вкладки "Персональный ключ" / "Подарочный ключ" в виде карточек */
@@ -578,7 +608,7 @@
       loadPlansAndRestore();
     }
     // Инициализируем soft-select-обёртки
-    initSoftSelect('host_name', 'Выберите хост...');
+    initSoftSelect('host_name', 'Выберите пакет...');
     initSoftSelect('plan_select', '— Не выбран —');
 
     // ---- Подсказки для пользователя (ID / @username) ----
@@ -746,11 +776,11 @@
                   <input type="checkbox" class="form-check-input key-select-cb" name="key_ids" value="${data.key_id||''}" aria-label="Выбрать ключ #${data.key_id||''}" />
                 </td>
                 <td class="text-secondary">#${data.key_id||''}</td>
-                <td>${uid}</td>
-                <td>${host}</td>
-                <td class="text-truncate" style="max-width:140px">${email}</td>
-                <td class="text-nowrap">${expStr}</td>
-                <td class="text-nowrap">${createdStr}</td>
+                <td data-label="Пользователь">${uid}</td>
+                <td data-label="Пакет">${host}</td>
+                <td data-label="Email" class="text-truncate" style="max-width:140px">${email}</td>
+                <td data-label="Истекает (МСК)" class="text-nowrap">${expStr}</td>
+                <td data-label="Создан (МСК)" class="text-nowrap">${createdStr}</td>
               `;
               tbody.prepend(tr);
               try { window.refreshKeysBulkSelection?.(); } catch(_){}
@@ -1090,7 +1120,7 @@
                 <div class="fw-semibold" id="kd-owner">—</div>
               </div>
               <div class="col-12 col-md-6">
-                <div class="text-secondary small mb-1">Хост</div>
+                <div class="text-secondary small mb-1">Пакет</div>
                 <div class="fw-semibold" id="kd-host">—</div>
               </div>
               <div class="col-12 col-md-6">
