@@ -68,11 +68,14 @@
     {% endif %}
   </div>
   <div class="settings-layout">
-    <nav aria-label="Разделы настроек">
-      {% for key, label, icon in groups %}
-        <a href="#{{ key }}" data-group="{{ key }}"><i class="ti ti-{{ icon }}" aria-hidden="true"></i>{{ label }}</a>
-      {% endfor %}
-    </nav>
+    <aside class="settings-nav">
+      <div class="settings-nav-head">Разделы</div>
+      <nav aria-label="Разделы настроек">
+        {% for key, label, icon in groups %}
+          <a href="#{{ key }}" data-group="{{ key }}"><i class="ti ti-{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
+        {% endfor %}
+      </nav>
+    </aside>
     <select class="form-select" id="settings-picker" aria-label="Раздел настроек">
       {% for key, label, icon in groups %}
         <option value="{{ key }}">{{ label }}</option>
