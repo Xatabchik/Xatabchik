@@ -47,14 +47,6 @@
 
 				<nav class="navigation sidebar-navigation nav-scroll">
 					<div class="nav-section">
-						<div class="nav-section-title">Обзор</div>
-						<a href="{{ url_for('statistics_page') }}" class="nav-link {% if request.endpoint == 'statistics_page' %}active{% endif %}">
-							<i class="ti ti-chart-line"></i>
-							<span>Статистика</span>
-						</a>
-					</div>
-
-					<div class="nav-section">
 						<div class="nav-section-title">Управление</div>
 						<a href="{{ url_for('dashboard_page') }}" class="nav-link {% if request.endpoint == 'dashboard_page' %}active{% endif %}">
 							<i class="ti ti-home"></i>
@@ -220,7 +212,6 @@
 								<li class="burger-menu-section-title">Основное</li>
 								<li><a href="{{ url_for('dashboard_page') }}"><i class="ti ti-home"></i> Главная</a></li>
 								<li><a href="{{ url_for('analytics_overview_page') }}"><i class="ti ti-report-analytics"></i> Продажи и аналитика</a></li>
-								<li><a href="{{ url_for('statistics_page') }}"><i class="ti ti-chart-line"></i> Статистика</a></li>
 								
 								<li class="burger-menu-section-title">Управление</li>
 								<li><a href="{{ url_for('users_page') }}"><i class="ti ti-users"></i> Пользователи</a></li>

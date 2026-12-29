@@ -22,6 +22,7 @@ def admin(temp_db):
 def test_shared_analytics_navigation_and_titles(admin):
     pages = {
         "/analytics": "Обзор",
+        "/statistics": "Статистика",
         "/analytics/transactions": "Транзакции",
         "/analytics/plans": "Популярные тарифы",
         "/analytics/payment-methods": "Способы оплаты",
@@ -42,6 +43,19 @@ def test_shared_analytics_navigation_and_titles(admin):
         picker = response.text.split('id="analytics-picker"')[1].split("</select>")[0]
         assert picker.count(" selected") == 1
         assert f'value="{path}" selected>{title}</option>' in picker
+
+
+def test_statistics_keeps_its_url_inside_analytics_only(admin):
+    html = admin.get("/statistics").text
+    main_menu, report = html.split('<div id="analytics">', 1)
+    assert 'href="/statistics"' not in main_menu
+    assert 'href="/analytics" class="nav-link active"' in main_menu
+    analytics = report.split("<h3>Аналитика</h3>")[1].split("<h3>Статистики</h3>")[0]
+    assert analytics.index('href="/analytics"') < analytics.index('href="/statistics"')
+    assert 'aria-current="page"' in analytics.split('href="/statistics"')[1]
+    assert report.count('class="stats-card"') == 6
+    for chart in ("Users", "Keys", "Payments", "Referrals", "Plans"):
+        assert f'id="chart{chart}"' in report
 
 
 def test_tariff_orders_keep_package_snapshot_and_separate_repeats(temp_db, admin):

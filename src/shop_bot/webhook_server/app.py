@@ -1169,10 +1169,12 @@ def create_webhook_app(bot_controller_instance):
         return jsonify(data)
 
 
+    # === Раздел «Продажи и аналитика» ===
+
     @flask_app.route('/statistics')
     @login_required
-    def statistics_page():
-        """Страница статистики (обзор)."""
+    def analytics_statistics_page():
+        """Общая статистика по прежнему адресу панели."""
         # Hosts / servers
         try:
             hosts = get_all_hosts() or []
@@ -1332,9 +1334,8 @@ def create_webhook_app(bot_controller_instance):
         }
 
         common_data = get_common_template_data()
-        return render_template('statistics.html', metrics=metrics, chart_data=chart_data, **common_data)
-
-    # === Раздел «Продажи и аналитика» ===
+        return render_template('analytics/statistics.html', active_tab='statistics',
+                               metrics=metrics, chart_data=chart_data, **common_data)
 
     def _analytics_days():
         days = request.args.get('days', 30, type=int)
