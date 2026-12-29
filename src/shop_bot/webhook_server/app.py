@@ -5297,10 +5297,10 @@ def create_webhook_app(bot_controller_instance):
         old_name = (request.form.get('old_host_name') or '').strip()
         new_name = (request.form.get('new_host_name') or '').strip()
         if not old_name or not new_name:
-            flash('Введите старое и новое имя хоста.', 'warning')
+            flash('Введите старое и новое имя пакета.', 'warning')
             return redirect(url_for('settings_page', tab='hosts'))
         ok = update_host_name(old_name, new_name)
-        flash('Имя хоста обновлено.' if ok else 'Не удалось переименовать хост.', 'success' if ok else 'danger')
+        flash('Имя пакета обновлено.' if ok else 'Не удалось переименовать пакет.', 'success' if ok else 'danger')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/start-support-bot', methods=['POST'])
@@ -5591,7 +5591,7 @@ def create_webhook_app(bot_controller_instance):
     def add_host_route():
         name = (request.form.get('host_name') or '').strip()
         if not name:
-            flash('Укажите название хоста.', 'danger')
+            flash('Укажите название пакета.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         base_url = (get_setting('remnawave_base_url') or '').strip()
@@ -5612,7 +5612,7 @@ def create_webhook_app(bot_controller_instance):
             )
         except Exception as e:
             logger.error(f"Не удалось создать хост '{name}': {e}")
-            flash(f"Не удалось создать хост '{name}'.", 'danger')
+            flash(f"Не удалось создать пакет '{name}'.", 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         try:
@@ -5624,7 +5624,7 @@ def create_webhook_app(bot_controller_instance):
             )
         except Exception as e:
             logger.error(f"Не удалось сохранить Remnawave-настройки для '{name}': {e}")
-            flash('Хост создан, но Remnawave-настройки сохранить не удалось.', 'warning')
+            flash('Пакет создан, но Remnawave-настройки сохранить не удалось.', 'warning')
             return redirect(url_for('settings_page', tab='hosts'))
 
         # Опционально: сразу отметить выбранные сквады каталога
@@ -5638,14 +5638,14 @@ def create_webhook_app(bot_controller_instance):
         if catalog_ids:
             set_host_squads_from_catalog(name, catalog_ids)
 
-        flash(f"Хост '{name}' успешно добавлен.", 'success')
+        flash(f"Пакет '{name}' успешно добавлен.", 'success')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/delete-host/<host_name>', methods=['POST'])
     @login_required
     def delete_host_route(host_name):
         delete_host(host_name)
-        flash(f"Хост '{host_name}' и все его тарифы были удалены.", 'success')
+        flash(f"Пакет '{host_name}' и все его тарифы были удалены.", 'success')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/add-plan', methods=['POST'])

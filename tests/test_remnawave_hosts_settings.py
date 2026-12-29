@@ -135,8 +135,9 @@ def test_host_cards_keep_host_and_plan_actions_separate(temp_db, monkeypatch):
 
     client, _ = _client(monkeypatch, temp_db)
     empty = client.get("/settings?tab=hosts").get_data(as_text=True)
-    assert "Добавьте первый хост" in empty and 'data-screen="create"' in empty
-    assert 'data-screen="remnawave"' in empty
+    assert "Добавьте первый пакет" in empty and 'data-screen="create"' in empty
+    assert 'data-screen="remnawave"' in empty and "Добавить пакет" in empty
+    assert "Хосты и тарифы" not in empty and "Добавить хост" not in empty
     for host in ("Первый", "Дом & офис"):
         temp_db.create_host(host, "https://example.org", "", "", 0)
         device_catalog.set_host_settings(host, default_limit=3, enabled=True, max_total=5)
@@ -151,7 +152,7 @@ def test_host_cards_keep_host_and_plan_actions_separate(temp_db, monkeypatch):
     html = client.get("/settings?tab=hosts").get_data(as_text=True)
     assert 'data-choose="Дом &amp; офис"' in html and 'data-host-select' in html
     card = html.split('data-host="Дом &amp; офис"', 1)[1].split("</article>", 1)[0]
-    assert "Скрыт" in card and "399.50 ₽" in card and "20 ГБ (хост)" in card and "3 устр. (хост)" in card
+    assert "Скрыт" in card and "399.50 ₽" in card and "20 ГБ (пакет)" in card and "3 устр. (пакет)" in card
     assert "Белые списки" in card and "Белые списки-пул" not in card
     for pane in ("plans", "devices", "lte", "settings", f"edit-{pid}", f"packages-{pid}", "new"):
         assert f'data-open="{pane}"' in card and card.count(f'data-pane="{pane}"') == 1
