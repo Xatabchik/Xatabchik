@@ -611,8 +611,7 @@ def mark_broadcast_run(campaign_id: int) -> None:
         logging.error("Failed to mark broadcast run for campaign %s: %s", campaign_id, e)
 
 
-def _preview(conn, campaign):
-    """Один снимок для формы и отправки. Во внешний HTML идут только числа и подпись."""
+def _pending_audience(conn, campaign):
     cid = campaign["id"]
     audience = _audience(conn, campaign)
     once = campaign.get("no_repeat") or campaign.get("schedule_mode") == "once"
@@ -626,13 +625,20 @@ def _preview(conn, campaign):
         (cid, bool(once), f"-{interval} hours", cid),
     )}
     recipients = {uid: channels for uid, channels in audience.items() if uid not in sent}
+    return len(audience), recipients
+
+
+def _preview(conn, campaign):
+    """Один снимок для формы и отправки. Во внешний HTML идут только числа и подпись."""
+    cid = campaign["id"]
+    audience_size, recipients = _pending_audience(conn, campaign)
     latest = conn.execute("SELECT MAX(id) FROM broadcast_dispatch_runs WHERE campaign_id=?", (cid,)).fetchone()[0]
     fingerprint = hashlib.sha256(json.dumps(
         [campaign, latest, recipients], sort_keys=True, default=str
     ).encode()).hexdigest()
     return {
-        "audience": len(audience),
-        "excluded": len(audience) - len(recipients),
+        "audience": audience_size,
+        "excluded": audience_size - len(recipients),
         "pending": len(recipients),
         "telegram": sum(tg for tg, _ in recipients.values()),
         "email": sum(bool(email) for _, email in recipients.values()),
@@ -650,9 +656,29 @@ def _successful_sends(conn):
 
 def broadcast_preview(campaign: dict, *, with_overlap=False) -> dict:
     with sqlite3.connect(DB_FILE) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         snapshot = _preview(conn, campaign)
         if with_overlap:
+            # Только для предпросмотра: сравниваем готовые к отправке аудитории
+            # после применения собственного окна повторов каждой кампании.
+            unique = set()
+            counts = []
+            if snapshot["pending"]:
+                for row in conn.execute(
+                    "SELECT * FROM broadcast_campaigns WHERE is_active=1 AND id!=? ORDER BY id DESC",
+                    (campaign["id"],),
+                ):
+                    other = dict(row)
+                    if broadcast_campaign_state(other) != "active":
+                        continue
+                    _, pending = _pending_audience(conn, other)
+                    shared = snapshot["recipients"].keys() & pending.keys()
+                    if shared:
+                        unique.update(shared)
+                        counts.append({"name": other["name"], "count": len(shared)})
+            snapshot["overlap_unique"] = len(unique)
+            snapshot["overlap_campaigns"] = sorted(counts, key=lambda item: -item["count"])
             snapshot["recent_other"] = sum(
                 uid in snapshot["recipients"] for (uid,) in conn.execute(
                     f"""SELECT DISTINCT user_id FROM broadcast_sends WHERE campaign_id != ?

@@ -228,3 +228,34 @@ def test_legacy_runs_preserved_and_changed_segments_need_review(temp_db):
     with sqlite3.connect(db.DB_FILE) as conn:
         assert conn.execute("SELECT * FROM broadcast_runs").fetchall() == legacy
         assert conn.execute("SELECT * FROM broadcast_sends WHERE run_id=1").fetchall() == old_sends
+
+
+def test_preview_only_counts_distinct_overlaps_without_contacts(temp_db):
+    db = temp_db
+    users = [753222801, 753222802, 753222803, 753222804]
+    for n, uid in enumerate(users):
+        insert_user(db.DB_FILE, uid, total_spent=n * 100, auth_email=f"secret-{uid}@example.org")
+    cid = db.create_broadcast_campaign("Проверяемая", "Текст", no_repeat=True)
+    db.record_broadcast_sends(cid, [users[3]])
+    first = db.create_broadcast_campaign("Первая", "Текст", no_repeat=True)
+    db.record_broadcast_sends(first, [users[2]])
+    db.create_broadcast_campaign("Вторая", "Текст", spend_compare="gt", spend_amount=50)
+    db.create_broadcast_campaign("Черновая", "Текст", draft=True)
+    paused = db.create_broadcast_campaign("Приостановленная", "Текст")
+    db.toggle_broadcast_campaign(paused)
+    done = db.create_broadcast_campaign("Завершённая", "Текст", schedule_mode="once")
+    with sqlite3.connect(db.DB_FILE) as conn:
+        conn.execute("UPDATE broadcast_campaigns SET status='completed' WHERE id=?", (done,))
+
+    campaign = db.get_broadcast_campaign(cid)
+    normal = db.broadcast_preview(campaign)
+    assert "overlap_campaigns" not in normal
+    preview = db.broadcast_preview(campaign, with_overlap=True)
+    assert preview["fingerprint"] == normal["fingerprint"]
+    assert preview["overlap_unique"] == 3
+    assert preview["overlap_campaigns"] == [{"name": "Вторая", "count": 2}, {"name": "Первая", "count": 2}]
+    page = _login().get(f"/analytics/broadcasts?view=preview&campaign_id={cid}").get_data(as_text=True)
+    assert "Общих получателей: 3" in page and "Первая: 2" in page and "Вторая: 2" in page
+    assert "secret-" not in page and all(str(uid) not in page for uid in users)
+    assert db.get_pending_broadcast_recipients(cid, 72) == users[:3]
+    assert not db.get_broadcast_runs(cid)
