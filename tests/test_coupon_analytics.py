@@ -85,6 +85,10 @@ def test_status_uses_utc_and_accounts_for_limited_slots(temp_db):
 def test_admin_create_filter_toggle_and_delete(temp_db):
     from shop_bot.webhook_server.app import create_webhook_app
 
+    temp_db.create_plan("PromoHost", "1 месяц", 1, 100)
+    temp_db.create_plan("PromoHost", "2 месяца", 2, 180)
+    plan_ids = [str(p["plan_id"]) for p in temp_db.get_plans_for_host("PromoHost")]
+    assert len(plan_ids) == 2
     app = create_webhook_app(Mock())
     app.config["TESTING"] = True
     with app.test_client() as client:
@@ -98,7 +102,7 @@ def test_admin_create_filter_toggle_and_delete(temp_db):
             "csrf_token": token, "code": "demo", "discount_percent": "10",
             "valid_from": "2038-01-03T01:00", "description": "Зимняя акция",
             "segment_type": "min_total_spent", "segment_value": "100",
-            "applicable_plan_ids": ["2", "5"],
+            "applicable_plan_ids": plan_ids,
         })
         assert result.status_code == 302
         promo = repo.get_promo_code("DEMO")
@@ -109,7 +113,7 @@ def test_admin_create_filter_toggle_and_delete(temp_db):
         page = client.get("/analytics/coupons", query_string={"q": "зим", "status": "scheduled"})
         assert "2038-01-03 01:00" in page.text
         assert "Нет данных" in page.text and "Без подтверждения: 1 из 1" in page.text
-        assert "тарифы: 2, 5" in page.text
+        assert "тарифы: " + ", ".join(plan_ids) in page.text
         assert page.text.index('data-code="DEMO"') < page.text.index("Создать промокод")
         assert 'data-code="OTHER"' not in page.text
         assert client.post("/analytics/coupons/DEMO/toggle", data={"csrf_token": token, "is_active": "0"}).status_code == 302
