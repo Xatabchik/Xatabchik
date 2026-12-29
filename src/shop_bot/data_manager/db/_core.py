@@ -34,6 +34,13 @@ __all__ = (
     "_SUCCESS_TX_SQL",
     "_NON_BALANCE_SQL",
     "_REAL_MONEY_SQL",
+    "_ANALYTICS_SUCCESS_SQL",
+    "_EXTERNAL_TX_SQL",
+    "_INCOME_SQL",
+    "_external_tx_sql",
+    "_income_sql",
+    "_MSK_DAY_SQL",
+    "_MSK_TODAY_SQL",
     "_PLANS_WITH_HOST_LTE_SQL",
     "EMAIL_ONLY_TELEGRAM_ID_MIN",
     "EMAIL_ONLY_TELEGRAM_ID_MAX",
@@ -168,11 +175,42 @@ def _decrypt_row_secrets(row: dict | None, *fields: str) -> dict | None:
     return data
 
 
-# === Раздел «Продажи и аналитика»: helper с единым условием "успешная транзакция" ===
-# ВАЖНО: формула должна дословно совпадать с get_admin_stats()/statistics_page(),
-# чтобы цифры не расходились между разделами админки.
+# Старые условия не меняем: они используются вне финансовых отчётов.
 _SUCCESS_TX_SQL = "status IN ('paid','success','succeeded')"
 _NON_BALANCE_SQL = "LOWER(COALESCE(payment_method, '')) <> 'balance'"
+
+# Отчётный день — по созданию записи в журнале (UTC), не по подтверждению.
+_MSK_DAY_SQL = "date(created_date, '+3 hours')"
+_MSK_TODAY_SQL = "date('now', '+3 hours')"
+_SUCCESS_TEMPLATE = "lower(trim({prefix}status)) IN ('paid','success','succeeded','completed')"
+_ANALYTICS_SUCCESS_SQL = _SUCCESS_TEMPLATE.format(prefix="")
+
+
+def _external_tx_sql(alias: str = "") -> str:
+    """Внешние попытки, включая пополнения. Псевдоним — из SQL отчёта."""
+    if alias and not alias.isidentifier():
+        raise ValueError("Invalid SQL alias")
+    prefix = f"{alias}." if alias else ""
+    return (
+        f"(CAST({prefix}amount_rub AS REAL) > 0 AND "
+        f"lower(trim(coalesce({prefix}payment_method, ''))) NOT IN ("
+        "'', 'unknown', 'balance', 'referralbalance', 'referral_balance', "
+        "'referraltransfer', 'referral_transfer', 'referralpayout', 'referral_payout', "
+        "'transfer', 'payout', 'internal', 'trial', 'admin', 'gift', 'promo', 'free'))"
+    )
+
+
+def _income_sql(alias: str = "") -> str:
+    """Внешние поступления: покупка с пополненного баланса не даёт второй доход."""
+    external = _external_tx_sql(alias)
+    success = _SUCCESS_TEMPLATE.format(prefix=f"{alias}." if alias else "")
+    return f"({success} AND {external})"
+
+
+_EXTERNAL_TX_SQL = _external_tx_sql()
+_INCOME_SQL = _income_sql()
+
+
 # Тариф + дефолт LTE-лимита его хоста одним запросом: `resolve_plan_lte_limit_bytes`
 # обязан быть чистой функцией (его зовут на каждый ключ в проходах воркера), поэтому
 # дефолт хоста приезжает в словаре тарифа как `host_lte_default_limit_bytes`.
