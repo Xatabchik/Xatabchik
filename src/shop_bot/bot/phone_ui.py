@@ -51,6 +51,22 @@ def clear_phone_keyboard_mark(user_id) -> None:
     _phone_keyboard_users.discard(int(user_id))
 
 
+async def restore_main_keyboard(message) -> None:
+    """Возвращает обычную нижнюю клавиатуру и убирает служебное сообщение из чата."""
+    sent = await message.answer(
+        "\u2060",
+        reply_markup=keyboards.main_reply_keyboard,
+        disable_notification=True,
+    )
+    delete = getattr(sent, "delete", None)
+    if delete is None:
+        return
+    try:
+        await delete()
+    except Exception:
+        pass
+
+
 async def dismiss_phone_keyboard(message, user_id) -> bool:
     """Убирает кнопку телефона, если запрос больше не нужен.
 
@@ -62,12 +78,13 @@ async def dismiss_phone_keyboard(message, user_id) -> bool:
     if not phone_keyboard_was_shown(user_id):
         return False
     clear_phone_keyboard_mark(user_id)
-    text = (
-        "Запрос телефона сейчас выключен."
-        if not phone_request_enabled()
-        else "Кнопка «🏠 Главное меню» снова внизу чата."
-    )
-    await message.answer(text, reply_markup=keyboards.main_reply_keyboard)
+    if phone_request_enabled():
+        await message.answer(
+            "Кнопка «🏠 Главное меню» снова внизу чата.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
+    else:
+        await restore_main_keyboard(message)
     return True
 
 
@@ -120,10 +137,8 @@ async def prompt_phone_request(message, user_id: int, *, back: str = "show_profi
 
 async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
     if not phone_request_enabled():
-        await message.answer(
-            "Запрос телефона сейчас выключен.",
-            reply_markup=keyboards.main_reply_keyboard,
-        )
+        clear_phone_keyboard_mark(user_id)
+        await restore_main_keyboard(message)
         return
     await state.set_state(PhoneForm.waiting)
     await state.update_data(phone_back=back)
@@ -260,10 +275,7 @@ def register_phone(router) -> None:
 async def _save_contact(message, state: FSMContext):
     if not phone_request_enabled():
         clear_phone_keyboard_mark(message.from_user.id)
-        await message.answer(
-            "Запрос телефона сейчас выключен.",
-            reply_markup=keyboards.main_reply_keyboard,
-        )
+        await restore_main_keyboard(message)
         return
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
@@ -286,10 +298,7 @@ async def _save_phone_message(message, state: FSMContext, raw):
         if state is not None:
             await state.clear()
         clear_phone_keyboard_mark(message.from_user.id)
-        await message.answer(
-            "Запрос телефона сейчас выключен.",
-            reply_markup=keyboards.main_reply_keyboard,
-        )
+        await restore_main_keyboard(message)
         return
     try:
         phone = await asyncio.to_thread(database.set_user_phone, message.from_user.id, raw)
