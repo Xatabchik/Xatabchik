@@ -64,10 +64,12 @@
     if (changed) dirty.add(form);
     else dirty.delete(form);
     form.classList.toggle('is-dirty', changed);
+    form.closest('.ct-block')?.classList.toggle('has-edits', changed);
     for (const el of form.querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
     const note = form.querySelector('.ct-feedback');
     if (note) {
-      note.textContent = '';
+      note.setAttribute('role', 'status');
+      note.textContent = changed ? 'Есть несохранённые изменения' : '';
       form.querySelector('.ct-save')?.append(note);
     }
     effectiveRates();
@@ -75,6 +77,13 @@
   root.addEventListener('input', e => refresh(e.target.form));
   root.addEventListener('change', e => refresh(e.target.form));
   root.addEventListener('reset', e => requestAnimationFrame(() => refresh(e.target)));
+  root.addEventListener('invalid', e => {
+    const input = e.target;
+    if (!input.form?.matches('[data-editor]') || input !== input.form.querySelector('input:invalid, textarea:invalid, select:invalid')) return;
+    const message = input.type === 'number' ? 'Введите целое число от 0 до 20.' : input.validationMessage;
+    feedback(input.form, message, true);
+    input.setAttribute('aria-invalid', 'true');
+  }, true);
   window.addEventListener('beforeunload', e => {
     if (dirty.size) {
       e.preventDefault();

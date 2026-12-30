@@ -946,6 +946,39 @@ def _draw_ready(conn, c, now):
         raise ValueError("Дождитесь закрытия приёма билетов.")
 
 
+def _candidate(conn, cid, label):
+    # Use the stored admission, not today's policy. A correction can use a
+    # non-winning entrant even after publication has closed the export pool.
+    ticket = conn.execute(
+        """SELECT t.number,t.user_id,t.status,e.excluded,t.payment_id
+           FROM raffle_entries e JOIN raffle_tickets t ON t.number=e.ticket_id
+           JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+           WHERE e.contest_id=? AND n.label=?""",
+        (cid, label),
+    ).fetchone()
+    if ticket and ticket["status"] == "won":
+        raise ValueError("Этот билет уже выиграл.")
+    if (
+        not ticket
+        or ticket["excluded"]
+        or ticket["status"] != "participating"
+        or is_refunded(conn, ticket["payment_id"])
+    ):
+        raise ValueError("Билет не участвует в этом конкурсе.")
+    return ticket
+
+
+def preview_ticket(contest_id, label):
+    with _db() as conn:
+        conn.execute("BEGIN")
+        _draw_ready(conn, _contest(conn, contest_id), int(time.time()))
+        ticket = _candidate(conn, contest_id, label)
+        user = conn.execute(
+            "SELECT username FROM users WHERE telegram_id=?", (ticket["user_id"],)
+        ).fetchone()
+        return {"user_id": ticket["user_id"], "username": user[0] if user else ""}
+
+
 def _win(conn, c, place, label, actor, reason=None):
     cid = c["id"]
     if not 1 <= place <= c["winner_count"]:
@@ -961,19 +994,7 @@ def _win(conn, c, place, label, actor, reason=None):
             raise ValueError("Место занято или итоги уже опубликованы.")
     elif not previous or previous["issued_at"]:
         raise ValueError("Нет результата для исправления или приз уже выдан.")
-    # Re-check the stored admission, never recalculate from today's policy.
-    # A correction can use a non-winning entrant after publication.
-    ticket = conn.execute(
-        """SELECT t.number,t.user_id,t.status,e.excluded
-                     FROM raffle_entries e JOIN raffle_tickets t ON t.number=e.ticket_id
-                     JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-                     WHERE e.contest_id=? AND n.label=?""",
-        (cid, label),
-    ).fetchone()
-    if ticket and ticket["status"] == "won":
-        raise ValueError("Этот билет уже выиграл.")
-    if not ticket or ticket["excluded"] or ticket["status"] != "participating":
-        raise ValueError("Билет не участвует в этом конкурсе.")
+    ticket = _candidate(conn, cid, label)
     tid = ticket["number"]
     prize = c["prize_places"][place - 1]
     details = (
@@ -1285,6 +1306,7 @@ async def _deliver_winner(bot, row):
     from shop_bot.data_manager.db.users import is_email_only_user
     from shop_bot.modules.email_sender import send_plain_email
     from shop_bot.modules import telegram_reachability
+
     user = await asyncio.to_thread(database.get_user, row["user_id"]) or {}
     if not await asyncio.to_thread(module_enabled):
         return

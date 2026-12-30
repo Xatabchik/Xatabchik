@@ -136,7 +136,8 @@ body[data-page="contests_page"] .page-content { max-width: none; padding-inline:
 .ct-block[open] summary i { transform: rotate(180deg); }
 .ct-block > form { padding-bottom: 20px; }
 .ct-edited { display: none; font-size: 13px; }
-.ct-block:has(.is-dirty) .ct-edited { display: block; }
+.ct-block.has-edits .ct-edited { display: block; }
+.ct-block.has-edits .ct-feedback[role="status"] { color: var(--warning); }
 .ct-save { margin-top: 4px; }
 .ct-feedback { font-size: 13px; color: var(--ct-accent); }
 .ct-feedback[role="alert"] { display: block; color: #ff9ca5; margin-top: 6px; }
