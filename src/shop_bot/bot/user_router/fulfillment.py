@@ -35,7 +35,7 @@ from shop_bot.data_manager.remnawave_repository import (
     is_admin,
 )
 from shop_bot.config import get_purchase_success_text
-from shop_bot.contests import award_after_payment
+from shop_bot.contest_payments import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database, device_quota, key_write_guard, referral_tiers
 from shop_bot.key_numbers import display_key_number
@@ -345,7 +345,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             return False
         log_payment_stage("handler_start", payment_id, metadata.get("yookassa_payment_id"), action=action)
         try:
-            if not claim_processed_payment(payment_id):
+            contest_metadata = metadata if action in ("new", "extend", "gift") and price > 0 else None
+            if not claim_processed_payment(payment_id, metadata=contest_metadata):
                 logger.info(f"process_successful_payment: duplicate payment ignored: {payment_id}")
                 log_payment_stage("claim_duplicate", payment_id, metadata.get("yookassa_payment_id"))
                 if action == "device_topup":
@@ -1306,16 +1307,26 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 logger.warning(f"Не удалось обновить дату сброса трафика при продлении ключа {key_id}", exc_info=True)
             key_issued = True
 
+        contest_recovery = {}
         if key_issued and action in ("new", "extend", "gift"):
-            await award_after_payment(
-                payment_id,
-                user_id,
-                action,
-                price,
-                subscription_days=days_to_add if action != "gift" else None,
-                host_name=host_name,
-                plan_id=plan_id or None,
-            )
+            try:
+                await award_after_payment(
+                    payment_id,
+                    user_id,
+                    action,
+                    price,
+                    subscription_days=days_to_add if action != "gift" else None,
+                    host_name=host_name,
+                    plan_id=plan_id or None,
+                )
+            except Exception:
+                # Конкурсная очередь не должна прервать денежное начисление
+                # партнёру или запись уже исполненной оплаты.
+                logger.exception("Сбой конкурсной очереди для оплаты %s", payment_id)
+                contest_recovery = {"contest_delivery": {
+                    "host_name": host_name, "plan_id": plan_id or None,
+                    "subscription_days": days_to_add if action != "gift" else None,
+                }}
             await _settle_referral(bot, payment_id, user_id, price, payment_method, action,
                                    key_id=key_id, days=days_to_add,
                                    delivered_until_ms=result.get("expiry_timestamp_ms") if action != "gift" else None)
@@ -1347,6 +1358,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             "host_name": metadata.get('host_name'),
             "customer_email": metadata.get('customer_email'),
             **_provider_ids_for_log(metadata),
+            **contest_recovery,
         })
 
 

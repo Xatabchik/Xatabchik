@@ -19,7 +19,13 @@
 .analytics-group:first-child h3 { margin-top: 3px; }
 .analytics-group a { margin-bottom: 2px; }
 .analytics-group a i { flex-shrink: 0; }
-#analytics [data-no-matches] { padding: 10px; color: var(--text-1); }
+#analytics [data-no-matches]:not([hidden]) {
+  display: block;
+  padding: 12px 10px;
+  color: var(--text-0);
+  background: var(--surface-1);
+  border-radius: var(--radius-sm);
+}
 #analytics :is(.form-control, .form-select) {
   min-width: 0;
   min-height: 40px;
@@ -52,6 +58,10 @@
   letter-spacing: normal !important;
 }
 .analytics-workspace .table a { overflow-wrap: anywhere; }
+@container report (width > 720px) {
+  .analytics-workspace .utm-report :is(th, td) { padding-inline: 7px; }
+  .analytics-workspace .utm-report th:first-child { min-width: 140px; }
+}
 .analytics-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 18px; }
 .analytics-tools label { flex: 1 1 150px; min-width: 0; }
 .analytics-tools .btn { min-height: 40px; }

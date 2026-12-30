@@ -75,15 +75,16 @@ def test_utm_admin_create_filter_and_delete(temp_db):
             session["logged_in"] = True
         page = client.get("/analytics/utm")
         token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
-        assert client.post("/analytics/utm/create", data={"slug": "sample"}).status_code == 400
+        assert client.post("/promotion/utm/create", data={"slug": "sample"}).status_code == 400
         assert temp_db.create_utm_link("other")
         result = client.post("/analytics/utm/create", data={
             "csrf_token": token, "slug": "sample", "source": "VK", "budget": "50.00",
         })
         assert result.status_code == 302
-        page = client.get("/analytics/utm?q=vk")
+        assert result.location == "/promotion/utm"
+        page = client.get("/promotion/utm?q=vk")
         assert "https://t.me/TestVpnBot?start=utm_sample" in page.text
         assert "utm_other" not in page.text
         assert page.text.index("utm_sample") < page.text.index("Добавить UTM-метку")
-        assert client.post("/analytics/utm/sample/delete", data={"csrf_token": token}).status_code == 302
+        assert client.post("/promotion/utm/sample/delete", data={"csrf_token": token}).status_code == 302
         assert [link["slug"] for link in temp_db.get_utm_analytics()] == ["other"]

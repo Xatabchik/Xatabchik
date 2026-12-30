@@ -28,12 +28,13 @@
 
     let notificationItems = [];
     let hasActiveKeys = true;
-    let contestPage = 0;
-    let contestTab = 'contest';
-    let contestPayload = null;
+    let contestRequest;
+    let contestHash = '';
+    let contestSnapshot = '';
 
     function hashName() {
-        return (window.location.hash || '').replace('#', '');
+        const hash = window.location.hash.slice(1);
+        return hash.startsWith('contest?') ? 'contest' : hash;
     }
 
     function go(hash) {
@@ -86,13 +87,19 @@
         const nav = document.getElementById('bottom-nav');
         if (nav) nav.style.display = 'flex';
         markNav(NAV_BY_HASH[name]);
-        if (name === 'contest') loadContest(contestPage);
+        if (name === 'contest' && contestHash !== window.location.hash) loadContest();
         if (name === 'notifications') loadNotifications();
         if (name === 'settings') loadSettings();
     }
 
     function applySiteHash() {
         const hash = hashName();
+        if (hash !== 'contest') {
+            contestRequest?.abort();
+            contestHash = '';
+            contestSnapshot = '';
+            document.getElementById('site-contest-body')?.replaceChildren();
+        }
         if (hash === 'pro' || hash === 'settings') {
             showSitePage('settings');
             return;
@@ -270,19 +277,86 @@
         return card;
     }
 
-    function ticketStatusText(contest, number) {
-        const stored = contest && contest.ticket_statuses
-            ? contest.ticket_statuses[String(number)]
-            : '';
-        if (stored) return stored;
-        if (!contest || contest.status !== 'drawn') return 'Участвует';
-        const won = (contest.won_tickets || []).map((ticket) => String(ticket));
-        return won.includes(String(number)) ? 'Выиграл' : 'Не участвует';
+    const contestRule = 'Билет выигрывает только один раз. Разные билеты одного человека могут получить несколько призов в одном конкурсе.';
+    const contestTitles = {
+        contest: 'Конкурсы', list: 'Все конкурсы', archive: 'Завершённые',
+        entries: 'Билеты конкурса', tickets: 'Мои билеты', active: 'Мои билеты', won: 'Мои билеты',
+        ticket: 'Мой билет', wins: 'Мои выигрыши', claim: 'Получение приза',
+    };
+
+    function contestRoute() {
+        const route = Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1]));
+        // A missing ID from the previous API could be stringified into history.
+        // Request the default contest again so we can pin its real ID.
+        if (['undefined', 'null'].includes(route.contest_id)) delete route.contest_id;
+        return route;
     }
 
-    function contestTicket(number, statusText, placeText) {
-        const ticket = document.createElement('div');
-        ticket.className = statusText === 'Выиграл' ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
+    function openContest(view, params = {}, replace = false) {
+        const hash = '#contest?' + new URLSearchParams({ ...params, view });
+        if (replace) history.replaceState(history.state, '', hash);
+        else history.pushState({ contestBack: true }, '', hash);
+        loadContest();
+    }
+
+    function contestBack() {
+        if (history.state?.contestBack) history.back();
+        else if (contestRoute().view && contestRoute().view !== 'contest') openContest('contest', {}, true);
+        else go('');
+    }
+
+    function contestButton(text, onClick, className = 'site-cabinet-secondary') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = className;
+        button.textContent = text;
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    function contestIcon(name) {
+        // The cabinet's bundled Material subset does not include a trophy.
+        if (name === 'cup') {
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            const path = document.createElementNS(ns, 'path');
+            path.setAttribute('d', 'M7 3h10v6a5 5 0 0 1-10 0z M7 5H3v1a5 5 0 0 0 4 5m10-6h4v1a5 5 0 0 1-4 5m-5 3v7m-5 0h10');
+            path.setAttribute('stroke', 'currentColor');
+            path.setAttribute('stroke-width', '2');
+            path.setAttribute('stroke-linejoin', 'round');
+            path.setAttribute('fill', 'none');
+            svg.append(path);
+            return svg;
+        }
+        const icon = document.createElement('span');
+        icon.className = 'material-symbols-rounded';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = name;
+        return icon;
+    }
+
+    function contestRow(title, subtitle, icon, onClick) {
+        const row = contestButton('', onClick, 'site-contest-row');
+        const copy = document.createElement('span');
+        const name = document.createElement('strong');
+        name.textContent = title;
+        const hint = document.createElement('span');
+        hint.className = 'site-cabinet-muted';
+        hint.textContent = subtitle;
+        copy.append(name, hint);
+        row.append(contestIcon(icon), copy, contestIcon('chevron_right'));
+        return row;
+    }
+
+    function contestTicket(item, clickable = true, contestId) {
+        const link = item.contests.find((entry) => entry.id === contestId);
+        const wonHere = item.win && (!contestId || item.win.contest_id === contestId);
+        const ticket = clickable
+            ? contestButton('', () => openContest('ticket', { ticket_id: item.id }))
+            : document.createElement('div');
+        ticket.className = wonHere ? 'site-contest-ticket is-winner' : 'site-contest-ticket';
         const stub = document.createElement('span');
         stub.className = 'site-contest-ticket-stub';
         const gift = document.createElement('img');
@@ -292,10 +366,11 @@
         const copy = document.createElement('span');
         copy.className = 'site-contest-ticket-copy';
         const label = document.createElement('strong');
-        label.textContent = '#' + String(number);
+        label.textContent = '#' + item.label;
         const status = document.createElement('span');
         status.className = 'site-contest-ticket-status';
-        status.textContent = placeText ? placeText + ' · ' + statusText : statusText;
+        status.textContent = link?.outcome || item.status || (wonHere ? 'Выиграл' :
+            item.contests.some((entry) => entry.status === 'Участвует') ? 'Участвует' : 'Не участвует');
         copy.append(label, status);
         ticket.append(stub, copy);
         return ticket;
@@ -309,54 +384,65 @@
     }
 
     function contestTabButton(id, label) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = contestTab === id ? 'is-active' : '';
-        button.setAttribute('role', 'tab');
-        button.setAttribute('aria-selected', contestTab === id ? 'true' : 'false');
-        button.textContent = label;
-        button.addEventListener('click', () => {
-            contestTab = id;
-            if (contestPayload) renderContest(contestPayload);
-        });
+        const route = contestRoute();
+        const isFilter = ['tickets', 'active', 'won'].includes(id);
+        const selected = id === (isFilter ? route.view : route.tab || 'contest');
+        const button = contestButton(label, () => {
+            if (selected) return;
+            if (isFilter) openContest(id, {}, true);
+            else openContest('contest', { ...route, tab: id }, true);
+        }, selected ? 'is-active' : '');
+        button.setAttribute('aria-pressed', String(selected));
         return button;
     }
 
     function renderContestPanel(contest) {
+        const contestTab = contestRoute().tab;
         if (contestTab === 'conditions') {
             const rules = contestCard('Условия');
             contestLine(rules, contest.description || 'Условия пока не указаны.');
+            contestLine(rules, contestRule);
+            contestLine(rules, 'Результаты публикуются после прямого эфира.');
             return rules;
         }
         if (contestTab === 'help') {
             const help = contestCard('Как получить билеты');
-            const rules = contest.rules || [];
+            const rules = contest.rule_lines;
             if (!rules.length && !contest.help_text) {
                 contestLine(help, 'Правила начисления билетов пока не указаны.');
             }
-            rules.forEach((rule) => {
-                contestLine(help, rule.label + ' — +' + String(rule.count));
-            });
+            rules.forEach((rule) => contestLine(help, rule));
             contestLine(help, contest.help_text || '');
+            contestLine(help, 'Билеты начисляются один раз и участвуют во всех подходящих конкурсах.');
             return help;
         }
-        const summary = contestCard(contest.title || 'Конкурс');
+        const summary = contestCard();
+        const choose = contestButton(contest.title, () => openContest('list'), 'site-contest-choose');
+        choose.title = 'Выбрать конкурс';
+        choose.append(contestIcon('expand_more'));
+        summary.append(choose);
         contestLine(summary, contest.status_text || '');
         if (contest.status !== 'drawn') {
             contestLine(summary, 'Билеты до: ' + (contest.ends_at || ''));
-            contestLine(summary, 'Розыгрыш: ' + (contest.draw_at || ''));
         }
+        contestLine(summary, 'Розыгрыш: ' + contest.draw_at);
         if (contest.prizes) contestLine(summary, 'Призы: ' + contest.prizes);
-        contestLine(summary, 'Ваши билеты: ' + String(contest.ticket_count || 0));
+        if (contest.ticket_count) {
+            const entries = contestButton(`Ваши билеты: ${contest.ticket_count}`,
+                () => openContest('entries', { contest_id: contest.id }), 'site-contest-entries');
+            entries.append(contestIcon('chevron_right'));
+            summary.append(entries);
+        } else {
+            contestLine(summary, 'В этом конкурсе у вас пока нет билетов.');
+        }
         return summary;
     }
 
-    function contestPhoneCard(phone) {
-        const card = contestCard('Телефон');
+    function contestPhoneCard(win) {
+        const card = contestCard(win.prize);
         card.classList.add('site-contest-phone');
-        contestLine(card, phone
-            ? 'Номер можно изменить. Он нужен, чтобы связаться по конкурсу.'
-            : 'Укажите телефон, чтобы открыть конкурс и билеты. Позже номер можно изменить в настройках.');
+        contestLine(card, win.title + ' · #' + win.label + ' · ' + win.place + ' место');
+        contestLine(card, 'Укажите телефон для связи по выдаче приза. Для участия в конкурсах номер не требуется.');
         const form = document.createElement('form');
         form.className = 'site-settings-form';
         form.id = 'site-contest-phone-form';
@@ -369,16 +455,40 @@
         input.autocomplete = 'tel';
         input.required = true;
         input.placeholder = '+7 900 000-00-00';
-        input.value = phone || '';
+        input.maxLength = 64;
         label.append(input);
+        const message = document.createElement('p');
+        message.setAttribute('role', 'alert');
         const button = document.createElement('button');
         button.type = 'submit';
         button.className = 'site-cabinet-primary';
-        button.textContent = phone ? 'Изменить телефон' : 'Сохранить телефон';
-        form.append(label, button);
-        form.addEventListener('submit', (event) => {
+        button.textContent = 'Сохранить телефон';
+        form.append(label, message, button, contestButton('Позже', contestBack));
+        form.addEventListener('submit', async (event) => {
             event.preventDefault();
-            savePhone(input.value, () => loadContest(contestPage));
+            if (button.disabled) return;
+            button.disabled = true;
+            message.textContent = '';
+            try {
+                const response = await window.apiFetch('/api/site/contest/claim', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Site-Action': 'contest-claim' },
+                    body: JSON.stringify({ phone: input.value, ticket_id: win.ticket_id }),
+                });
+                const data = await response.json();
+                if (!form.isConnected) return;
+                if (!response.ok || !data.ok) {
+                    message.textContent = typeof data.detail === 'string' ? data.detail : 'Не удалось сохранить телефон';
+                    if ([401, 403, 404].includes(response.status)) loadContest(true);
+                    return;
+                }
+                if (history.state?.contestBack) history.back();
+                else openContest('ticket', { ticket_id: win.ticket_id }, true);
+            } catch (error) {
+                message.textContent = 'Не удалось сохранить телефон. Повторите попытку.';
+            } finally {
+                button.disabled = false;
+            }
         });
         card.append(form);
         return card;
@@ -403,105 +513,249 @@
         }
     }
 
-    function renderContest(data) {
-        const status = document.getElementById('site-contest-status');
-        const body = document.getElementById('site-contest-body');
-        if (!status || !body) return;
-        body.replaceChildren();
-        const contest = data && data.contest;
-        if (!contest) {
-            contestPayload = null;
-            status.textContent = 'Сейчас нет открытых конкурсов.';
-            return;
+    function contestPager(card, { page, pages }, noun = 'билеты') {
+        if (pages <= 1) return;
+        const pager = document.createElement('nav');
+        pager.className = 'site-contest-pager';
+        pager.setAttribute('aria-label', 'Страницы: ' + noun);
+        const route = contestRoute();
+        const move = (offset) => openContest(route.view || 'contest', { ...route, page: page + offset }, true);
+        const prev = contestButton('', () => move(-1));
+        prev.setAttribute('aria-label', 'Предыдущие ' + noun);
+        prev.append(contestIcon('chevron_left'));
+        prev.disabled = page <= 0;
+        const label = document.createElement('span');
+        label.textContent = `${page + 1} / ${pages}`;
+        const next = contestButton('', () => move(1));
+        next.setAttribute('aria-label', noun === 'билеты' ? 'Следующие билеты' : 'Следующие ' + noun);
+        next.append(contestIcon('chevron_right'));
+        next.disabled = page >= pages - 1;
+        pager.append(prev, label, next);
+        card.append(pager);
+    }
+
+    function contestLinks(view) {
+        const links = contestCard();
+        const options = [
+            ['list', 'Выбрать другой розыгрыш', 'confirmation_number'],
+            ['tickets', 'Все мои билеты', 'key'],
+            ['wins', 'Призы и статус выдачи', 'cup'],
+            ['archive', 'История участия', 'calendar_today'],
+        ];
+        options.forEach(([name, subtitle, icon]) => {
+            if (contestTitles[view] === contestTitles[name]) return;
+            links.append(contestRow(contestTitles[name], subtitle, icon, () => openContest(name)));
+        });
+        return links;
+    }
+
+    function renderContestCatalog(data, archive) {
+        const card = contestCard(archive ? 'Итоги' : 'Текущие конкурсы');
+        if (!data.contests.length) {
+            contestLine(card, archive ? 'Завершённых конкурсов пока нет.' : 'Нет текущих конкурсов.');
         }
-        contestPayload = data;
-        status.textContent = '';
-        if (contest.needs_phone) {
-            body.append(contestPhoneCard(contest.phone || ''));
-            return;
+        data.contests.forEach((item) => {
+            card.append(contestRow(item.title, `${item.status_text} · ${item.draw_at} · Ваши билеты: ${item.ticket_count}`,
+                archive ? 'cup' : 'confirmation_number', () => openContest('contest', { contest_id: item.id })));
+        });
+        contestPager(card, data, 'конкурсы');
+        return card;
+    }
+
+    function renderContestWins(data, detail = false) {
+        const card = contestCard(detail ? 'Итоги розыгрыша' : 'Мои выигрыши');
+        if (!data.wins.length) {
+            contestLine(card, detail ? 'В этом конкурсе у вас нет выигрышей.' : 'Выигрышей пока нет.');
         }
+        data.wins.forEach((win) => {
+            const status = win.issued ? 'Приз выдан' : 'Ожидает выдачи';
+            card.append(contestRow(win.prize, `${win.title} · #${win.label} · ${win.place} место · ${status}`,
+                'cup', () => openContest('ticket', { ticket_id: win.ticket_id })));
+        });
+        if (!detail) contestPager(card, data, 'выигрыши');
+        return card;
+    }
+
+    function renderContestTicket(body, data) {
+        const item = data.tickets[0];
+        const win = item.win;
+        const card = contestCard();
+        card.append(contestTicket(item, false));
+        contestLine(card, item.reason + ' · ' + item.awarded_at);
+        if (win) {
+            const prize = document.createElement('strong');
+            prize.textContent = win.prize;
+            card.append(prize);
+            const status = win.issued ? 'Приз выдан' :
+                data.needs_phone === false ? 'Контакт указан, ожидает выдачи' : 'Ожидает выдачи';
+            contestLine(card, `${win.title} · ${win.place} место · ${status}`);
+            if (!win.issued && data.needs_phone) {
+                card.append(contestButton('Получить приз', () => openContest('claim', { ticket_id: item.id }), 'site-cabinet-primary'));
+            }
+        }
+        const links = contestCard('Участие в конкурсах');
+        item.contests.forEach((link) => {
+            links.append(contestRow(link.title, link.outcome || link.status, 'confirmation_number',
+                () => openContest('contest', { contest_id: link.id })));
+        });
+        contestLine(links, win ? 'Этот билет больше не участвует в розыгрышах. Остальные ваши билеты остаются в игре.' : contestRule);
+        body.append(card, links, contestButton('Мои билеты', () => openContest('tickets')));
+    }
+
+    function renderContestOverview(body, data) {
         const tabs = document.createElement('div');
         tabs.className = 'site-contest-tabs';
-        tabs.setAttribute('role', 'tablist');
         tabs.append(
             contestTabButton('contest', 'Конкурс'),
             contestTabButton('conditions', 'Условия'),
             contestTabButton('help', 'Как получить билеты'),
         );
-        body.append(tabs, renderContestPanel(contest));
+        body.append(tabs, renderContestPanel(data.contest));
+        if (data.contest.status === 'drawn') body.append(renderContestWins(data, true));
+    }
 
-        const tickets = contestCard('Мои билеты');
-        const numbers = contest.tickets || [];
-        if (!numbers.length) {
-            contestLine(tickets, 'Билетов пока нет.');
+    function renderContestTickets(body, data) {
+        if (!data.contest) {
+            const tabs = document.createElement('div');
+            tabs.className = 'site-contest-tabs';
+            tabs.append(
+                contestTabButton('tickets', 'Все'),
+                contestTabButton('active', 'Участвуют'),
+                contestTabButton('won', 'Выиграли'),
+            );
+            body.append(tabs);
+        }
+        const tickets = contestCard(data.contest?.title);
+        if (!data.tickets.length) {
+            contestLine(tickets, data.contest ? 'В этом конкурсе у вас нет билетов.' : 'Билетов пока нет.');
         } else {
             const row = document.createElement('div');
             row.className = 'site-contest-tickets';
-            numbers.forEach((number) => {
-                row.append(contestTicket(number, ticketStatusText(contest, number)));
-            });
+            data.tickets.forEach((item) => row.append(contestTicket(item, true, data.contest?.id)));
             tickets.append(row);
         }
-        if ((contest.pages || 1) > 1) {
-            const pager = document.createElement('div');
-            pager.className = 'site-contest-pager';
-            const prev = document.createElement('button');
-            prev.type = 'button';
-            prev.setAttribute('aria-label', 'Предыдущие билеты');
-            prev.innerHTML = '<span class="material-symbols-rounded">chevron_left</span>';
-            prev.disabled = contest.page <= 0;
-            prev.addEventListener('click', () => loadContest(contest.page - 1, true));
-            const label = document.createElement('span');
-            label.textContent = String((contest.page || 0) + 1) + ' / ' + String(contest.pages);
-            const next = document.createElement('button');
-            next.type = 'button';
-            next.setAttribute('aria-label', 'Следующие билеты');
-            next.innerHTML = '<span class="material-symbols-rounded">chevron_right</span>';
-            next.disabled = contest.page >= contest.pages - 1;
-            next.addEventListener('click', () => loadContest(contest.page + 1, true));
-            pager.append(prev, label, next);
-            tickets.append(pager);
-        }
+        if (!data.contest) contestLine(tickets, 'Один номер может участвовать в нескольких конкурсах.');
+        contestPager(tickets, data);
         body.append(tickets);
-
-        if (contest.status === 'drawn') {
-            const results = contestCard('Итоги розыгрыша');
-            const winners = contest.winners || [];
-            if (!winners.length) {
-                contestLine(results, 'Розыгрыш завершён. Билетов для выбора победителя не было.');
-            } else {
-                const row = document.createElement('div');
-                row.className = 'site-contest-tickets';
-                winners.forEach((ticket, index) => {
-                    row.append(contestTicket(ticket, 'Выиграл', String(index + 1) + ' место'));
-                });
-                results.append(row);
-            }
-            body.append(results);
-        }
     }
 
-    async function loadContest(page, keepView) {
+    function renderContest(body, view, data) {
+        body.replaceChildren();
+        const heading = document.querySelector('#contest-page h1');
+        heading.textContent = contestTitles[view];
+        if (data.contest === null || (['ticket', 'claim'].includes(view) && !data.tickets.length)) {
+            const card = contestCard();
+            contestLine(card, view === 'contest' && !contestRoute().contest_id
+                ? 'Сейчас нет открытых конкурсов.' : 'Эта страница недоступна.');
+            body.append(card);
+            if (contestRoute().contest_id || view === 'ticket') body.append(contestLinks(view));
+            return;
+        }
+        if (view === 'claim' && data.needs_phone && data.tickets[0].win) {
+            body.append(contestPhoneCard(data.tickets[0].win));
+            return;
+        }
+        if (view === 'ticket' || view === 'claim') {
+            heading.textContent = contestTitles.ticket;
+            renderContestTicket(body, data);
+            return;
+        }
+        if (view === 'list' || view === 'archive') body.append(renderContestCatalog(data, view === 'archive'));
+        else if (view === 'wins') body.append(renderContestWins(data));
+        else if (view === 'contest') renderContestOverview(body, data);
+        else renderContestTickets(body, data);
+        body.append(contestLinks(view));
+    }
+
+    function bindContestHeader() {
+        document.querySelector('#contest-page .site-cabinet-back')?.addEventListener('click', contestBack);
+        document.getElementById('site-contest-refresh')?.addEventListener('click', () => loadContest(true));
+    }
+
+    // Pages initially rendered during a pause contain no contest markup at all.
+    // Restore only the missing controls, leaving other open forms and overlays alone.
+    async function restoreContestControls(signal) {
+        const response = await window.apiFetch(window.location.pathname, { signal });
+        if (!response.ok) return;
+        const source = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const page = source.getElementById('contest-page');
+        const link = source.getElementById('site-home-contest-ticket');
+        const nav = source.getElementById('nav-contest');
+        if (signal.aborted || !page || !link || !nav) return;
+        document.body.append(page);
+        document.getElementById('site-home-actions')?.append(link);
+        document.getElementById('nav-notifications')?.before(nav);
+        for (const node of [link, nav]) node.addEventListener('click', () => go('contest'));
+        bindContestHeader();
+        document.body.classList.remove('contest-ui-hidden');
+    }
+
+    async function loadContest(refresh = false) {
+        const onPage = hashName() === 'contest';
+        const route = onPage ? contestRoute() : {};
+        const view = !onPage ? 'visibility' :
+            Object.hasOwn(contestTitles, route.view) ? route.view : 'contest';
+        const apiView = { claim: 'ticket', won: 'wins', entries: 'contest' };
+        const query = new URLSearchParams({ view: apiView[view] || view });
+        for (const key of ['contest_id', 'ticket_id', 'page']) {
+            if (route[key]) query.set(key, route[key]);
+        }
         const status = document.getElementById('site-contest-status');
         const body = document.getElementById('site-contest-body');
-        if (!status || !body) return;
-        contestPage = Math.max(0, Number(page) || 0);
-        if (!keepView) {
+        contestRequest?.abort();
+        contestRequest = new AbortController();
+        const { signal } = contestRequest;
+        if (onPage && !body) return;
+        if (onPage) contestHash = window.location.hash;
+        if (onPage && !refresh) {
+            contestSnapshot = '';
             status.textContent = 'Загрузка...';
             body.replaceChildren();
+            document.getElementById('contest-page').scrollTop = 0;
         }
         try {
-            const response = await window.apiFetch('/api/site/contest?page=' + contestPage);
+            const response = await window.apiFetch('/api/site/contest?' + query, { signal });
+            if (signal.aborted) return;
             if (response.status === 401) {
-                window.location.href = loginUrl();
+                if (onPage) window.location.href = loginUrl();
                 return;
             }
             const data = await response.json();
+            if (signal.aborted) return;
             if (!response.ok || !data.ok) throw new Error('contest');
-            contestPayload = data;
-            renderContest(data);
+            // A paused module or hidden section must also disappear in an already-open cabinet.
+            if (body) document.body.classList.toggle('contest-ui-hidden', !!data.hidden);
+            if (!onPage) {
+                if (!body && !data.hidden) await restoreContestControls(signal);
+                return;
+            }
+            if (data.hidden) {
+                body.replaceChildren();
+                go('');
+                return;
+            }
+            if (data.contest && !data.contest.id) {
+                status.textContent = 'Конкурсы обновляются. Нажмите «Обновить» чуть позже.';
+                return;
+            }
+            // Pin the selected contest across refreshes and navigation, even if the default changes.
+            if (data.contest && !route.contest_id) {
+                const params = new URLSearchParams({ ...route, view, contest_id: data.contest.id });
+                history.replaceState(history.state, '', '#contest?' + params);
+                contestHash = window.location.hash;
+            }
+            status.textContent = '';
+            const snapshot = JSON.stringify(data);
+            if (snapshot === contestSnapshot) return;
+            renderContest(body, view, data);
+            if (!refresh) {
+                const heading = document.querySelector('#contest-page h1');
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+            }
+            contestSnapshot = snapshot;
         } catch (error) {
-            status.textContent = 'Не удалось загрузить конкурс';
+            if (onPage && !signal.aborted) status.textContent = 'Не удалось загрузить конкурс. Нажмите «Обновить».';
         }
     }
 
@@ -770,6 +1024,15 @@
         if (homeOverview && homeMain) homeMain.append(homeOverview);
         window.refreshSiteHomeOverview = refreshKeyRules;
         bindKeySearch();
+        bindContestHeader();
+        const refreshContests = () => {
+            if (!document.hidden) loadContest(true);
+        };
+        window.setInterval(refreshContests, 30000);
+        document.addEventListener('visibilitychange', refreshContests);
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) refreshContests();
+        });
         document.querySelectorAll('[data-site-hash]').forEach((node) => {
             node.addEventListener('click', () => {
                 const menu = document.getElementById('settings-menu');

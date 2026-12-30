@@ -14,6 +14,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
+from shop_bot import contests
 from shop_bot.bot import keyboards
 from shop_bot.data_manager import database
 
@@ -108,13 +109,14 @@ def phone_prompt_text(phone: str = "") -> str:
     )
 
 
-def phone_request_keyboard() -> ReplyKeyboardMarkup:
+def phone_request_keyboard(*, contest=False) -> ReplyKeyboardMarkup:
     """Кнопка контакта стоит рядом с «Главное меню», чтобы меню не пропадало."""
+    rows = [[KeyboardButton(text="Отправить мой телефон", request_contact=True)]]
+    if contest:
+        rows.append([KeyboardButton(text="Позже")])
+    rows.append([KeyboardButton(text="🏠 Главное меню")])
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="Отправить мой телефон", request_contact=True)],
-            [KeyboardButton(text="🏠 Главное меню")],
-        ],
+        keyboard=rows,
         resize_keyboard=True,
         one_time_keyboard=False,
         is_persistent=True,
@@ -130,7 +132,11 @@ def phone_cancel_keyboard(back: str) -> InlineKeyboardMarkup:
 
 async def prompt_phone_request(message, user_id: int, *, back: str = "show_profile"):
     """Показывает кнопку запроса номера, только если телефона нет."""
-    if message is None or not await asyncio.to_thread(phone_is_required, user_id):
+    if (
+        back == "contest"
+        or message is None
+        or not await asyncio.to_thread(phone_is_required, user_id)
+    ):
         return False
     await message.answer(
         phone_prompt_text(),
@@ -141,46 +147,73 @@ async def prompt_phone_request(message, user_id: int, *, back: str = "show_profi
     return True
 
 
-async def ask_phone(message, state: FSMContext, *, back: str, user_id: int):
-    if not phone_request_enabled():
-        await restore_main_keyboard(message, user_id)
-        return
+def _claim_needs_phone(user_id, ticket_id):
+    return (
+        ticket_id is not None
+        and 0 < ticket_id < 2**63
+        and contests.can_claim(user_id, ticket_id)
+        and phone_is_required(user_id)
+    )
+
+
+async def ask_phone(message, state: FSMContext, *, back: str, user_id: int, ticket_id=None):
+    if back == "contest":
+        if not await asyncio.to_thread(_claim_needs_phone, user_id, ticket_id):
+            return False
+        text = (
+            "<b>🏆 Получение приза</b>\n\n"
+            "Укажите телефон для связи по выдаче приза. Для участия в конкурсах номер не требуется.\n"
+            "Отправьте свой контакт кнопкой внизу или пришлите номер сообщением."
+        )
+    else:
+        if not phone_request_enabled():
+            await restore_main_keyboard(message, user_id)
+            return False
+        text = phone_prompt_text(await asyncio.to_thread(current_phone, user_id))
     await state.set_state(PhoneForm.waiting)
-    await state.update_data(phone_back=back)
-    phone = await asyncio.to_thread(current_phone, user_id)
+    await state.update_data(phone_back=back, phone_ticket_id=ticket_id)
     await message.answer(
-        phone_prompt_text(phone),
-        reply_markup=phone_request_keyboard(),
+        text,
+        reply_markup=phone_request_keyboard(contest=back == "contest"),
         parse_mode="HTML",
     )
     mark_phone_keyboard(user_id)
-    await message.answer("Можно отменить ввод.", reply_markup=phone_cancel_keyboard(back))
+    if back != "contest":
+        await message.answer("Можно отменить ввод.", reply_markup=phone_cancel_keyboard(back))
+    return True
+
+
+async def _return_to_contest(message, user_id, ticket_id):
+    from shop_bot.bot.contest_ui import contest_screen_for
+
+    text, keyboard = await contest_screen_for(
+        user_id, "ticket" if ticket_id else "wins", ticket_id=ticket_id
+    )
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
 
 async def _finish_phone(message, state: FSMContext | None, phone: str):
-    back = "show_profile"
+    data = {}
     if state is not None:
         data = await state.get_data()
-        back = data.get("phone_back") or "show_profile"
         await state.clear()
     note_main_keyboard(message.from_user.id)
+    if data.get("phone_back") == "contest":
+        await message.answer(
+            "Контакт указан. Приз ожидает выдачи.",
+            reply_markup=keyboards.main_reply_keyboard,
+        )
+        await _return_to_contest(message, message.from_user.id, data["phone_ticket_id"])
+        return
     await message.answer(
         f"Телефон сохранён: <code>{phone}</code>",
         reply_markup=keyboards.main_reply_keyboard,
         parse_mode="HTML",
     )
-    if back == "contest":
-        from shop_bot.bot.contest_ui import contest_screen_for
-
-        text, keyboard = await contest_screen_for(message.from_user.id)
-        await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
-        return
     await message.answer(
         "Номер можно изменить или удалить в профиле.",
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="Профиль", callback_data="show_profile")]
-            ]
+            inline_keyboard=[[InlineKeyboardButton(text="Профиль", callback_data="show_profile")]]
         ),
     )
 
@@ -198,17 +231,31 @@ def register_phone(router) -> None:
             user_id=callback.from_user.id,
         )
 
-    @router.callback_query(F.data == "contest:phone")
+    @router.callback_query(
+        F.message.chat.type == "private",
+        F.data.regexp(r"^contest:phone(?::[0-9]{1,19})?$"),
+    )
     async def contest_phone(callback, state: FSMContext):
+        if await asyncio.to_thread(contests.ui_hidden):
+            await callback.answer("Конкурсы сейчас недоступны.")
+            return
         await callback.answer()
         if callback.message is None:
             return
-        await ask_phone(
+        user_id = callback.from_user.id
+        # Old gate buttons did not identify a prize. Never start a form from them.
+        if callback.data == "contest:phone":
+            await _return_to_contest(callback.message, user_id, None)
+            return
+        ticket_id = int(callback.data.rsplit(":", 1)[1])
+        if not await ask_phone(
             callback.message,
             state,
             back="contest",
-            user_id=callback.from_user.id,
-        )
+            user_id=user_id,
+            ticket_id=ticket_id,
+        ):
+            await _return_to_contest(callback.message, user_id, None)
 
     @router.callback_query(F.data == "profile_phone_delete")
     async def delete_phone(callback, state: FSMContext):
@@ -235,17 +282,29 @@ def register_phone(router) -> None:
             reply_markup=keyboards.main_reply_keyboard,
         )
 
-    @router.callback_query(F.data.in_({"phone_cancel_profile", "phone_cancel_contest"}))
+    @router.callback_query(
+        F.message.chat.type == "private",
+        F.data.in_({"phone_cancel_profile", "phone_cancel_contest"}),
+    )
     async def cancel_phone(callback, state: FSMContext):
-        await state.clear()
         await callback.answer()
         if callback.message is None:
             return
+        data = await state.get_data()
+        contest = callback.data == "phone_cancel_contest"
+        if contest != (data.get("phone_back") == "contest"):
+            return
+        await state.clear()
         note_main_keyboard(callback.from_user.id)
         await callback.message.answer(
             "Ввод телефона отменён.",
             reply_markup=keyboards.main_reply_keyboard,
         )
+        if contest:
+            await _return_to_contest(
+                callback.message, callback.from_user.id, data.get("phone_ticket_id")
+            )
+            return
         if await asyncio.to_thread(phone_is_required, callback.from_user.id):
             await prompt_phone_request(callback.message, callback.from_user.id)
 
@@ -259,14 +318,34 @@ def register_phone(router) -> None:
 
     @router.message(PhoneForm.waiting, F.chat.type == "private", F.text)
     async def phone_text(message, state: FSMContext):
+        if message.text == "Позже":
+            data = await state.get_data()
+            if data.get("phone_back") == "contest":
+                await leave_contest_phone(message, state, message.from_user.id)
+                await _return_to_contest(message, message.from_user.id, data.get("phone_ticket_id"))
+                return
+        if message.text.startswith("/") or message.text == "🏠 Главное меню":
+            await leave_contest_phone(message, state, message.from_user.id)
+            raise SkipHandler()
         await _save_phone_message(message, state, message.text)
+
+    @router.callback_query(
+        PhoneForm.waiting,
+        F.message.chat.type == "private",
+        F.data.in_({"back_to_main_menu", "open_main_menu"}),
+    )
+    async def leave_phone_for_menu(callback, state: FSMContext):
+        await leave_contest_phone(callback.message, state, callback.from_user.id)
+        raise SkipHandler()
 
     @router.message(StateFilter(None), F.chat.type == "private", F.text, ~F.text.startswith("/"))
     async def phone_text_if_missing(message, state: FSMContext):
         text = (message.text or "").strip()
         if text == "🏠 Главное меню":
             raise SkipHandler()
-        if not message.from_user or not await asyncio.to_thread(phone_is_required, message.from_user.id):
+        if not message.from_user or not await asyncio.to_thread(
+            phone_is_required, message.from_user.id
+        ):
             raise SkipHandler()
         if not await asyncio.to_thread(database.get_user, message.from_user.id):
             raise SkipHandler()
@@ -277,15 +356,46 @@ def register_phone(router) -> None:
         await _save_phone_message(message, state, text)
 
 
+async def leave_contest_phone(message, state: FSMContext, user_id) -> None:
+    # A persistent contact keyboard may also have come from the main menu.
+    # Browsing contests should never leave a phone prompt active.
+    waiting = await state.get_state() == PhoneForm.waiting.state
+    if waiting:
+        await state.clear()
+    if waiting or phone_keyboard_was_shown(user_id):
+        await restore_main_keyboard(message, user_id)
+
+
+async def _cancel_stale_contest_phone(message, state: FSMContext) -> bool:
+    """The prize may have been issued or hidden while waiting for a reply."""
+    data = await state.get_data() if state is not None else {}
+    if data.get("phone_back") != "contest":
+        return False
+    if await asyncio.to_thread(
+        _claim_needs_phone, message.from_user.id, data.get("phone_ticket_id")
+    ):
+        return False
+    await state.clear()
+    await restore_main_keyboard(message, message.from_user.id)
+    return True
+
+
+async def _retry_phone(message, state, text):
+    data = await state.get_data() if state is not None else {}
+    keyboard = phone_request_keyboard(contest=data.get("phone_back") == "contest")
+    await message.answer(text, reply_markup=keyboard)
+
+
 async def _save_contact(message, state: FSMContext):
+    if await _cancel_stale_contest_phone(message, state):
+        return
     if not phone_request_enabled():
         await restore_main_keyboard(message, message.from_user.id)
         return
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
-        await message.answer(
-            "Нужен ваш собственный контакт. Отправьте номер ещё раз.",
-            reply_markup=phone_request_keyboard(),
+        await _retry_phone(
+            message, state, "Нужен ваш собственный контакт. Отправьте номер ещё раз."
         )
         return
     if not await asyncio.to_thread(database.get_user, message.from_user.id):
@@ -298,6 +408,8 @@ async def _save_contact(message, state: FSMContext):
 
 
 async def _save_phone_message(message, state: FSMContext, raw):
+    if await _cancel_stale_contest_phone(message, state):
+        return
     if not phone_request_enabled():
         if state is not None:
             await state.clear()
@@ -306,6 +418,6 @@ async def _save_phone_message(message, state: FSMContext, raw):
     try:
         phone = await asyncio.to_thread(database.set_user_phone, message.from_user.id, raw)
     except ValueError as exc:
-        await message.answer(str(exc), reply_markup=phone_request_keyboard())
+        await _retry_phone(message, state, str(exc))
         return
     await _finish_phone(message, state, phone)

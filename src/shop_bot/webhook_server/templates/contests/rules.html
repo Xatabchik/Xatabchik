@@ -1,0 +1,64 @@
+{% macro amount(name, label, value, placeholder='', required=false) %}
+  <input type="number" class="form-control" name="{{ name }}" value="{{ value if value is not none else '' }}"
+         aria-label="{{ label }}" min="0" max="20" placeholder="{{ placeholder }}"{% if required %} required{% endif %}>
+{% endmacro %}
+{% set base = rules.rule_all_tickets if rules.rule_all else 0 %}
+<h2>Правила начисления</h2>
+<p class="ct-muted">Одна оплата даёт один набор номеров для всех подходящих конкурсов. Без подходящего конкурса билеты не начисляются. Сохранённые правила применяются только к новым оплатам.</p>
+{% if rules.legacy %}
+  <p class="ct-note">Сохранено прежнее правило: за подписку билеты начисляются только при оплате ровно на 30 дней. Сохранение блока «Покупка» снимет ограничение по сроку.</p>
+{% endif %}
+{% for key, name, hint in [
+  ('new', 'Покупка', 'Общее правило: ' ~ base ~ ' · Пакетов: ' ~ rules.hosts|length),
+  ('extend', 'Продление', 'Как при покупке' if rules.extend_tickets is none else 'Общее правило: ' ~ rules.extend_tickets),
+  ('gift', 'Подарок', 'Покупателю подарка: ' ~ rules.gift_tickets),
+  ('invite', 'Приглашение', 'Пригласившему: ' ~ rules.invite_tickets)
+] %}
+  <details class="ct-block" id="{{ key }}"{% if loop.first %} open{% endif %}>
+    {{ summary(name, hint) }}
+    <form method="post" action="{{ url_for('contests_rules', **navigation) }}" class="ct-stack" data-editor
+          {% if key == 'new' and rules.legacy %}data-ask="Снять ограничение на 30 дней и применять новые правила к следующим оплатам?"{% endif %}>
+      {{ csrf() }}
+      <input type="hidden" name="block" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ rules.revision }}">
+      {% if key == 'new' %}
+        <p>Приоритет: тариф → пакет → общее правило. Пустое поле наследует значение, 0 отключает выдачу. Настройки пакетов и тарифов действуют и для продлений.</p>
+        <input type="hidden" name="rule_all" value="1">
+        <label class="ct-rate"><strong>Все пакеты и тарифы</strong>{{ amount('rule_all_tickets', 'Общее число билетов', base, required=true) }}</label>
+        {% for host in rules.hosts %}
+          <div class="ct-group ct-stack" data-package>
+            <input type="hidden" name="rule_host_name" value="{{ host.host_name }}">
+            <label class="ct-rate"><strong>Пакет · {{ host.host_name }}</strong>
+              {{ amount('rule_host_tickets', 'Пакет ' ~ host.host_name, host.tickets, 'Общее') }}
+            </label>
+            {% for plan in host.plans %}
+              <input type="hidden" name="rule_plan_id" value="{{ plan.plan_id }}">
+              <label class="ct-rate ct-indent">
+                <span>{{ plan.plan_name }}
+                  <small data-effective>
+                    {% if plan.tickets != '' %}{{ plan.tickets }} · тариф
+                    {% elif host.tickets != '' %}{{ host.tickets }} · пакет
+                    {% else %}{{ base }} · общее правило{% endif %}
+                  </small>
+                </span>
+                {{ amount('rule_plan_tickets', 'Тариф ' ~ plan.plan_name, plan.tickets, 'Пакет') }}
+              </label>
+            {% else %}<small>Тарифов пока нет</small>{% endfor %}
+          </div>
+        {% else %}<small>Пока нет пакетов и тарифов. Действует общее правило.</small>{% endfor %}
+      {% else %}
+        {% if key == 'extend' %}
+          <p>Оставьте пустым, чтобы наследовать общее правило покупки. Значения пакета и тарифа по-прежнему имеют приоритет.</p>
+        {% elif key == 'gift' %}
+          <p>Билеты получает покупатель подарка после успешной оплаты.</p>
+        {% else %}
+          <p>В новых конкурсах пригласивший получает билеты только за первую платную подписку нового реферала. Продления не дают повторной награды. Денежная программа не меняется.</p>
+        {% endif %}
+        <label class="ct-rate"><span>Билетов за действие<small>0 отключает начисление по этому правилу.</small></span>
+          {{ amount(key ~ '_tickets', name, rules[key ~ '_tickets'], 'Общее', key != 'extend') }}
+        </label>
+      {% endif %}
+      {{ save_bar() }}
+    </form>
+  </details>
+{% endfor %}

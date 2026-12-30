@@ -2,50 +2,31 @@
 
 import io
 import zipfile
-from xml.sax.saxutils import escape
 
 
-def _cell_text(value):
-    text = "" if value is None else str(value)
-    cleaned = []
-    for char in text:
-        code = ord(char)
-        if char in "\t\n\r" or code >= 32:
-            cleaned.append(char)
-    return escape("".join(cleaned))
+def _write_sheet(sheet, numbers):
+    """Only ticket numbers can cross this boundary, never owner or payment data."""
+    sheet.write(
+        (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<cols><col min="1" max="1" width="22" customWidth="1"/></cols>'
+            '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Номер билета</t></is></c></row>'
+        ).encode()
+    )
+    for index, number in enumerate(numbers, 2):
+        number = int(number)
+        # Excel silently rounds numbers beyond 15 significant digits.
+        cell = (
+            f' t="inlineStr"><is><t>{number}</t></is>'
+            if number >= 10**15
+            else f"><v>{number}</v>"
+        )
+        sheet.write(f'<row r="{index}"><c r="A{index}"{cell}</c></row>'.encode())
+    sheet.write(b"</sheetData></worksheet>")
 
 
-def _column_name(index):
-    name = ""
-    while index:
-        index, remainder = divmod(index - 1, 26)
-        name = chr(65 + remainder) + name
-    return name
-
-
-def _sheet_xml(rows):
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
-        "<sheetData>",
-    ]
-    for row_index, row in enumerate(rows, 1):
-        lines.append(f'<row r="{row_index}">')
-        for column_index, value in enumerate(row, 1):
-            ref = f"{_column_name(column_index)}{row_index}"
-            if isinstance(value, int) and not isinstance(value, bool):
-                lines.append(f'<c r="{ref}"><v>{value}</v></c>')
-            else:
-                lines.append(
-                    f'<c r="{ref}" t="inlineStr"><is><t>{_cell_text(value)}</t></is></c>'
-                )
-        lines.append("</row>")
-    lines.extend(["</sheetData>", "</worksheet>"])
-    return "\n".join(lines)
-
-
-def build_tickets_xlsx(rows):
-    sheet = _sheet_xml(rows)
+def build_tickets_xlsx(numbers):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
@@ -83,5 +64,6 @@ def build_tickets_xlsx(rows):
 </Relationships>
 """,
         )
-        archive.writestr("xl/worksheets/sheet1.xml", sheet)
+        with archive.open("xl/worksheets/sheet1.xml", "w") as sheet:
+            _write_sheet(sheet, numbers)
     return buffer.getvalue()

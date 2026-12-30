@@ -1,15 +1,34 @@
-"""Telegram raffle: one award event per fulfilled payment, one persisted draw."""
+"""Shared raffle tickets, manual results and independent notification delivery."""
 
 import asyncio
 import logging
 import math
-import secrets
+import json
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from html import escape
 
 from shop_bot.data_manager import database
+from shop_bot.contest_schema import migrate
+from shop_bot.contest_payments import (
+    retry_pending,
+    saved_admission,
+    is_first_subscription,
+    is_refunded,
+)
+from shop_bot.contest_queries import (
+    admin_state,
+    admin_contest_rows,
+    list_tickets,
+    ticket_status_counts,
+    history,
+    participant_state,
+    can_claim,
+    public_state,
+    user_ticket_statuses,
+    user_winning_tickets,
+)
 
 logger = logging.getLogger(__name__)
 DEFAULTS = {
@@ -24,10 +43,13 @@ DEFAULTS = {
 }
 TEXT_LIMITS = {"title": 70, "description": 270, "prizes": 330, "help_text": 340}
 MONTHLY_TICKET_DAYS = 30
+ENABLED_SETTING = "contests_enabled"
 UI_HIDDEN_SETTING = "contest_ui_hidden"
 TICKET_STATUSES = {
     "participating": "Участвует",
     "not_participating": "Не участвует",
+    "deleted": "Удалён",
+    "refunded": "Возврат",
     "won": "Выиграл",
 }
 TICKET_REASONS = {
@@ -38,63 +60,37 @@ TICKET_REASONS = {
 TICKETS_PAGE_SIZE = 10
 
 
-def ui_hidden() -> bool:
+def module_enabled(conn=None) -> bool:
+    """Read the switch in the caller's transaction, including after acquiring the write lock."""
+    if conn is None:
+        try:
+            with closing(sqlite3.connect(database.DB_FILE, timeout=5)) as db:
+                return module_enabled(db)
+        except sqlite3.Error:
+            logger.exception(
+                "Cannot read the contest switch; skipping contest operations"
+            )
+            return False
+    row = conn.execute(
+        "SELECT value FROM bot_settings WHERE key=?", (ENABLED_SETTING,)
+    ).fetchone()
+    # Existing installations have no switch until the next settings initialization.
+    return row is None or str(row[0]).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def buttons_hidden() -> bool:
+    """Saved display preference, independent of whether contests are running."""
     value = str(database.get_setting(UI_HIDDEN_SETTING) or "").strip().lower()
     return value in {"1", "true", "yes", "on"}
 
 
-def set_ui_hidden(hidden: bool) -> None:
-    database.update_setting(UI_HIDDEN_SETTING, "true" if hidden else "false")
+def ui_hidden() -> bool:
+    return not module_enabled() or buttons_hidden()
 
 
 def is_contest_callback(value) -> bool:
     text = str(value or "")
     return text == "contest" or text.startswith("contest:")
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS raffle_contests (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL, description TEXT NOT NULL, prizes TEXT NOT NULL, help_text TEXT NOT NULL,
-    purchase_tickets INTEGER NOT NULL, gift_tickets INTEGER NOT NULL, invite_tickets INTEGER NOT NULL,
-    winner_count INTEGER NOT NULL,
-    starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, draw_at INTEGER NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 0, drawn_at INTEGER
-);
-CREATE UNIQUE INDEX IF NOT EXISTS raffle_only_one_enabled ON raffle_contests(enabled) WHERE enabled=1;
-CREATE TABLE IF NOT EXISTS raffle_events (
-    payment_id TEXT PRIMARY KEY, contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
-    buyer_id INTEGER NOT NULL, action TEXT NOT NULL, awarded_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS raffle_tickets (
-    number INTEGER PRIMARY KEY AUTOINCREMENT, contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
-    user_id INTEGER NOT NULL, payment_id TEXT NOT NULL REFERENCES raffle_events(payment_id),
-    reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'participating'
-);
-CREATE INDEX IF NOT EXISTS raffle_tickets_owner ON raffle_tickets(contest_id, user_id, number);
-CREATE TABLE IF NOT EXISTS raffle_winners (
-    contest_id INTEGER NOT NULL REFERENCES raffle_contests(id), place INTEGER NOT NULL,
-    ticket INTEGER NOT NULL REFERENCES raffle_tickets(number), user_id INTEGER NOT NULL,
-    PRIMARY KEY (contest_id, place), UNIQUE (contest_id, user_id)
-);
-"""
-
-# Preserve labels already shown to users. New contests start at ticket #1.
-NUMBERING_AND_NOTICES = """
-BEGIN IMMEDIATE;
-CREATE TABLE IF NOT EXISTS raffle_ticket_numbers (
-    ticket_id INTEGER PRIMARY KEY REFERENCES raffle_tickets(number),
-    contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
-    label INTEGER NOT NULL,
-    UNIQUE (contest_id, label)
-);
-INSERT OR IGNORE INTO raffle_ticket_numbers(ticket_id, contest_id, label)
-    SELECT number, contest_id, number FROM raffle_tickets;
-CREATE TABLE IF NOT EXISTS raffle_draw_notices (
-    contest_id INTEGER PRIMARY KEY REFERENCES raffle_contests(id),
-    retry_at INTEGER NOT NULL,
-    sent_at INTEGER
-);
-COMMIT;
-"""
 
 
 @contextmanager
@@ -103,28 +99,7 @@ def _db(write=False):
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
-        # A new database starts without a contest, and has no historical backfill.
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='raffle_winners'"
-        ).fetchone():
-            conn.executescript(SCHEMA)
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='raffle_draw_notices'"
-        ).fetchone():
-            conn.executescript(NUMBERING_AND_NOTICES)
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS raffle_winner_notices (
-                contest_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                place INTEGER NOT NULL,
-                ticket INTEGER NOT NULL,
-                bot_done INTEGER NOT NULL DEFAULT 0,
-                email_done INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (contest_id, user_id)
-            )"""
-        )
-        _ensure_ticket_storage(conn)
-        _ensure_ticket_rules(conn)
+        migrate(conn)
         if write:
             conn.execute("BEGIN IMMEDIATE")
         with conn:
@@ -133,90 +108,290 @@ def _db(write=False):
         conn.close()
 
 
-def save(contest_id, data, enabled, *, now=None, ticket_rules=None):
-    now = int(time.time()) if now is None else now
-    fields = (*DEFAULTS, "starts_at", "ends_at", "draw_at")
-    values = {}
-    for field in TEXT_LIMITS:
-        values[field] = data[field].strip()
-        if len(values[field]) > TEXT_LIMITS[field]:
-            raise ValueError("Текст превышает допустимую длину.")
-    if not values["title"]:
-        raise ValueError("Укажите название конкурса.")
-    for field in fields[len(TEXT_LIMITS) :]:
-        values[field] = int(data[field])
-    if not 0 < values["starts_at"] < values["ends_at"] <= values["draw_at"]:
-        raise ValueError(
-            "Начало должно быть раньше окончания, а розыгрыш — не раньше окончания."
-        )
-    if (
-        not 1 <= values["winner_count"] <= 50
-        or not 0 <= values["purchase_tickets"] <= 20
-        or any(not 0 <= values[key] <= 20 for key in ("gift_tickets", "invite_tickets"))
-    ):
-        raise ValueError(
-            "Победителей: 1–50. Билетов за покупку, подарок или приглашение: 0–20."
-        )
-    rules = None if ticket_rules is None else _normalize_ticket_rules(ticket_rules)
+def initialize():
+    """Upgrade once at startup, before either UI or the retry worker runs."""
+    with _db():
+        pass
+
+
+def _audit(conn, actor, action, cid=None, label=None, details=""):
+    conn.execute(
+        """INSERT INTO raffle_history(created_at,actor,action,contest_id,label,details)
+           VALUES(?,?,?,?,?,?)""",
+        (int(time.time()), actor, action, cid, label, details),
+    )
+
+
+def _ui_hidden(conn):
+    row = conn.execute(
+        "SELECT value FROM bot_settings WHERE key=?", (UI_HIDDEN_SETTING,)
+    ).fetchone()
+    return bool(row and str(row[0]).strip().lower() in {"1", "true", "yes", "on"})
+
+
+def _setting(key, value, actor, action):
     with _db(write=True) as conn:
-        current = None
-        if contest_id is not None:
-            current = conn.execute(
-                "SELECT * FROM raffle_contests WHERE id=?", (contest_id,)
-            ).fetchone()
-            if not current or current["drawn_at"] is not None:
-                raise ValueError("Этот конкурс уже разыгран или не найден.")
-            if conn.execute(
-                "SELECT 1 FROM raffle_events WHERE contest_id=? LIMIT 1", (contest_id,)
-            ).fetchone():
-                # Поле datetime-local хранит минуты, а в базе остаются секунды.
-                for field in ("starts_at", "ends_at", "draw_at"):
-                    if int(current[field]) // 60 == int(values[field]) // 60:
-                        values[field] = int(current[field])
-                if current["starts_at"] != values["starts_at"]:
-                    raise ValueError(
-                        "После первого начисления дату начала менять нельзя."
-                    )
-                last = conn.execute(
-                    "SELECT MAX(awarded_at) FROM raffle_events WHERE contest_id=?",
-                    (contest_id,),
-                ).fetchone()[0]
-                if values["ends_at"] <= last:
-                    raise ValueError(
-                        "Нельзя завершить приём билетов раньше уже состоявшегося начисления."
-                    )
-        if (
-            enabled
-            and values["ends_at"] <= now
-            and not conn.execute(
-                "SELECT 1 FROM raffle_events WHERE contest_id=? LIMIT 1", (contest_id,)
-            ).fetchone()
-            and not (current and current["enabled"])
-        ):
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_settings(key,value) VALUES (?,?)",
+            (key, "true" if value else "false"),
+        )
+        _audit(conn, actor, action)
+
+
+def set_module_enabled(enabled, *, actor="admin"):
+    _setting(
+        ENABLED_SETTING,
+        enabled,
+        actor,
+        "Конкурсы включены" if enabled else "Общая пауза",
+    )
+
+
+def set_ui_hidden(hidden, *, actor="admin"):
+    _setting(
+        UI_HIDDEN_SETTING, hidden, actor, "Раздел скрыт" if hidden else "Раздел виден"
+    )
+
+
+def _running(conn):
+    if not module_enabled(conn):
+        raise ValueError("Конкурсы отключены. Доступны просмотр и выгрузка.")
+
+
+def _decode_contest(row):
+    data = dict(row)
+    for field in ("sources", "hosts", "plans", "prize_places"):
+        data[field] = json.loads(data[field])
+    return data
+
+
+def _check_revision(row, revision):
+    if revision is not None and row["revision"] != revision:
+        raise ValueError(
+            "Данные уже изменены. Обновите страницу и проверьте изменения."
+        )
+
+
+def _contest(conn, cid, revision=None):
+    row = conn.execute("SELECT * FROM raffle_contests WHERE id=?", (cid,)).fetchone()
+    if not row:
+        raise ValueError("Конкурс не найден.")
+    _check_revision(row, revision)
+    return _decode_contest(row)
+
+
+def contest_phase(contest, now=None, *, running=True):
+    now = int(time.time()) if now is None else now
+    if contest["archived"]:
+        return "archived", "Архив"
+    if contest["cancelled"]:
+        return "cancelled", "Отменён"
+    if contest["drawn_at"]:
+        return "drawn", "Итоги опубликованы"
+    if not contest["enabled"]:
+        return "off", "Приостановлен" if contest.get("ticket_count") else "Черновик"
+    if not running:
+        return "paused", "Общая пауза"
+    if now < contest["starts_at"]:
+        return "scheduled", "Запланирован"
+    if now < contest["ends_at"]:
+        return "open", "Идёт приём"
+    return "due", "Ожидает результатов"
+
+
+def _validate_schedule(conn, current, data, enabled, now):
+    for field in ("starts_at", "ends_at", "draw_at"):
+        value = int(data.get(field) or 0)
+        # datetime-local forms have minute precision.
+        if current and value // 60 == current[field] // 60:
+            value = current[field]
+        data[field] = value
+    if not 0 < data["starts_at"] < data["ends_at"] <= data["draw_at"] < 253402290000:
+        raise ValueError("Проверьте начало, окончание приёма и время эфира.")
+    last = None
+    if current:
+        last = conn.execute(
+            """SELECT MAX(ev.awarded_at) FROM raffle_entries e
+                JOIN raffle_tickets t ON t.number=e.ticket_id
+                JOIN raffle_events ev ON ev.payment_id=t.payment_id WHERE e.contest_id=?""",
+            (current["id"],),
+        ).fetchone()[0]
+        if last is not None:
+            if current["starts_at"] != data["starts_at"] or data["ends_at"] <= last:
+                raise ValueError(
+                    "Сроки не должны изменять уже состоявшиеся начисления."
+                )
+            if current["ends_at"] <= now and data["ends_at"] > now:
+                raise ValueError("Нельзя повторно открыть завершённый приём билетов.")
+    if enabled and not (current and current["enabled"]):
+        _running(conn)
+        if data["ends_at"] <= now and last is None:
             raise ValueError("Укажите окончание приёма билетов в будущем.")
-        if (
-            enabled
-            and conn.execute(
-                "SELECT 1 FROM raffle_contests WHERE enabled=1 AND id<>?",
-                (contest_id or 0,),
-            ).fetchone()
+
+
+def save(contest_id, data, enabled, *, now=None, actor="admin", revision=None):
+    """Partial edits never rewrite the policy or previously granted entries."""
+    now = int(time.time()) if now is None else now
+    with _db(write=True) as conn:
+        current = (
+            _contest(conn, contest_id, revision) if contest_id is not None else None
+        )
+        if current and (
+            current["drawn_at"] or current["cancelled"] or current["archived"]
         ):
-            raise ValueError("Сначала выключите или завершите текущий конкурс.")
-        args = tuple(values[key] for key in fields) + (int(enabled),)
-        if contest_id is None:
-            columns = ", ".join((*fields, "enabled"))
-            contest_id = conn.execute(
-                f"INSERT INTO raffle_contests ({columns}) VALUES ({','.join('?' for _ in args)})",
-                args,
-            ).lastrowid
-        else:
-            assignments = ", ".join(f"{key}=?" for key in (*fields, "enabled"))
-            conn.execute(
-                f"UPDATE raffle_contests SET {assignments} WHERE id=?", (*args, contest_id)
+            raise ValueError("Этот конкурс уже завершён.")
+        item = {
+            **DEFAULTS,
+            "sources": ["new", "extend", "gift", "invite"],
+            "hosts": [],
+            "plans": [],
+            **(current or {}),
+            **data,
+        }
+        _validate_schedule(conn, current, item, enabled, now)
+        for field, limit in TEXT_LIMITS.items():
+            item[field] = item[field].strip()
+            if field in data and len(item[field]) > limit:
+                raise ValueError("Текст превышает допустимую длину.")
+        if not item["title"] or "\r" in item["title"] or "\n" in item["title"]:
+            raise ValueError("Укажите название конкурса.")
+        if not item["sources"] or not set(item["sources"]) <= {
+            "new",
+            "extend",
+            "gift",
+            "invite",
+        }:
+            raise ValueError("Укажите источники билетов.")
+        if "hosts" in data or "plans" in data:
+            for host in item["hosts"]:
+                if not conn.execute(
+                    "SELECT 1 FROM xui_hosts WHERE trim(host_name)=?", (host,)
+                ).fetchone():
+                    raise ValueError("Пакет не найден.")
+            for plan in item["plans"]:
+                if not conn.execute(
+                    "SELECT 1 FROM plans WHERE plan_id=?", (plan,)
+                ).fetchone():
+                    raise ValueError("Тариф не найден.")
+        if "prize_places" not in item:
+            count = int(item["winner_count"])
+            if not 1 <= count <= 50:
+                raise ValueError("Укажите от 1 до 50 призовых мест.")
+            places = item["prizes"].splitlines()
+            item["prize_places"] = (
+                places
+                if len(places) == count
+                else [f"Приз за {p+1} место" for p in range(count)]
             )
-        if rules is not None:
-            _replace_ticket_rules(conn, contest_id, rules)
+        if "prize_places" in data:
+            prizes = [p.strip() for p in data["prize_places"]]
+            if not 1 <= len(prizes) <= 50 or any(not p or len(p) > 120 for p in prizes):
+                raise ValueError("Укажите 1–50 призов, до 120 символов на место.")
+            item.update(prizes="\n".join(prizes), prize_places=prizes)
+        item["winner_count"] = len(item["prize_places"])
+        if current:
+            for row in conn.execute(
+                "SELECT place FROM raffle_winners WHERE contest_id=?", (contest_id,)
+            ):
+                idx = row["place"] - 1
+                if (
+                    idx >= item["winner_count"]
+                    or item["prize_places"][idx] != current["prize_places"][idx]
+                ):
+                    raise ValueError("Нельзя изменить занятое призовое место.")
+        item["enabled"] = int(bool(enabled))
+        fields = (
+            *DEFAULTS,
+            "starts_at",
+            "ends_at",
+            "draw_at",
+            "enabled",
+            "sources",
+            "hosts",
+            "plans",
+            "prize_places",
+        )
+        values = [
+            (
+                json.dumps(item[k], ensure_ascii=False)
+                if isinstance(item[k], list)
+                else item[k]
+            )
+            for k in fields
+        ]
+        if current:
+            conn.execute(
+                "UPDATE raffle_contests SET revision=revision+1,"
+                + ",".join(k + "=?" for k in fields)
+                + " WHERE id=?",
+                (*values, contest_id),
+            )
+        else:
+            contest_id = conn.execute(
+                "INSERT INTO raffle_contests(legacy_invites,"
+                + ",".join(fields)
+                + ") VALUES (0,"
+                + ",".join("?" for _ in fields)
+                + ")",
+                values,
+            ).lastrowid
+        changes = {
+            k: [current[k] if current else None, item[k]]
+            for k in fields
+            if not current or current[k] != item[k]
+        }
+        _audit(
+            conn,
+            actor,
+            "Изменение конкурса" if current else "Создание конкурса",
+            contest_id,
+            details=json.dumps(changes, ensure_ascii=False),
+        )
         return contest_id
+
+
+def set_lifecycle(contest_id, action, *, actor="admin", revision=None):
+    with _db(write=True) as conn:
+        _running(conn)
+        c = _contest(conn, contest_id, revision)
+        if c["archived"]:
+            raise ValueError("Конкурс в архиве.")
+        if action == "archive" and (c["cancelled"] or c["drawn_at"]):
+            if conn.execute(
+                "SELECT 1 FROM raffle_winners WHERE contest_id=? AND issued_at IS NULL",
+                (contest_id,),
+            ).fetchone():
+                raise ValueError("Сначала отметьте выдачу призов.")
+            c["archived"] = 1
+        elif c["cancelled"] or c["drawn_at"]:
+            raise ValueError("Конкурс уже завершён.")
+        elif action == "cancel":
+            if conn.execute(
+                "SELECT 1 FROM raffle_winners WHERE contest_id=?", (contest_id,)
+            ).fetchone():
+                raise ValueError("В конкурсе уже записаны выигрыши.")
+            c.update(cancelled=1, enabled=0)
+        elif action in ("pause", "resume"):
+            _validate_schedule(conn, c, c, action == "resume", int(time.time()))
+            c["enabled"] = int(action == "resume")
+        else:
+            raise ValueError("Недопустимая смена статуса.")
+        conn.execute(
+            """UPDATE raffle_contests SET enabled=:enabled,archived=:archived,
+                        cancelled=:cancelled,revision=revision+1 WHERE id=:id""",
+            c,
+        )
+        _audit(
+            conn,
+            actor,
+            {
+                "pause": "Пауза",
+                "resume": "Запуск",
+                "cancel": "Отмена",
+                "archive": "Архив",
+            }[action],
+            contest_id,
+        )
 
 
 def _inviter(conn, buyer_id):
@@ -230,434 +405,6 @@ def _inviter(conn, buyer_id):
         ).fetchone()
         return found["telegram_id"] if found else None
     return None
-
-
-def award(
-    payment_id,
-    buyer_id,
-    action,
-    amount,
-    *,
-    subscription_days=None,
-    host_name=None,
-    plan_id=None,
-    now=None,
-):
-    if (
-        not payment_id
-        or action not in {"new", "extend", "gift"}
-        or not math.isfinite(amount)
-        or amount <= 0
-    ):
-        return 0
-    now = int(time.time()) if now is None else now
-    query = """SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL
-               AND starts_at<=? AND ends_at>?"""
-    # Off by default: don't take the database write lock for ordinary payments.
-    with _db() as conn:
-        if not conn.execute(query, (now, now)).fetchone():
-            return 0
-    with _db(write=True) as conn:
-        contest = conn.execute(query, (now, now)).fetchone()
-        if not contest:
-            return 0
-        contest_id = contest["id"]
-        if not conn.execute(
-            "INSERT INTO raffle_events VALUES (?, ?, ?, ?, ?) ON CONFLICT(payment_id) DO NOTHING",
-            (payment_id, contest_id, buyer_id, action, now),
-        ).rowcount:
-            return 0
-        gift = action == "gift"
-        if gift:
-            awards = [(buyer_id, "gift", contest["gift_tickets"])]
-        else:
-            purchase_count = _purchase_ticket_count(
-                conn, contest, host_name, plan_id, subscription_days
-            )
-            awards = [(buyer_id, "purchase", purchase_count)]
-        if not gift and contest["invite_tickets"]:
-            inviter = _inviter(conn, buyer_id)
-            if inviter:
-                awards.append((inviter, "invite", contest["invite_tickets"]))
-        rows = [
-            (contest_id, owner, payment_id, reason)
-            for owner, reason, count in awards
-            for _ in range(count)
-        ]
-        last_label = conn.execute(
-            "SELECT COALESCE(MAX(label), 0) FROM raffle_ticket_numbers WHERE contest_id=?",
-            (contest_id,),
-        ).fetchone()[0]
-        for label, row in enumerate(rows, last_label + 1):
-            ticket_id = conn.execute(
-                "INSERT INTO raffle_tickets(contest_id,user_id,payment_id,reason) VALUES (?,?,?,?)",
-                row,
-            ).lastrowid
-            conn.execute(
-                "INSERT INTO raffle_ticket_numbers VALUES (?,?,?)",
-                (ticket_id, contest_id, label),
-            )
-        return len(rows)
-
-
-async def award_after_payment(
-    payment_id,
-    buyer_id,
-    action,
-    amount,
-    *,
-    subscription_days=None,
-    host_name=None,
-    plan_id=None,
-):
-    try:
-        await asyncio.to_thread(
-            award,
-            payment_id,
-            buyer_id,
-            action,
-            float(amount),
-            subscription_days=subscription_days,
-            host_name=host_name,
-            plan_id=plan_id,
-        )
-    except Exception:
-        logger.exception("Could not award raffle tickets for payment %s", payment_id)
-
-
-def draw_due(*, now=None):
-    now = int(time.time()) if now is None else now
-    due = "SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL AND draw_at<=?"
-    with _db() as conn:
-        if not conn.execute(due, (now,)).fetchone():
-            return None
-    with _db(write=True) as conn:
-        contest = conn.execute(due, (now,)).fetchone()
-        if not contest:
-            return None
-        contest_id = contest["id"]
-        pool = conn.execute(
-            """SELECT number, user_id FROM raffle_tickets
-               WHERE contest_id=? AND status='participating' ORDER BY number""",
-            (contest_id,),
-        ).fetchall()
-        for place in range(1, contest["winner_count"] + 1):
-            if not pool:
-                break
-            ticket = secrets.choice(pool)
-            conn.execute(
-                "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
-                (contest_id, place, ticket["number"], ticket["user_id"]),
-            )
-            conn.execute(
-                "UPDATE raffle_tickets SET status='won' WHERE number=?",
-                (ticket["number"],),
-            )
-            conn.execute(
-                """INSERT OR IGNORE INTO raffle_winner_notices
-                   (contest_id, user_id, place, ticket) VALUES (?, ?, ?, ?)""",
-                (contest_id, ticket["user_id"], place, ticket["number"]),
-            )
-            pool = [row for row in pool if row["user_id"] != ticket["user_id"]]
-        conn.execute(
-            """UPDATE raffle_tickets SET status='not_participating'
-               WHERE contest_id=? AND status='participating'""",
-            (contest_id,),
-        )
-        conn.execute(
-            "UPDATE raffle_contests SET drawn_at=?, enabled=0 WHERE id=?",
-            (now, contest_id),
-        )
-        conn.execute(
-            "INSERT INTO raffle_draw_notices(contest_id, retry_at) VALUES (?,?)",
-            (contest_id, now),
-        )
-        return contest_id
-
-
-def user_winning_tickets(user_id, contest_id):
-    with _db() as conn:
-        return [
-            row["ticket"]
-            for row in _winners(conn, contest_id)
-            if int(row["user_id"]) == int(user_id)
-        ]
-
-
-def _winners(conn, contest_id):
-    return conn.execute(
-        """SELECT w.place, n.label AS ticket, w.user_id FROM raffle_winners w
-           JOIN raffle_ticket_numbers n ON n.ticket_id=w.ticket
-           WHERE w.contest_id=? ORDER BY w.place""",
-        (contest_id,),
-    ).fetchall()
-
-
-def _claim_draw_notice(now):
-    with _db() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM raffle_draw_notices WHERE sent_at IS NULL AND retry_at<=?",
-            (now,),
-        ).fetchone():
-            return None
-    with _db(write=True) as conn:
-        entry = conn.execute(
-            """SELECT n.contest_id, c.title, c.winner_count FROM raffle_draw_notices n
-               JOIN raffle_contests c ON c.id=n.contest_id WHERE n.sent_at IS NULL AND n.retry_at<=?
-               ORDER BY n.retry_at, n.contest_id LIMIT 1""",
-            (now,),
-        ).fetchone()
-        if not entry:
-            return None
-        contest_id = entry["contest_id"]
-        conn.execute(
-            "UPDATE raffle_draw_notices SET retry_at=? WHERE contest_id=?",
-            (now + 180, contest_id),
-        )
-        return (
-            contest_id,
-            entry["title"],
-            entry["winner_count"],
-            _winners(conn, contest_id),
-        )
-
-
-def _mark_notice_sent(contest_id):
-    with _db(write=True) as conn:
-        conn.execute(
-            "UPDATE raffle_draw_notices SET sent_at=? WHERE contest_id=?",
-            (int(time.time()), contest_id),
-        )
-
-
-async def send_draw_notice(controller):
-    if not controller.get_status().get("is_running"):
-        return
-    bot = controller.get_bot_instance()
-    if bot is None:
-        return
-    raw_admin = str(
-        await asyncio.to_thread(database.get_setting, "admin_telegram_id") or ""
-    ).strip()
-    if (
-        not raw_admin.isascii()
-        or not raw_admin.isdigit()
-        or not 0 < int(raw_admin) < 2**63
-    ):
-        return
-    notice = await asyncio.to_thread(_claim_draw_notice, int(time.time()))
-    if notice is None:
-        return
-    contest_id, title, winner_count, winners = notice
-    lines = [f"🏆 <b>Итоги розыгрыша</b>", escape(title), ""]
-    lines.extend(
-        f"{row['place']}. Билет <code>#{row['ticket']}</code>" for row in winners
-    )
-    if not winners:
-        lines.append("Нет билетов для розыгрыша.")
-    elif len(winners) < winner_count:
-        lines.extend(("", "Остальные места не разыграны: не хватило участников."))
-    try:
-        await asyncio.wait_for(
-            bot.send_message(int(raw_admin), "\n".join(lines), parse_mode="HTML"),
-            timeout=30,
-        )
-    except Exception:
-        logger.exception(
-            "Could not send admin notice for raffle %s; will retry", contest_id
-        )
-        return
-    await asyncio.to_thread(_mark_notice_sent, contest_id)
-
-
-def _pending_winner_notices():
-    with _db() as conn:
-        return conn.execute(
-            """SELECT n.contest_id, n.user_id, n.place, n.ticket, n.bot_done, n.email_done,
-                      c.title, num.label
-               FROM raffle_winner_notices n
-               JOIN raffle_contests c ON c.id=n.contest_id
-               JOIN raffle_ticket_numbers num ON num.ticket_id=n.ticket
-               WHERE n.bot_done=0 OR n.email_done=0
-               ORDER BY n.contest_id, n.place"""
-        ).fetchall()
-
-
-def _mark_winner_notice(contest_id, user_id, *, bot_done=None, email_done=None):
-    with _db(write=True) as conn:
-        if bot_done is not None:
-            conn.execute(
-                "UPDATE raffle_winner_notices SET bot_done=? WHERE contest_id=? AND user_id=?",
-                (1 if bot_done else 0, contest_id, user_id),
-            )
-        if email_done is not None:
-            conn.execute(
-                "UPDATE raffle_winner_notices SET email_done=? WHERE contest_id=? AND user_id=?",
-                (1 if email_done else 0, contest_id, user_id),
-            )
-
-
-def _winner_notice_text(title, place, label):
-    return (
-        "🏆 <b>Ваш билет выиграл</b>\n\n"
-        f"Конкурс: {escape(title)}\n"
-        f"Место: {place}\n"
-        f"Билет: <code>#{label}</code>"
-    )
-
-
-async def send_winner_notices(controller):
-    from shop_bot.data_manager.db.users import is_email_only_user
-    from shop_bot.modules.email_sender import send_plain_email
-    from shop_bot.modules import telegram_reachability
-
-    bot = None
-    if controller.get_status().get("is_running"):
-        bot = controller.get_bot_instance()
-    rows = await asyncio.to_thread(_pending_winner_notices)
-    for row in rows:
-        user = await asyncio.to_thread(database.get_user, row["user_id"]) or {}
-        text = _winner_notice_text(row["title"], row["place"], row["label"])
-        if not row["bot_done"]:
-            if is_email_only_user(row["user_id"]):
-                await asyncio.to_thread(
-                    _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
-                )
-            elif bot is None:
-                pass
-            else:
-                try:
-                    await asyncio.wait_for(
-                        bot.send_message(int(row["user_id"]), text, parse_mode="HTML"),
-                        timeout=30,
-                    )
-                    await asyncio.to_thread(
-                        _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
-                    )
-                except Exception as exc:
-                    if telegram_reachability.handle_send_exception(int(row["user_id"]), exc):
-                        await asyncio.to_thread(
-                            _mark_winner_notice, row["contest_id"], row["user_id"], bot_done=True
-                        )
-                    else:
-                        logger.exception(
-                            "Could not send winner notice to %s for raffle %s",
-                            row["user_id"],
-                            row["contest_id"],
-                        )
-        email = str(user.get("auth_email") or "").strip()
-        if not row["email_done"]:
-            if not email:
-                await asyncio.to_thread(
-                    _mark_winner_notice, row["contest_id"], row["user_id"], email_done=True
-                )
-            else:
-                plain = (
-                    "Ваш билет выиграл\n\n"
-                    f"Конкурс: {row['title']}\n"
-                    f"Место: {row['place']}\n"
-                    f"Билет: #{row['label']}"
-                )
-                sent = await asyncio.to_thread(
-                    send_plain_email,
-                    email,
-                    f"Выигрыш в конкурсе «{row['title']}»",
-                    plain,
-                )
-                if sent:
-                    await asyncio.to_thread(
-                        _mark_winner_notice, row["contest_id"], row["user_id"], email_done=True
-                    )
-
-
-async def draw_worker(controller):
-    while True:
-        try:
-            result = await asyncio.to_thread(draw_due)
-            if result is not None:
-                logger.info("Raffle %s drawn", result)
-            await send_draw_notice(controller)
-            await send_winner_notices(controller)
-        except Exception:
-            logger.exception("Raffle draw worker failed")
-        await asyncio.sleep(15)
-
-
-def admin_state(contest_id=None):
-    with _db() as conn:
-        items = conn.execute(
-            "SELECT * FROM raffle_contests ORDER BY enabled DESC, id DESC"
-        ).fetchall()
-        selected = (
-            next((row for row in items if row["id"] == contest_id), None)
-            if contest_id
-            else (items[0] if items else None)
-        )
-        if not selected:
-            return items, None, (0, 0), []
-        key = selected["id"]
-        counts = conn.execute(
-            "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM raffle_tickets WHERE contest_id=?",
-            (key,),
-        ).fetchone()
-        winners = _winners(conn, key)
-        return items, selected, counts, winners
-
-
-def public_state(user_id, page=0, size=20):
-    with _db() as conn:
-        conn.execute("BEGIN")
-        # Keep the latest results available even if a new draft is being edited.
-        current = conn.execute(
-            """SELECT * FROM raffle_contests WHERE enabled=1 OR drawn_at IS NOT NULL
-               OR EXISTS (SELECT 1 FROM raffle_tickets WHERE contest_id=raffle_contests.id)
-               ORDER BY enabled DESC, id DESC LIMIT 1"""
-        ).fetchone()
-        if not current:
-            return None, 0, 0, 1, [], []
-        params = (current["id"], user_id)
-        count = conn.execute(
-            "SELECT COUNT(*) FROM raffle_tickets WHERE contest_id=? AND user_id=?",
-            params,
-        ).fetchone()[0]
-        pages = max(1, (count + size - 1) // size)
-        page = max(0, min(page, pages - 1))
-        tickets = conn.execute(
-            """SELECT n.label FROM raffle_tickets t JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-               WHERE t.contest_id=? AND t.user_id=? ORDER BY t.number LIMIT ? OFFSET ?""",
-            (*params, size, size * page),
-        ).fetchall()
-        winners = _winners(conn, current["id"])
-        return (
-            current,
-            count,
-            page,
-            pages,
-            [r[0] for r in tickets],
-            [r["ticket"] for r in winners],
-        )
-
-
-def _table_columns(conn, table):
-    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-
-
-def _ensure_ticket_rules(conn):
-    columns = _table_columns(conn, "raffle_contests")
-    if columns and "ticket_rules_set" not in columns:
-        conn.execute(
-            "ALTER TABLE raffle_contests ADD COLUMN ticket_rules_set INTEGER NOT NULL DEFAULT 0"
-        )
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS raffle_ticket_rules (
-            contest_id INTEGER NOT NULL REFERENCES raffle_contests(id),
-            scope TEXT NOT NULL,
-            host_name TEXT NOT NULL DEFAULT '',
-            plan_id INTEGER NOT NULL DEFAULT 0,
-            tickets INTEGER NOT NULL,
-            PRIMARY KEY (contest_id, scope, host_name, plan_id)
-        )"""
-    )
 
 
 def _ticket_count(value):
@@ -685,7 +432,7 @@ def _normalize_ticket_rules(ticket_rules):
             host_name, plan_id = "", 0
         elif scope == "host":
             if not host_name:
-                raise ValueError("Укажите хост для начисления билетов.")
+                raise ValueError("Укажите пакет для начисления билетов.")
             plan_id = 0
         elif scope == "plan":
             if plan_id <= 0:
@@ -707,62 +454,6 @@ def _normalize_ticket_rules(ticket_rules):
     return rules
 
 
-def _replace_ticket_rules(conn, contest_id, rules):
-    conn.execute("DELETE FROM raffle_ticket_rules WHERE contest_id=?", (contest_id,))
-    conn.executemany(
-        """INSERT INTO raffle_ticket_rules
-           (contest_id, scope, host_name, plan_id, tickets)
-           VALUES (?, ?, ?, ?, ?)""",
-        [
-            (
-                contest_id,
-                rule["scope"],
-                rule["host_name"],
-                rule["plan_id"],
-                rule["tickets"],
-            )
-            for rule in rules
-        ],
-    )
-    conn.execute(
-        "UPDATE raffle_contests SET ticket_rules_set=1 WHERE id=?",
-        (contest_id,),
-    )
-
-
-def _purchase_ticket_count(conn, contest, host_name, plan_id, subscription_days):
-    if not contest["ticket_rules_set"]:
-        return int(
-            contest["purchase_tickets"] > 0
-            and subscription_days == MONTHLY_TICKET_DAYS
-        )
-    rows = conn.execute(
-        """SELECT scope, host_name, plan_id, tickets
-           FROM raffle_ticket_rules WHERE contest_id=?""",
-        (contest["id"],),
-    ).fetchall()
-    by_plan = {}
-    by_host = {}
-    all_tickets = None
-    for row in rows:
-        if row["scope"] == "plan":
-            by_plan[int(row["plan_id"])] = int(row["tickets"])
-        elif row["scope"] == "host":
-            by_host[str(row["host_name"] or "").strip()] = int(row["tickets"])
-        elif row["scope"] == "all":
-            all_tickets = int(row["tickets"])
-    try:
-        plan_id = int(plan_id) if plan_id not in (None, "", 0, "0") else None
-    except (TypeError, ValueError):
-        plan_id = None
-    if plan_id and plan_id in by_plan:
-        return by_plan[plan_id]
-    host_name = str(host_name or "").strip()
-    if host_name and host_name in by_host:
-        return by_host[host_name]
-    return 0 if all_tickets is None else all_tickets
-
-
 def _plan_rule_label(conn, plan_id, host_name):
     try:
         row = conn.execute(
@@ -779,59 +470,7 @@ def _plan_rule_label(conn, plan_id, host_name):
     return f"Тариф #{plan_id} на {host}" if host else f"Тариф #{plan_id}"
 
 
-def purchase_rule_lines(contest):
-    """Строки «как получить билеты» за покупку и продление."""
-    if not contest:
-        return []
-    if not contest["ticket_rules_set"]:
-        if contest["purchase_tickets"]:
-            return [("Покупка или продление ровно на месяц (30 дней), любой тариф", 1)]
-        return []
-    with _db() as conn:
-        rows = conn.execute(
-            """SELECT scope, host_name, plan_id, tickets
-               FROM raffle_ticket_rules WHERE contest_id=?
-               ORDER BY CASE scope WHEN 'all' THEN 0 WHEN 'host' THEN 1 ELSE 2 END,
-                        host_name, plan_id""",
-            (contest["id"],),
-        ).fetchall()
-        lines = []
-        for row in rows:
-            tickets = int(row["tickets"])
-            if tickets <= 0:
-                continue
-            if row["scope"] == "all":
-                label = "Покупка или продление любого тарифа на любом хосте"
-            elif row["scope"] == "host":
-                label = f"Покупка или продление на хосте {row['host_name']}"
-            else:
-                label = "Покупка или продление: " + _plan_rule_label(
-                    conn, row["plan_id"], row["host_name"]
-                )
-            lines.append((label, tickets))
-        return lines
-
-
-def ticket_rule_form(contest=None):
-    stored = {}
-    rules_set = bool(contest and contest["ticket_rules_set"])
-    if contest and rules_set:
-        with _db() as conn:
-            for row in conn.execute(
-                """SELECT scope, host_name, plan_id, tickets
-                   FROM raffle_ticket_rules WHERE contest_id=?""",
-                (contest["id"],),
-            ):
-                stored[(row["scope"], row["host_name"], int(row["plan_id"]))] = int(
-                    row["tickets"]
-                )
-    if rules_set:
-        rule_all = ("all", "", 0) in stored
-        all_tickets = stored.get(("all", "", 0), "")
-    else:
-        purchase = int(contest["purchase_tickets"] or 0) if contest else 1
-        rule_all = bool(purchase) if contest else True
-        all_tickets = 1 if rule_all else 0
+def _rule_form(stored, rules_set, rule_all, all_tickets):
     hosts = []
     try:
         host_rows = database.get_all_hosts() or []
@@ -853,7 +492,8 @@ def ticket_rule_form(contest=None):
                 "plans": [
                     {
                         "plan_id": plan.get("plan_id"),
-                        "plan_name": plan.get("plan_name") or f"Тариф #{plan.get('plan_id')}",
+                        "plan_name": plan.get("plan_name")
+                        or f"Тариф #{plan.get('plan_id')}",
                         "tickets": stored.get(
                             ("plan", host_name, int(plan.get("plan_id") or 0)), ""
                         ),
@@ -868,7 +508,7 @@ def ticket_rule_form(contest=None):
         "rule_all": rule_all,
         "rule_all_tickets": all_tickets,
         "hosts": hosts,
-        "legacy": bool(contest) and not rules_set,
+        "legacy": not rules_set,
     }
 
 
@@ -910,6 +550,8 @@ def parse_ticket_rules_form(form):
             plan = database.get_plan_by_id(plan_id)
         except Exception:
             plan = None
+        if not plan:
+            raise ValueError("Тариф не найден.")
         rules.append(
             {
                 "scope": "plan",
@@ -921,309 +563,843 @@ def parse_ticket_rules_form(form):
     return rules
 
 
-def _ensure_ticket_storage(conn):
-    ticket_columns = _table_columns(conn, "raffle_tickets")
-    if ticket_columns and "status" not in ticket_columns:
-        conn.execute(
-            "ALTER TABLE raffle_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'participating'"
-        )
-        conn.execute(
-            "UPDATE raffle_tickets SET status='won' WHERE number IN (SELECT ticket FROM raffle_winners)"
-        )
-        conn.execute(
-            """UPDATE raffle_tickets SET status='not_participating'
-               WHERE status='participating'
-                 AND contest_id IN (SELECT id FROM raffle_contests WHERE drawn_at IS NOT NULL)"""
-        )
-    user_columns = _table_columns(conn, "users")
-    if user_columns and "phone" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+def _policy(conn):
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    policy = dict(cursor.execute("SELECT * FROM raffle_policy WHERE id=1").fetchone())
+    policy["rules"] = json.loads(policy["rules"])
+    return policy
 
 
-def ticket_status_text(status):
-    return TICKET_STATUSES.get(status, TICKET_STATUSES["participating"])
-
-
-def user_ticket_statuses(user_id, contest_id):
+def global_rules():
     with _db() as conn:
-        rows = conn.execute(
-            """SELECT n.label, t.status FROM raffle_tickets t
-               JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-               WHERE t.contest_id=? AND t.user_id=?""",
-            (contest_id, user_id),
-        ).fetchall()
-    return {str(row["label"]): ticket_status_text(row["status"]) for row in rows}
-
-
-def contest_phase(contest, now=None):
-    """Короткий статус конкурса для админки."""
-    now = int(time.time()) if now is None else int(now)
-    if contest["drawn_at"]:
-        return "drawn", "Разыгран"
-    if not contest["enabled"]:
-        return "off", "Выключен"
-    if now < int(contest["starts_at"]):
-        return "scheduled", "Ожидает начала"
-    if now < int(contest["ends_at"]):
-        return "open", "Идёт приём"
-    if now < int(contest["draw_at"]):
-        return "waiting", "Ожидает розыгрыша"
-    return "due", "Розыгрыш скоро"
-
-
-def admin_contest_rows():
-    with _db() as conn:
-        return conn.execute(
-            """SELECT c.*,
-                      (SELECT COUNT(*) FROM raffle_tickets t WHERE t.contest_id=c.id) AS ticket_count,
-                      (SELECT COUNT(DISTINCT t.user_id) FROM raffle_tickets t WHERE t.contest_id=c.id) AS participant_count
-               FROM raffle_contests c
-               ORDER BY c.enabled DESC, c.id DESC"""
-        ).fetchall()
-
-
-def ticket_status_counts(contest_id):
-    counts = {key: 0 for key in TICKET_STATUSES}
-    with _db() as conn:
-        rows = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM raffle_tickets WHERE contest_id=? GROUP BY status",
-            (contest_id,),
-        ).fetchall()
-    for row in rows:
-        if row["status"] in counts:
-            counts[row["status"]] = row["n"]
-    return counts
-
-
-def _ticket_filters(contest_id, query, status=""):
-    sql = "t.contest_id=?"
-    params = [contest_id]
-    text = str(query or "").strip()
-    if text:
-        like = f"%{text}%"
-        sql += """ AND (
-            CAST(n.label AS TEXT)=? OR CAST(t.user_id AS TEXT) LIKE ?
-            OR IFNULL(u.phone, '') LIKE ? OR IFNULL(u.username, '') LIKE ?
-        )"""
-        params.extend((text.lstrip("#"), like, like, like))
-    status = str(status or "").strip()
-    if status in TICKET_STATUSES:
-        sql += " AND t.status=?"
-        params.append(status)
-    return sql, params
-
-
-def list_tickets(contest_id, page=1, query="", size=TICKETS_PAGE_SIZE, status=""):
-    page = max(1, int(page or 1))
-    size = max(1, int(size or TICKETS_PAGE_SIZE))
-    where, params = _ticket_filters(contest_id, query, status)
-    with _db() as conn:
-        total = conn.execute(
-            f"""SELECT COUNT(*) FROM raffle_tickets t
-                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-                LEFT JOIN users u ON u.telegram_id=t.user_id
-                WHERE {where}""",
-            params,
-        ).fetchone()[0]
-        pages = max(1, (total + size - 1) // size)
-        page = min(page, pages)
-        rows = conn.execute(
-            f"""SELECT t.number, n.label, t.user_id, t.reason, t.status,
-                       u.username, u.phone
-                FROM raffle_tickets t
-                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-                LEFT JOIN users u ON u.telegram_id=t.user_id
-                WHERE {where}
-                ORDER BY n.label
-                LIMIT ? OFFSET ?""",
-            (*params, size, size * (page - 1)),
-        ).fetchall()
-    tickets = []
-    for row in rows:
-        tickets.append(
-            {
-                "id": row["number"],
-                "label": row["label"],
-                "user_id": row["user_id"],
-                "username": row["username"] or "",
-                "phone": row["phone"] or "",
-                "reason": TICKET_REASONS.get(row["reason"], row["reason"]),
-                "status": row["status"],
-                "status_text": ticket_status_text(row["status"]),
-            }
-        )
+        policy = _policy(conn)
+    stored = {
+        (r["scope"], r["host_name"], r["plan_id"]): r["tickets"]
+        for r in policy["rules"]
+    }
+    default = stored.get(("all", "", 0))
     return {
-        "tickets": tickets,
-        "page": page,
-        "pages": pages,
-        "total": total,
-        "query": str(query or "").strip(),
-        "status": status if status in TICKET_STATUSES else "",
+        **policy,
+        **_rule_form(
+            stored,
+            not policy["legacy"],
+            default is not None,
+            default if default is not None else "",
+        ),
     }
 
 
-def export_tickets(contest_id, query="", status=""):
-    where, params = _ticket_filters(contest_id, query, status)
-    with _db() as conn:
-        user_columns = _table_columns(conn, "users")
-        email_sql = "u.auth_email" if "auth_email" in user_columns else "NULL"
-        rows = conn.execute(
-            f"""SELECT n.label, t.user_id, u.username, u.phone, {email_sql} AS email,
-                       t.reason, t.status, t.payment_id, e.awarded_at
-                FROM raffle_tickets t
-                JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
-                LEFT JOIN users u ON u.telegram_id=t.user_id
-                LEFT JOIN raffle_events e ON e.payment_id=t.payment_id
-                WHERE {where}
-                ORDER BY n.label""",
-            params,
-        ).fetchall()
-    tickets = []
-    for row in rows:
-        tickets.append(
-            {
-                "label": row["label"],
-                "user_id": row["user_id"],
-                "username": row["username"] or "",
-                "phone": row["phone"] or "",
-                "email": row["email"] or "",
-                "reason": TICKET_REASONS.get(row["reason"], row["reason"]),
-                "status": ticket_status_text(row["status"]),
-                "payment_id": row["payment_id"] or "",
-                "awarded_at": row["awarded_at"],
-            }
+def save_rules(
+    ticket_rules,
+    gift_tickets,
+    invite_tickets,
+    extend_tickets=None,
+    *,
+    actor="admin",
+    revision=None,
+):
+    with _db(write=True) as conn:
+        prev = _policy(conn)
+        _check_revision(prev, revision)
+        policy = {
+            **prev,
+            "gift_tickets": _ticket_count(gift_tickets),
+            "invite_tickets": _ticket_count(invite_tickets),
+            "extend_tickets": (
+                None if extend_tickets in (None, "") else _ticket_count(extend_tickets)
+            ),
+        }
+        if ticket_rules is not None:
+            policy.update(legacy=0, rules=_normalize_ticket_rules(ticket_rules))
+        policy["revision"] += 1
+        conn.execute(
+            """UPDATE raffle_policy SET revision=:revision,rules=:rules,legacy=:legacy,
+                     gift_tickets=:gift_tickets,invite_tickets=:invite_tickets,extend_tickets=:extend_tickets
+                     WHERE id=1""",
+            {**policy, "rules": json.dumps(policy["rules"])},
         )
-    return tickets
+        _audit(
+            conn,
+            actor,
+            "Правила начисления",
+            details=json.dumps([prev, policy], ensure_ascii=False),
+        )
 
 
-def _contest_ticket_ids(conn, contest_id, ticket_ids, *, all_tickets):
-    if all_tickets:
+def _eligible(contest, host, plan):
+    return (
+        not contest["hosts"]
+        and not contest["plans"]
+        or host in contest["hosts"]
+        or plan in contest["plans"]
+    )
+
+
+def _rule_lines(conn, contest):
+    policy = _policy(conn)
+    lines = []
+    sources = contest["sources"]
+    if contest["hosts"] or contest["plans"]:
+        allowed = [
+            *contest["hosts"],
+            *[_plan_rule_label(conn, p, "") for p in contest["plans"]],
+        ]
+        lines.append("Только пакеты и тарифы: " + ", ".join(allowed))
+    actions = []
+    if "new" in sources:
+        actions.append("покупка")
+    if "extend" in sources:
+        actions.append("продление")
+    if actions:
+        prefix = " и ".join(actions).capitalize()
+        for r in policy["rules"]:
+            if r["scope"] == "all":
+                title = "по умолчанию" if not policy["legacy"] else "ровно на 30 дней"
+            elif r["scope"] == "host":
+                if (
+                    contest["hosts"]
+                    and not contest["plans"]
+                    and r["host_name"] not in contest["hosts"]
+                ):
+                    continue
+                title = "пакет " + r["host_name"]
+            else:
+                if not _eligible(contest, r["host_name"], r["plan_id"]):
+                    continue
+                title = _plan_rule_label(conn, r["plan_id"], r["host_name"])
+            lines.append(f"{prefix}, {title} — билетов: {r['tickets']}")
+        if "extend" in sources and policy["extend_tickets"] is not None:
+            lines.append(
+                f"Отдельное правило продления по умолчанию — билетов: {policy['extend_tickets']}"
+            )
+    if "gift" in sources and policy["gift_tickets"]:
+        lines.append(f"Покупка подарка — билетов: {policy['gift_tickets']}")
+    if "invite" in sources and policy["invite_tickets"]:
+        label = (
+            "Оплата подписки рефералом"
+            if contest["legacy_invites"]
+            else "Первая платная подписка реферала"
+        )
+        lines.append(f"{label} — билетов: {policy['invite_tickets']}")
+    return lines
+
+
+def _purchase(policy, action, host, plan, days):
+    counts = {
+        (r["scope"], r["host_name"], r["plan_id"]): r["tickets"]
+        for r in policy["rules"]
+    }
+    if plan:
+        for key in (("plan", host, plan), ("plan", "", plan)):
+            if key in counts:
+                return counts[key], "plan"
+    if ("host", host, 0) in counts:
+        return counts[("host", host, 0)], "host"
+    if action == "extend" and policy["extend_tickets"] is not None:
+        return policy["extend_tickets"], "extend"
+    if policy["legacy"] and days != MONTHLY_TICKET_DAYS:
+        return 0, "legacy"
+    return counts.get(("all", "", 0), 0), "all"
+
+
+def award(
+    payment_id,
+    buyer_id,
+    action,
+    amount,
+    *,
+    subscription_days=None,
+    host_name=None,
+    plan_id=None,
+    now=None,
+):
+    """One decision per payment, one number per ticket, one entry per qualifying contest."""
+    if (
+        not payment_id
+        or action not in {"new", "extend", "gift"}
+        or not math.isfinite(amount)
+        or amount <= 0
+    ):
+        return 0
+    now = int(time.time()) if now is None else int(now)
+    host = str(host_name or "").strip()
+    plan = int(plan_id or 0)
+    with _db(write=True) as conn:
+        if conn.execute(
+            "SELECT 1 FROM raffle_processed WHERE payment_id=?", (payment_id,)
+        ).fetchone():
+            return 0
+        if (
+            is_refunded(conn, payment_id)
+            or conn.execute(
+                "SELECT 1 FROM raffle_refunds WHERE payment_id=?", (payment_id,)
+            ).fetchone()
+        ):
+            return 0
+        running = module_enabled(conn)
+        if (
+            not running
+            and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='raffle_payment_jobs'"
+            ).fetchone()
+        ):
+            if conn.execute(
+                "SELECT 1 FROM raffle_payment_jobs WHERE payment_id=? AND state='pending'",
+                (payment_id,),
+            ).fetchone():
+                return None
+        snapshot = saved_admission(conn, payment_id)
+        matches = []
+        if running:
+            for row in conn.execute(
+                """SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL
+                   AND starts_at<=? AND ends_at>? AND cancelled=0 AND archived=0 ORDER BY id""",
+                (now, now),
+            ):
+                c = _decode_contest(row)
+                if snapshot:
+                    original = snapshot["contests"].get(str(c["id"]))
+                    if not original:
+                        continue
+                    c["sources"], c["hosts"], c["plans"] = original
+                if _eligible(c, host, plan):
+                    matches.append(c)
+        policy = (snapshot and snapshot["policy"]) or _policy(conn)
+        grants = []
+        if action == "gift":
+            count, scope = policy["gift_tickets"], "gift"
+        else:
+            count, scope = _purchase(policy, action, host, plan, subscription_days)
+        ids = [c["id"] for c in matches if action in c["sources"]]
+        if ids and count:
+            grants.append(
+                (buyer_id, "gift" if action == "gift" else "purchase", count, ids)
+            )
+        referrals = [c for c in matches if "invite" in c["sources"]]
+        if referrals and action != "gift" and policy["invite_tickets"]:
+            inviter = _inviter(conn, buyer_id)
+            if inviter:
+                first = is_first_subscription(conn, buyer_id, payment_id, now)
+                ids = [c["id"] for c in referrals if first or c["legacy_invites"]]
+                if ids:
+                    grants.append((inviter, "invite", policy["invite_tickets"], ids))
+        decision = "issued" if grants else ("ineligible" if running else "paused")
+        details = json.dumps(
+            dict(
+                policy=policy["revision"],
+                host=host,
+                plan=plan,
+                days=subscription_days,
+                scope=scope,
+                grants=grants,
+            ),
+            ensure_ascii=False,
+        )
+        conn.execute(
+            "INSERT INTO raffle_processed VALUES (?,?,?,?,?,?)",
+            (payment_id, buyer_id, action, now, decision, details),
+        )
+        if not grants:
+            return 0
+        conn.execute(
+            "INSERT INTO raffle_events VALUES (?,?,?,?,?)",
+            (payment_id, grants[0][3][0], buyer_id, action, now),
+        )
+        start = label = conn.execute(
+            "SELECT coalesce(max(label),0) FROM raffle_ticket_numbers"
+        ).fetchone()[0]
+        for owner, reason, count, ids in grants:
+            for _ in range(count):
+                label += 1
+                tid = conn.execute(
+                    """INSERT INTO raffle_tickets(contest_id,user_id,payment_id,reason)
+                                 VALUES(?,?,?,?)""",
+                    (ids[0], owner, payment_id, reason),
+                ).lastrowid
+                conn.execute(
+                    "INSERT INTO raffle_ticket_numbers VALUES(?,?,?)",
+                    (tid, ids[0], label),
+                )
+                conn.executemany(
+                    "INSERT INTO raffle_entries(contest_id,ticket_id) VALUES(?,?)",
+                    [(cid, tid) for cid in ids],
+                )
+                _audit(
+                    conn,
+                    "system",
+                    "Начисление",
+                    ids[0],
+                    label,
+                    f"{payment_id} · {reason} · конкурсы: {ids} · правило {policy['revision']}",
+                )
+        return label - start
+
+
+def export_tickets(contest_id):
+    with _db() as conn:
+        # A confirmed refund can still be waiting for reconciliation.
+        pending = ""
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='raffle_payment_jobs'"
+        ).fetchone():
+            pending = """AND NOT EXISTS (SELECT 1 FROM raffle_payment_jobs j
+                WHERE j.payment_id=t.payment_id AND j.state IN ('refund','refunded'))"""
+        return [
+            row[0]
+            for row in conn.execute(
+                f"""SELECT p.label FROM raffle_pool p JOIN raffle_tickets t ON t.number=p.ticket_id
+                    WHERE p.contest_id=? AND p.status='participating' {pending} ORDER BY p.label""",
+                (contest_id,),
+            )
+        ]
+
+
+def _selected(ticket_ids):
+    ids = list(dict.fromkeys(int(v) for v in ticket_ids))
+    if not 1 <= len(ids) <= 100 or not all(0 < v < 2**63 for v in ids):
+        raise ValueError("Выберите от 1 до 100 билетов.")
+    return ids
+
+
+def exclude_tickets(contest_id, ticket_ids, *, actor="admin"):
+    ids = _selected(ticket_ids)
+    with _db(write=True) as conn:
+        _running(conn)
+        _contest(conn, contest_id)
+        for tid in ids:
+            t = conn.execute(
+                """SELECT label FROM raffle_pool WHERE contest_id=? AND ticket_id=?
+                         AND status='participating'""",
+                (contest_id, tid),
+            ).fetchone()
+            if not t:
+                raise ValueError(
+                    "В списке есть билет, который уже не участвует в этом конкурсе."
+                )
+            conn.execute(
+                "UPDATE raffle_entries SET excluded=1 WHERE contest_id=? AND ticket_id=?",
+                (contest_id, tid),
+            )
+            _audit(conn, actor, "Исключение из конкурса", contest_id, t["label"])
+        return len(ids)
+
+
+def delete_tickets(ticket_ids, *, actor="admin"):
+    # Tombstones preserve the original number, results and idempotency of its payment.
+    ids = _selected(ticket_ids)
+    with _db(write=True) as conn:
+        _running(conn)
+        for tid in ids:
+            t = conn.execute(
+                """SELECT n.label,n.contest_id,t.status FROM raffle_ticket_numbers n
+                JOIN raffle_tickets t ON t.number=n.ticket_id WHERE n.ticket_id=?""",
+                (tid,),
+            ).fetchone()
+            if not t or t["status"] == "deleted":
+                raise ValueError("Билет уже удалён или не найден.")
+            conn.execute(
+                "UPDATE raffle_tickets SET status='deleted' WHERE number=?", (tid,)
+            )
+            _audit(
+                conn,
+                actor,
+                "Удаление билета",
+                t["contest_id"],
+                t["label"],
+                f"ID {tid}: {t['status']} → deleted",
+            )
+        return len(ids)
+
+
+def refund_payment(payment_id, *, actor="system", manual=False):
+    """Record an already confirmed refund. No financial mutations."""
+    with _db(write=True) as conn:
+        if manual:
+            _running(conn)
+            if not conn.execute(
+                "SELECT 1 FROM raffle_events WHERE payment_id=?", (payment_id,)
+            ).fetchone():
+                raise ValueError("Начисления по этой оплате не найдены.")
+        if not conn.execute(
+            "INSERT OR IGNORE INTO raffle_refunds VALUES (?,?)",
+            (payment_id, int(time.time())),
+        ).rowcount:
+            return 0
         rows = conn.execute(
-            "SELECT number FROM raffle_tickets WHERE contest_id=?",
-            (contest_id,),
+            """SELECT t.number,n.label,t.contest_id,t.status,
+                EXISTS(SELECT 1 FROM raffle_entries e JOIN raffle_contests c ON c.id=e.contest_id
+                       WHERE e.ticket_id=t.number AND (c.drawn_at IS NOT NULL OR
+                        EXISTS(SELECT 1 FROM raffle_winners w WHERE w.contest_id=c.id))) AS review
+                FROM raffle_tickets t JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+                WHERE payment_id=?""",
+            (payment_id,),
         ).fetchall()
-        return [row["number"] for row in rows]
-    ids = []
-    for raw in ticket_ids or []:
-        try:
-            ids.append(int(raw))
-        except (TypeError, ValueError):
-            continue
-    ids = list(dict.fromkeys(ids))
-    if not ids:
-        return []
-    marks = ",".join("?" for _ in ids)
-    rows = conn.execute(
-        f"SELECT number FROM raffle_tickets WHERE contest_id=? AND number IN ({marks})",
-        (contest_id, *ids),
-    ).fetchall()
-    found = {row["number"] for row in rows}
-    return [ticket_id for ticket_id in ids if ticket_id in found]
+        for row in rows:
+            if row["status"] == "participating":
+                conn.execute(
+                    "UPDATE raffle_tickets SET status='refunded' WHERE number=?",
+                    (row["number"],),
+                )
+            action = (
+                "Возврат после розыгрыша · требуется проверка"
+                if row["review"]
+                else "Возврат оплаты"
+            )
+            _audit(conn, actor, action, row["contest_id"], row["label"], payment_id)
+        return len(rows)
 
 
-def _compact_winner_places(conn, contest_id):
-    winners = conn.execute(
-        "SELECT place, ticket, user_id FROM raffle_winners WHERE contest_id=? ORDER BY place",
+def _draw_ready(conn, c, now):
+    _running(conn)
+    if c["archived"] or c["cancelled"] or (not c["enabled"] and not c["drawn_at"]):
+        raise ValueError("Конкурс недоступен для розыгрыша.")
+    if now < c["ends_at"]:
+        raise ValueError("Дождитесь закрытия приёма билетов.")
+
+
+def _candidate(conn, cid, label):
+    # Use the stored admission, not today's policy. A correction can use a
+    # non-winning entrant even after publication has closed the export pool.
+    ticket = conn.execute(
+        """SELECT t.number,t.user_id,t.status,e.excluded,t.payment_id
+           FROM raffle_entries e JOIN raffle_tickets t ON t.number=e.ticket_id
+           JOIN raffle_ticket_numbers n ON n.ticket_id=t.number
+           WHERE e.contest_id=? AND n.label=?""",
+        (cid, label),
+    ).fetchone()
+    if ticket and ticket["status"] == "won":
+        raise ValueError("Этот билет уже выиграл.")
+    if (
+        not ticket
+        or ticket["excluded"]
+        or ticket["status"] != "participating"
+        or is_refunded(conn, ticket["payment_id"])
+    ):
+        raise ValueError("Билет не участвует в этом конкурсе.")
+    return ticket
+
+
+def preview_ticket(contest_id, label):
+    with _db() as conn:
+        conn.execute("BEGIN")
+        _draw_ready(conn, _contest(conn, contest_id), int(time.time()))
+        ticket = _candidate(conn, contest_id, label)
+        user = conn.execute(
+            "SELECT username FROM users WHERE telegram_id=?", (ticket["user_id"],)
+        ).fetchone()
+        return {"user_id": ticket["user_id"], "username": user[0] if user else ""}
+
+
+def _win(conn, c, place, label, actor, reason=None):
+    cid = c["id"]
+    if not 1 <= place <= c["winner_count"]:
+        raise ValueError("Такого призового места нет.")
+    previous = conn.execute(
+        """SELECT w.*,n.label FROM raffle_winners w
+                  JOIN raffle_ticket_numbers n ON n.ticket_id=w.ticket
+                  WHERE w.contest_id=? AND w.place=?""",
+        (cid, place),
+    ).fetchone()
+    if reason is None:
+        if previous or c["drawn_at"]:
+            raise ValueError("Место занято или итоги уже опубликованы.")
+    elif not previous or previous["issued_at"]:
+        raise ValueError("Нет результата для исправления или приз уже выдан.")
+    ticket = _candidate(conn, cid, label)
+    tid = ticket["number"]
+    prize = c["prize_places"][place - 1]
+    details = (
+        f"{place} место · {prize} · ID билета {tid} · владелец {ticket['user_id']}"
+    )
+    if previous:
+        notice = conn.execute(
+            "SELECT * FROM raffle_winner_notices WHERE ticket=?", (previous["ticket"],)
+        ).fetchone()
+        if (
+            notice
+            and notice["retry_at"] > int(time.time())
+            and not (notice["bot_done"] and notice["email_done"])
+        ):
+            raise ValueError("Уведомление отправляется. Повторите исправление позже.")
+        details = json.dumps(
+            {
+                "причина": reason,
+                "было": dict(previous),
+                "уведомление": dict(notice) if notice else None,
+                "стало": details,
+            },
+            ensure_ascii=False,
+        )
+        conn.execute(
+            "DELETE FROM raffle_winner_notices WHERE ticket=?", (previous["ticket"],)
+        )
+        conn.execute("DELETE FROM raffle_winners WHERE ticket=?", (previous["ticket"],))
+        conn.execute(
+            "UPDATE raffle_tickets SET status='not_participating' WHERE number=? AND status='won'",
+            (previous["ticket"],),
+        )
+        _audit(
+            conn, actor, "Исправлен прежний результат", cid, previous["label"], details
+        )
+    conn.execute(
+        """INSERT INTO raffle_winners(contest_id,place,ticket,user_id,prize)
+                 VALUES(?,?,?,?,?)""",
+        (cid, place, tid, ticket["user_id"], prize),
+    )
+    conn.execute("UPDATE raffle_tickets SET status='won' WHERE number=?", (tid,))
+    conn.execute("UPDATE raffle_contests SET revision=revision+1 WHERE id=?", (cid,))
+    if c["drawn_at"]:
+        conn.execute(
+            "INSERT INTO raffle_winner_notices(contest_id,user_id,place,ticket) VALUES (?,?,?,?)",
+            (cid, ticket["user_id"], place, tid),
+        )
+    _audit(
+        conn,
+        actor,
+        "Исправление выигрыша" if previous else "Выигрыш",
+        cid,
+        label,
+        details,
+    )
+
+
+def record_winner(contest_id, place, label, *, actor="admin", revision=None, now=None):
+    with _db(write=True) as conn:
+        c = _contest(conn, contest_id, revision)
+        _draw_ready(conn, c, int(time.time()) if now is None else now)
+        _win(conn, c, place, label, actor)
+
+
+def correct_winner(
+    contest_id, place, label, *, reason, actor="admin", revision=None, now=None
+):
+    reason = (reason or "").strip()
+    if not 1 <= len(reason) <= 500:
+        raise ValueError("Укажите причину исправления (до 500 символов).")
+    with _db(write=True) as conn:
+        c = _contest(conn, contest_id, revision)
+        _draw_ready(conn, c, int(time.time()) if now is None else now)
+        _win(conn, c, place, label, actor, reason)
+
+
+def publish_results(contest_id, *, actor="admin", revision=None, now=None):
+    now = int(time.time()) if now is None else now
+    with _db(write=True) as conn:
+        c = _contest(conn, contest_id, revision)
+        _draw_ready(conn, c, now)
+        if c["drawn_at"]:
+            raise ValueError("Итоги уже опубликованы.")
+        winners = _winners(conn, contest_id)
+        if (
+            len(winners) < c["winner_count"]
+            and conn.execute(
+                "SELECT 1 FROM raffle_pool WHERE contest_id=? AND status='participating' LIMIT 1",
+                (contest_id,),
+            ).fetchone()
+        ):
+            raise ValueError(
+                "Запишите результаты для свободных мест перед публикацией."
+            )
+        conn.execute(
+            "UPDATE raffle_contests SET drawn_at=?,enabled=0,revision=revision+1 WHERE id=?",
+            (now, contest_id),
+        )
+        conn.execute(
+            """INSERT INTO raffle_winner_notices(contest_id,user_id,place,ticket)
+            SELECT contest_id,user_id,place,ticket FROM raffle_winners WHERE contest_id=?""",
+            (contest_id,),
+        )
+        conn.execute(
+            "INSERT INTO raffle_draw_notices(contest_id,retry_at) VALUES(?,?)",
+            (contest_id, now),
+        )
+        _audit(
+            conn,
+            actor,
+            "Публикация итогов",
+            contest_id,
+            details=f"Призов: {len(winners)}",
+        )
+
+
+def issue_prize(contest_id, place, ticket_id, *, actor="admin"):
+    with _db(write=True) as conn:
+        _running(conn)
+        c = _contest(conn, contest_id)
+        if (
+            not c["drawn_at"]
+            or not conn.execute(
+                """UPDATE raffle_winners SET issued_at=?
+               WHERE contest_id=? AND place=? AND ticket=? AND issued_at IS NULL""",
+                (int(time.time()), contest_id, place, ticket_id),
+            ).rowcount
+        ):
+            raise ValueError(
+                "Приз уже выдан или результат не опубликован либо изменён."
+            )
+        label = conn.execute(
+            "SELECT label FROM raffle_ticket_numbers WHERE ticket_id=?", (ticket_id,)
+        ).fetchone()[0]
+        _audit(conn, actor, "Выдача приза", contest_id, label, f"{place} место")
+
+
+def _winners(conn, contest_id):
+    return conn.execute(
+        """SELECT w.place, n.label AS ticket, w.user_id FROM raffle_winners w
+           JOIN raffle_ticket_numbers n ON n.ticket_id=w.ticket
+           WHERE w.contest_id=? ORDER BY w.place""",
         (contest_id,),
     ).fetchall()
-    conn.execute("DELETE FROM raffle_winners WHERE contest_id=?", (contest_id,))
-    for place, row in enumerate(winners, 1):
+
+
+def _claim_draw_notice(now):
+    with _db() as conn:
+        if not conn.execute(
+            "SELECT 1 FROM raffle_draw_notices WHERE sent_at IS NULL AND retry_at<=?",
+            (now,),
+        ).fetchone():
+            return None
+    with _db(write=True) as conn:
+        if not module_enabled(conn):
+            return None
+        entry = conn.execute(
+            """SELECT n.contest_id, c.title, c.winner_count FROM raffle_draw_notices n
+               JOIN raffle_contests c ON c.id=n.contest_id WHERE n.sent_at IS NULL AND n.retry_at<=?
+               ORDER BY n.retry_at, n.contest_id LIMIT 1""",
+            (now,),
+        ).fetchone()
+        if not entry:
+            return None
+        contest_id = entry["contest_id"]
         conn.execute(
-            "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
-            (contest_id, place, row["ticket"], row["user_id"]),
+            "UPDATE raffle_draw_notices SET retry_at=? WHERE contest_id=?",
+            (now + 180, contest_id),
+        )
+        return (
+            contest_id,
+            entry["title"],
+            entry["winner_count"],
+            _winners(conn, contest_id),
         )
 
 
-def _clear_ticket_win(conn, contest_id, ticket_id, user_id):
-    conn.execute(
-        "DELETE FROM raffle_winners WHERE contest_id=? AND (ticket=? OR user_id=?)",
-        (contest_id, ticket_id, user_id),
+def _mark_notice_sent(contest_id):
+    with _db(write=True) as conn:
+        conn.execute(
+            "UPDATE raffle_draw_notices SET sent_at=? WHERE contest_id=?",
+            (int(time.time()), contest_id),
+        )
+
+
+async def send_draw_notice(controller):
+    if not await asyncio.to_thread(module_enabled) or not controller.get_status().get(
+        "is_running"
+    ):
+        return
+    bot = controller.get_bot_instance()
+    if bot is None:
+        return
+    raw_admin = str(
+        await asyncio.to_thread(database.get_setting, "admin_telegram_id") or ""
+    ).strip()
+    if (
+        not raw_admin.isascii()
+        or not raw_admin.isdigit()
+        or not 0 < int(raw_admin) < 2**63
+    ):
+        return
+    notice = await asyncio.to_thread(_claim_draw_notice, int(time.time()))
+    if notice is None:
+        return
+    contest_id, title, winner_count, winners = notice
+    lines = [f"🏆 <b>Итоги розыгрыша</b>", escape(title), ""]
+    lines.extend(
+        f"{row['place']}. Билет <code>#{row['ticket']}</code>" for row in winners
     )
-    _compact_winner_places(conn, contest_id)
+    if not winners:
+        lines.append("Нет билетов для розыгрыша.")
+    elif len(winners) < winner_count:
+        lines.extend(("", "Остальные места не разыграны."))
+    if not await asyncio.to_thread(module_enabled):
+        return
+    try:
+        await asyncio.wait_for(
+            bot.send_message(int(raw_admin), "\n".join(lines), parse_mode="HTML"),
+            timeout=30,
+        )
+    except Exception:
+        logger.exception(
+            "Could not send admin notice for raffle %s; will retry", contest_id
+        )
+        return
+    await asyncio.to_thread(_mark_notice_sent, contest_id)
 
 
-def set_ticket_statuses(contest_id, ticket_ids, status, *, all_tickets=False):
-    if status not in TICKET_STATUSES:
-        raise ValueError("Выберите статус билета.")
+def _pending_winner_notices():
+    with _db() as conn:
+        return conn.execute(
+            """SELECT n.contest_id, n.user_id, n.place, n.ticket, n.bot_done, n.email_done,
+                      c.title, num.label,w.prize
+               FROM raffle_winner_notices n
+               JOIN raffle_contests c ON c.id=n.contest_id
+               JOIN raffle_winners w ON w.ticket=n.ticket AND w.user_id=n.user_id
+                   AND w.contest_id=n.contest_id AND w.place=n.place
+               JOIN raffle_ticket_numbers num ON num.ticket_id=n.ticket
+               WHERE (n.bot_done=0 OR n.email_done=0) AND c.drawn_at IS NOT NULL AND n.retry_at<=?
+               ORDER BY n.retry_at, n.contest_id, n.place LIMIT 100""",
+            (int(time.time()),),
+        ).fetchall()
+
+
+def _lease_notice(row):
+    # Only one process may deliver this exact version of a pending notice.
+    now = int(time.time())
     with _db(write=True) as conn:
-        contest = conn.execute(
-            "SELECT id, drawn_at FROM raffle_contests WHERE id=?",
-            (contest_id,),
-        ).fetchone()
-        if not contest:
-            raise ValueError("Конкурс не найден.")
-        ids = _contest_ticket_ids(conn, contest_id, ticket_ids, all_tickets=all_tickets)
-        if not ids:
-            raise ValueError("Не выбрано ни одного билета.")
-        changed = 0
-        for ticket_id in ids:
-            ticket = conn.execute(
-                "SELECT number, user_id, status FROM raffle_tickets WHERE number=? AND contest_id=?",
-                (ticket_id, contest_id),
-            ).fetchone()
-            if not ticket:
-                continue
-            if status == "won":
-                previous = conn.execute(
-                    """SELECT ticket FROM raffle_winners
-                       WHERE contest_id=? AND user_id=?""",
-                    (contest_id, ticket["user_id"]),
-                ).fetchone()
-                if previous and previous["ticket"] != ticket_id:
-                    conn.execute(
-                        "UPDATE raffle_tickets SET status=? WHERE number=?",
-                        (
-                            "not_participating" if contest["drawn_at"] else "participating",
-                            previous["ticket"],
-                        ),
+        if not module_enabled(conn):
+            return False
+        return conn.execute(
+            """UPDATE raffle_winner_notices SET retry_at=?
+                WHERE ticket=? AND retry_at<=? AND bot_done=? AND email_done=?""",
+            (now + 180, row["ticket"], now, row["bot_done"], row["email_done"]),
+        ).rowcount
+
+
+def _release_notice(ticket):
+    with _db(write=True) as conn:
+        conn.execute(
+            "UPDATE raffle_winner_notices SET retry_at=? WHERE ticket=?",
+            (int(time.time()) if module_enabled(conn) else 0, ticket),
+        )
+
+
+def _mark_winner_notice(contest_id, ticket, *, bot_done=None, email_done=None):
+    with _db(write=True) as conn:
+        if bot_done is not None:
+            conn.execute(
+                "UPDATE raffle_winner_notices SET bot_done=? WHERE contest_id=? AND ticket=?",
+                (1 if bot_done else 0, contest_id, ticket),
+            )
+        if email_done is not None:
+            conn.execute(
+                "UPDATE raffle_winner_notices SET email_done=? WHERE contest_id=? AND ticket=?",
+                (1 if email_done else 0, contest_id, ticket),
+            )
+
+
+def _winner_notice_text(title, place, label):
+    return (
+        "🏆 <b>Ваш билет выиграл</b>\n\n"
+        f"Конкурс: {escape(title)}\n"
+        f"Место: {place}\n"
+        f"Билет: <code>#{label}</code>"
+    )
+
+
+async def send_winner_notices(controller):
+    if not await asyncio.to_thread(module_enabled):
+        return
+    bot = None
+    if controller.get_status().get("is_running"):
+        bot = controller.get_bot_instance()
+    rows = await asyncio.to_thread(_pending_winner_notices)
+    for row in rows:
+        if not await asyncio.to_thread(_lease_notice, row):
+            continue
+        try:
+            await _deliver_winner(bot, row)
+        except Exception:
+            logger.exception("Raffle delivery failed for ticket %s", row["ticket"])
+        finally:
+            await asyncio.to_thread(_release_notice, row["ticket"])
+
+
+async def _deliver_winner(bot, row):
+    from shop_bot.data_manager.db.users import is_email_only_user
+    from shop_bot.modules.email_sender import send_plain_email
+    from shop_bot.modules import telegram_reachability
+
+    user = await asyncio.to_thread(database.get_user, row["user_id"]) or {}
+    if not await asyncio.to_thread(module_enabled):
+        return
+    text = (
+        _winner_notice_text(row["title"], row["place"], row["label"])
+        + "\nПриз: "
+        + escape(row["prize"])
+    )
+    if not row["bot_done"]:
+        if is_email_only_user(row["user_id"]):
+            await asyncio.to_thread(
+                _mark_winner_notice, row["contest_id"], row["ticket"], bot_done=True
+            )
+        elif bot is None:
+            pass
+        else:
+            try:
+                await asyncio.wait_for(
+                    bot.send_message(int(row["user_id"]), text, parse_mode="HTML"),
+                    timeout=30,
+                )
+                await asyncio.to_thread(
+                    _mark_winner_notice, row["contest_id"], row["ticket"], bot_done=True
+                )
+            except Exception as exc:
+                if telegram_reachability.handle_send_exception(
+                    int(row["user_id"]), exc
+                ):
+                    await asyncio.to_thread(
+                        _mark_winner_notice,
+                        row["contest_id"],
+                        row["ticket"],
+                        bot_done=True,
                     )
-                _clear_ticket_win(conn, contest_id, ticket_id, ticket["user_id"])
-                place = conn.execute(
-                    "SELECT COALESCE(MAX(place), 0) FROM raffle_winners WHERE contest_id=?",
-                    (contest_id,),
-                ).fetchone()[0] + 1
-                conn.execute(
-                    "INSERT INTO raffle_winners VALUES (?, ?, ?, ?)",
-                    (contest_id, place, ticket_id, ticket["user_id"]),
+                else:
+                    logger.exception(
+                        "Could not send winner notice to %s for raffle %s",
+                        row["user_id"],
+                        row["contest_id"],
+                    )
+    email = str(user.get("auth_email") or "").strip()
+    if not row["email_done"]:
+        if not await asyncio.to_thread(module_enabled):
+            return
+        if not email:
+            await asyncio.to_thread(
+                _mark_winner_notice, row["contest_id"], row["ticket"], email_done=True
+            )
+        else:
+            plain = (
+                "Ваш билет выиграл\n\n"
+                f"Конкурс: {row['title']}\n"
+                f"Место: {row['place']}\n"
+                f"Билет: #{row['label']}\nПриз: {row['prize']}"
+            )
+            sent = await asyncio.to_thread(
+                send_plain_email,
+                email,
+                f"Выигрыш в конкурсе «{row['title']}»",
+                plain,
+            )
+            if sent:
+                await asyncio.to_thread(
+                    _mark_winner_notice,
+                    row["contest_id"],
+                    row["ticket"],
+                    email_done=True,
                 )
-                conn.execute(
-                    "UPDATE raffle_tickets SET status='won' WHERE number=?",
-                    (ticket_id,),
-                )
-            else:
-                if ticket["status"] == "won":
-                    _clear_ticket_win(conn, contest_id, ticket_id, ticket["user_id"])
-                conn.execute(
-                    "UPDATE raffle_tickets SET status=? WHERE number=?",
-                    (status, ticket_id),
-                )
-            changed += 1
-        return changed
 
 
-def delete_tickets(contest_id, ticket_ids, *, all_tickets=False):
-    with _db(write=True) as conn:
-        contest = conn.execute(
-            "SELECT id FROM raffle_contests WHERE id=?",
-            (contest_id,),
-        ).fetchone()
-        if not contest:
-            raise ValueError("Конкурс не найден.")
-        ids = _contest_ticket_ids(conn, contest_id, ticket_ids, all_tickets=all_tickets)
-        if not ids:
-            raise ValueError("Не выбрано ни одного билета.")
-        marks = ",".join("?" for _ in ids)
-        conn.execute(
-            f"DELETE FROM raffle_winners WHERE contest_id=? AND ticket IN ({marks})",
-            (contest_id, *ids),
-        )
-        conn.execute(
-            f"DELETE FROM raffle_ticket_numbers WHERE ticket_id IN ({marks})",
-            ids,
-        )
-        conn.execute(
-            f"DELETE FROM raffle_tickets WHERE contest_id=? AND number IN ({marks})",
-            (contest_id, *ids),
-        )
-        _compact_winner_places(conn, contest_id)
-        return len(ids)
+async def draw_worker(controller):
+    """Retry payment side effects and deliver publications. Never select winners."""
+    while True:
+        try:
+            await asyncio.to_thread(retry_pending)
+        except Exception:
+            logger.exception("Raffle payment retry failed")
+        try:
+            if await asyncio.to_thread(module_enabled):
+                await send_draw_notice(controller)
+                await send_winner_notices(controller)
+        except Exception:
+            logger.exception("Raffle notification worker failed")
+        await asyncio.sleep(15)

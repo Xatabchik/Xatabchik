@@ -1,7 +1,10 @@
-{% extends "base.html" %}
+{% extends "partials/report_layout.html" %}
+{% set section_title = "Продажи и аналитика" %}
+{% set endpoint_prefix = "analytics_" %}
 {% set groups = [
   ('Аналитика', [
-    ('overview', 'Обзор', 'layout-dashboard', 'поступления график выручка триал покупатели')
+    ('overview', 'Обзор', 'layout-dashboard', 'поступления график выручка триал покупатели'),
+    ('statistics', 'Статистика', 'chart-line', 'клиенты подписки прирост подарки доступность графики')
   ]),
   ('Статистики', [
     ('transactions', 'Транзакции', 'receipt', 'платежи журнал сверка счета выгрузка csv'),
@@ -9,63 +12,8 @@
     ('payment_methods', 'Способы оплаты', 'credit-card', 'платежи провайдеры'),
     ('referrals', 'Рефералы', 'affiliate', 'партнёры приглашения')
   ]),
-  ('Продвижение', [
-    ('broadcasts', 'Рассылки', 'mail', 'кампании аудитория'),
-    ('utm', 'UTM-метки', 'link', 'ссылки реклама источники'),
-    ('coupons', 'Промокоды', 'ticket', 'купоны скидки')
-  ]),
   ('Экономика', [
     ('economics', 'Серверы и экономика', 'server-2', 'расходы история цены удалённые'),
     ('forecast', 'Прогнозы', 'trending-up', 'план выручка')
   ])
 ] %}
-{% block title -%}
-  Продажи и аналитика
-  {%- for group, pages in groups -%}
-    {%- for key, label, icon, keywords in pages if active_tab == key %} — {{ label }}{% endfor -%}
-  {%- endfor -%}
-{%- endblock %}
-{% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/analytics.css') }}">
-<div id="analytics">
-  <header class="settings-header"><h1 class="page-title">Продажи и аналитика</h1></header>
-  <div class="settings-layout">
-    <aside class="settings-nav d-print-none">
-      <div class="settings-nav-head">Разделы</div>
-      <label class="settings-search">
-        <i class="ti ti-search" aria-hidden="true"></i>
-        <input type="search" class="form-control" id="analytics-search" aria-label="Поиск по разделам" placeholder="Найти раздел" autocomplete="off">
-      </label>
-      <nav aria-label="Продажи и аналитика">
-        {% for group, pages in groups %}
-          <div class="analytics-group">
-            <h3>{{ group }}</h3>
-            {% for key, label, icon, keywords in pages %}
-              <a href="{{ url_for('analytics_' ~ key ~ '_page') }}" data-terms="{{ group }} {{ label }} {{ keywords }}"
-                 {% if active_tab == key %}aria-current="page"{% endif %}>
-                <i class="ti ti-{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span>
-                <i class="ti ti-chevron-right" aria-hidden="true"></i>
-              </a>
-            {% endfor %}
-          </div>
-        {% endfor %}
-      </nav>
-      <div data-no-matches hidden role="status">Разделы не найдены</div>
-    </aside>
-    <select id="analytics-picker" class="form-select d-print-none" aria-label="Выбрать раздел">
-      {% for group, pages in groups %}
-        <optgroup label="{{ group }}">
-          {% for key, label, icon, keywords in pages %}
-            <option value="{{ url_for('analytics_' ~ key ~ '_page') }}" {% if active_tab == key %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </optgroup>
-      {% endfor %}
-    </select>
-    <section class="settings-workspace analytics-workspace">
-      {% block analytics_content %}{% endblock %}
-    </section>
-  </div>
-</div>
-<script defer src="{{ url_for('static', filename='js/analytics.js') }}"></script>
-{% endblock %}

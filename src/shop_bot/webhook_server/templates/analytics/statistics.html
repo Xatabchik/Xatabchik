@@ -1,17 +1,6 @@
-{% extends "base.html" %}
-
-{% block title %}Статистика{% endblock %}
-
-{% block content %}
-
-<div class="page-header d-print-none mb-4">
-  <div class="row align-items-center">
-    <div class="col">
-      <h1 class="page-title mb-1">Статистика</h1>
-      <div class="text-secondary">Общая информация и аналитика системы</div>
-    </div>
-  </div>
-</div>
+{% extends "analytics/_layout.html" %}
+{% block analytics_content %}
+<h2>Статистика</h2>
 
 <div class="stats-cards">
   <div class="stats-card">
@@ -34,9 +23,9 @@
     </div>
     <div class="stats-card-body">
       <div class="stats-row"><span>Всего:</span><span class="stats-val">{{ metrics.payments_total }}</span></div>
-      <div class="stats-row"><span>Общее:</span><span class="stats-val">{{ "%.2f"|format(metrics.payments_sum) }}</span></div>
+      <div class="stats-row"><span>Поступления:</span><span class="stats-val">{{ "%.2f"|format(metrics.payments_sum) }} ₽</span></div>
       <div class="stats-row"><span>За сегодня:</span><span class="stats-val">{{ metrics.payments_today }}</span></div>
-      <div class="stats-row"><span>Сумма:</span><span class="stats-val">{{ "%.2f"|format(metrics.payments_today_sum) }}</span></div>
+      <div class="stats-row"><span>Сумма за сегодня:</span><span class="stats-val">{{ "%.2f"|format(metrics.payments_today_sum) }} ₽</span></div>
     </div>
   </div>
 
@@ -108,7 +97,7 @@
   <div class="chart-card">
     <div class="chart-card-title">
       <i class="ti ti-currency-ruble me-2"></i>
-      ОПЛАТЫ ЗА НЕДЕЛЮ
+      ПОСТУПЛЕНИЯ ЗА 7 ДНЕЙ, ₽
     </div>
     <div class="chart-wrap"><canvas id="chartPayments"></canvas></div>
   </div>

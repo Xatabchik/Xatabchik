@@ -1,4 +1,4 @@
-{% extends 'analytics/_layout.html' %}
+{% extends 'promotion/_layout.html' %}
 {% block analytics_content %}
 {% set states = {'draft': ('Черновик','secondary'), 'active': ('Активна','success'), 'paused': ('Приостановлена','warning'), 'completed': ('Завершена','primary'), 'running': ('Выполняется','info'), 'review': ('Нужна проверка','warning')} %}
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
@@ -6,7 +6,7 @@
   <span class="badge text-bg-{{ states[c.state][1] }}">{{ states[c.state][0] }}</span>
 {% endmacro %}
 {% macro link(view, c, label, style='outline-secondary') %}
-  <a class="btn btn-sm btn-{{ style }}" href="{{ url_for('analytics_broadcasts_page', view=view, campaign_id=c.id) }}" aria-label="{{ label }}: {{ c.name }}">{{ label }}</a>
+  <a class="btn btn-sm btn-{{ style }}" href="{{ url_for('promotion_broadcasts_page', view=view, campaign_id=c.id) }}" aria-label="{{ label }}: {{ c.name }}">{{ label }}</a>
 {% endmacro %}
 {% macro schedule(c) %}
   {% if c.schedule_mode == 'once' %}Разовая{% else %}Каждые {{ c.interval_hours }} ч{% if c.no_repeat %} · без повторов{% endif %}{% endif %}
@@ -80,9 +80,9 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <h2 class="mb-0">Рассылки</h2>
   {% if view == 'list' %}
-    <a class="btn btn-primary" href="{{ url_for('analytics_broadcasts_page', view='new') }}">Создать рассылку</a>
+    <a class="btn btn-primary" href="{{ url_for('promotion_broadcasts_page', view='new') }}">Создать рассылку</a>
   {% else %}
-    <a href="{{ url_for('analytics_broadcasts_page') }}">Все рассылки</a>
+    <a href="{{ url_for('promotion_broadcasts_page') }}">Все рассылки</a>
   {% endif %}
 </div>
 
@@ -119,7 +119,7 @@
                 {{ link('edit', c, 'Изменить') }}
               {% endif %}
               {% if c.state == 'active' %}
-              <form method="post" action="{{ url_for('analytics_broadcasts_toggle', campaign_id=c.id) }}">
+              <form method="post" action="{{ url_for('promotion_broadcasts_toggle', campaign_id=c.id) }}">
                 {{ csrf() }}<button type="submit" name="action" value="pause" class="btn btn-sm btn-outline-secondary" aria-label="Приостановить: {{ c.name }}">Приостановить</button>
               </form>
               {% endif %}
@@ -138,7 +138,7 @@
 {% elif view in ['new','edit'] %}
   <h3 class="h5">{{ 'Изменить рассылку' if campaign else 'Новая рассылка' }}</h3>
   <p>Сохранение создаёт черновик{% if campaign and campaign.state == 'active' %} и отключает расписание{% endif %}. Запуск — только после проверки.</p>
-  <form method="post" action="{{ url_for('analytics_broadcasts_update', campaign_id=campaign.id) if campaign else url_for('analytics_broadcasts_create') }}">
+  <form method="post" action="{{ url_for('promotion_broadcasts_update', campaign_id=campaign.id) if campaign else url_for('promotion_broadcasts_create') }}">
     {{ csrf() }}
     <label class="form-label" for="campaign-name">Название и тема письма</label>
     <input id="campaign-name" class="form-control mb-3" name="name" required value="{{ campaign.name if campaign else '' }}">
@@ -161,7 +161,7 @@
     {{ targeting_fields('campaign', campaign) }}
     <div class="d-flex flex-wrap gap-2 mt-3">
       <button type="submit" class="btn btn-primary">Сохранить черновик и проверить</button>
-      <a href="{{ url_for('analytics_broadcasts_page') }}" class="btn btn-outline-secondary">Отмена</a>
+      <a href="{{ url_for('promotion_broadcasts_page') }}" class="btn btn-outline-secondary">Отмена</a>
     </div>
   </form>
 {% elif view == 'preview' %}
@@ -201,13 +201,13 @@
   {% endif %}
   <div class="d-flex flex-wrap gap-2 align-items-center">
     {% if preview.pending %}
-    <form method="post" action="{{ url_for('analytics_broadcasts_send_now', campaign_id=campaign.id) }}">
+    <form method="post" action="{{ url_for('promotion_broadcasts_send_now', campaign_id=campaign.id) }}">
       {{ csrf() }}<input type="hidden" name="preview" value="{{ preview.token }}">
       <button type="submit" class="btn btn-primary">Отправить сейчас · {{ preview.pending }}</button>
     </form>
     {% endif %}
     {% if campaign.schedule_mode != 'once' and campaign.state != 'active' %}
-    <form method="post" action="{{ url_for('analytics_broadcasts_toggle', campaign_id=campaign.id) }}">
+    <form method="post" action="{{ url_for('promotion_broadcasts_toggle', campaign_id=campaign.id) }}">
       {{ csrf() }}<input type="hidden" name="preview" value="{{ preview.token }}">
       <button type="submit" class="btn btn-outline-primary" name="action" value="enable">Включить расписание</button>
     </form>
@@ -244,8 +244,8 @@
     </table>
   </div>
   <nav aria-label="Страницы истории запусков" class="d-flex gap-2">
-    {% if page > 1 %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page-1) }}">Новее</a>{% endif %}
-    {% if has_next %}<a href="{{ url_for('analytics_broadcasts_page', view='history', campaign_id=campaign.id, page=page+1) }}">Старее</a>{% endif %}
+    {% if page > 1 %}<a href="{{ url_for('promotion_broadcasts_page', view='history', campaign_id=campaign.id, page=page-1) }}">Новее</a>{% endif %}
+    {% if has_next %}<a href="{{ url_for('promotion_broadcasts_page', view='history', campaign_id=campaign.id, page=page+1) }}">Старее</a>{% endif %}
   </nav>
   {% elif not legacy_runs %}
   <p>{{ 'Для прежних отправок нет разбивки по каналам и запускам.' if campaign.last_run_at or campaign.stats.total_sends else 'Запусков пока нет.' }}</p>
@@ -269,7 +269,7 @@
   {% if campaign.state != 'running' %}
     <details>
       <summary>Удалить рассылку</summary>
-      <form method="post" action="{{ url_for('analytics_broadcasts_delete', campaign_id=campaign.id) }}">
+      <form method="post" action="{{ url_for('promotion_broadcasts_delete', campaign_id=campaign.id) }}">
         {{ csrf() }}<p>Кампания и история отправок будут удалены без возможности восстановления.</p>
         <button type="submit" class="btn btn-outline-danger">Удалить вместе с историей</button>
       </form>

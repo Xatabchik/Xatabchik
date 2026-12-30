@@ -2371,7 +2371,7 @@ def create_dynamic_keyboard(
 
                     continue
 
-                if contests.ui_hidden() and contests.is_contest_callback(callback_data):
+                if contests.is_contest_callback(callback_data) and contests.ui_hidden():
                     continue
 
                 if callback_data == "howto_vless" or str(callback_data or "").startswith("howto_"):

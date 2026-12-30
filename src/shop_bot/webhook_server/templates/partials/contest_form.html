@@ -1,96 +1,101 @@
-<form method="post" action="{{ url_for('contests_save') }}" class="row g-3">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  {% if form_selected %}<input type="hidden" name="id" value="{{ form_selected.id }}">{% endif %}
-  <div class="col-12">
-    <label class="form-label" for="contest-title">Название</label>
-    <input id="contest-title" class="form-control" name="title" value="{{ form_entry.title }}" maxlength="{{ limits.title }}" required>
-  </div>
-  {% for field,label in [('description','Условия конкурса'), ('prizes','Призы'), ('help_text','Дополнение для экрана «Как получать билеты?»')] %}
-  <div class="col-12">
-    <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
-    <textarea id="contest-{{ field }}" class="form-control" name="{{ field }}" rows="3" maxlength="{{ limits[field] }}">{{ form_entry[field] }}</textarea>
-  </div>
-  {% endfor %}
-  {% for field,label in [('starts_at','Начало'), ('ends_at','Приём билетов до'), ('draw_at','Время розыгрыша')] %}
-  <div class="col-md-4">
-    <label class="form-label" for="contest-{{ field }}">{{ label }} · МСК</label>
-    <input id="contest-{{ field }}" class="form-control" type="datetime-local" name="{{ field }}"
-           value="{{ time_input(form_entry[field]) if form_selected else '' }}"{% if field != 'draw_at' %} required{% endif %}>
-  </div>
-  {% endfor %}
-  <div class="col-12 text-secondary">Если время розыгрыша не указано, бот выберет победителей сразу после окончания. Приём билетов заканчивается в указанную минуту.</div>
-  {% for field,label in [('gift_tickets','Покупка подарка'), ('invite_tickets','Оплата другом'), ('winner_count','Победители')] %}
-  <div class="col-6 col-md-4">
-    <label class="form-label" for="contest-{{ field }}">{{ label }}</label>
-    <input id="contest-{{ field }}" class="form-control" type="number" name="{{ field }}" value="{{ form_entry[field] }}"
-           min="{{ 1 if field == 'winner_count' else 0 }}" max="{{ 50 if field == 'winner_count' else 20 }}" required>
-  </div>
-  {% endfor %}
-  <input type="hidden" name="purchase_tickets" value="{{ form_entry.purchase_tickets }}">
-  <input type="hidden" name="ticket_rules_present" value="1">
-  <div class="col-12">
-    <div class="form-label mb-1">Билеты за покупку и продление</div>
-    {% if ticket_rules.legacy %}
-    <p class="text-secondary">Пока эти настройки не сохранены, билет начисляется только за оплату ровно на 30 дней. После сохранения действуют выбранные хосты и тарифы, а срок оплаты больше не ограничивается.</p>
-    {% endif %}
-    <p class="text-secondary">Пустое поле тарифа берёт настройку хоста. Пустое поле хоста берёт настройку «Все хосты и тарифы». 0 отключает начисление. Уже выданные билеты не пересчитываются.</p>
-    <div class="contest-ticket-rules">
-      <div class="contest-ticket-rule-row">
-        <label class="form-check mb-0">
-          <input class="form-check-input" type="checkbox" name="rule_all" value="1" id="contest-rule-all"{% if ticket_rules.rule_all %} checked{% endif %}>
-          <span class="form-check-label">Все хосты и тарифы</span>
-        </label>
-        <input class="form-control" type="number" name="rule_all_tickets" min="0" max="20"
-               value="{{ ticket_rules.rule_all_tickets }}" aria-label="Билеты за любой тариф">
-      </div>
-      <div>
-        <button class="btn btn-outline-secondary btn-sm" type="button" id="contest-select-all-rules">Выбрать все хосты и тарифы</button>
-      </div>
-      {% for host in ticket_rules.hosts %}
-      <div class="contest-ticket-rule-host">
-        <div class="contest-ticket-rule-row mb-2">
-          <div>
-            <div class="fw-semibold">{{ host.host_name }}</div>
-            <div class="text-secondary small">Если не указано, для всех тарифов хоста действует общее правило.</div>
-          </div>
-          <input type="hidden" name="rule_host_name" value="{{ host.host_name }}">
-          <input class="form-control" type="number" name="rule_host_tickets" min="0" max="20"
-                 value="{{ host.tickets }}" placeholder="как у всех" aria-label="Билеты за хост {{ host.host_name }}">
-        </div>
-        {% for plan in host.plans %}
-        <div class="contest-ticket-rule-row mb-1">
-          <div class="ps-3">{{ plan.plan_name }}</div>
-          <input type="hidden" name="rule_plan_id" value="{{ plan.plan_id }}">
-          <input class="form-control" type="number" name="rule_plan_tickets" min="0" max="20"
-                 value="{{ plan.tickets }}" placeholder="как у хоста" aria-label="Билеты за тариф {{ plan.plan_name }}">
-        </div>
-        {% else %}
-        <div class="text-secondary small ps-3">На этом хосте пока нет тарифов.</div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="text-secondary">Пакеты и тарифы пока не добавлены. Общее правило действует для любой покупки и продления.</div>
-      {% endfor %}
-    </div>
-  </div>
-  <div class="col-12 text-secondary">0 отключает начисление за подарок или приглашение. Начисления пригласившему и за подарки считаются отдельно.</div>
-  <script>
-    document.getElementById('contest-select-all-rules')?.addEventListener('click', function () {
-      var all = document.getElementById('contest-rule-all');
-      var tickets = document.querySelector('[name="rule_all_tickets"]');
-      if (all) all.checked = true;
-      if (tickets && tickets.value === '') tickets.value = '1';
-      document.querySelectorAll('[name="rule_host_tickets"], [name="rule_plan_tickets"]').forEach(function (input) {
-        input.value = '';
-      });
-    });
-  </script>
-  <div class="col-12">
-    <label class="form-check">
-      <input class="form-check-input" type="checkbox" name="enabled" value="1"{% if form_selected and form_selected.enabled %} checked{% endif %}>
-      <span class="form-check-label">Включить конкурс</span>
+{% macro description() %}
+  <label>Название
+    <input name="title" class="form-control" value="{{ entry.title }}" maxlength="{{ limits.title }}" required>
+  </label>
+  {% for field, label in [('description', 'Условия конкурса'), ('help_text', 'Подсказка «Как получать билеты?»')] %}
+    <label>{{ label }}
+      <textarea class="form-control" name="{{ field }}" maxlength="{{ limits[field] }}" rows="3">{{ entry[field] }}</textarea>
     </label>
-    <p class="text-secondary mb-0">Выключение ставит начисления и розыгрыш на паузу. Старые оплаты не обрабатываются, уведомления о билетах не отправляются.</p>
+  {% endfor %}
+{% endmacro %}
+{% macro schedule() %}
+  <div class="ct-fields">
+    {% for key, label in [('starts_at','Начало'), ('ends_at','Конец приёма'), ('draw_at','Эфир')] %}
+    <label>{{ label }} · МСК
+      <input type="datetime-local" name="{{ key }}" class="form-control" value="{{ display_time(entry[key], '%Y-%m-%dT%H:%M') if selected else '' }}"{% if key != 'draw_at' %} required{% endif %}>
+    </label>
+    {% endfor %}
   </div>
-  <div class="col-12"><button class="btn btn-primary" type="submit">Сохранить конкурс</button></div>
-</form>
+  <small>Если не указать время эфира, оно совпадёт с концом приёма. После закрытия приёма вы вносите выигравшие номера вручную.</small>
+{% endmacro %}
+{% if creating %}
+  <div class="ct-bar">
+    <h2>{{ 'Новый конкурс' if contests_enabled else 'Новый черновик' }}</h2>
+    <a href="{{ url_for('contests_page') }}">Назад</a>
+  </div>
+  <p class="ct-muted">Черновик виден только здесь. После сохранения проверьте призовые места и выберите, какие билеты участвуют.</p>
+  <form class="ct-stack" method="post" action="{{ url_for('contests_save', new=1) }}" data-editor>
+    {{ csrf() }}<input type="hidden" name="block" value="create">
+    {{ description() }}
+    {{ schedule() }}
+    {{ save_bar('Сохранить черновик') }}
+  </form>
+{% else %}
+  {% set readonly = locked or selected.drawn_at %}
+  {% if readonly %}
+    <p class="ct-muted">Условия зафиксированы и доступны только для просмотра.</p>
+  {% endif %}
+  {% for block, name, hint in [
+      ('description', 'Название и описание', selected.title),
+      ('schedule', 'Сроки и эфир', display_time(selected.starts_at) ~ ' — ' ~ display_time(selected.ends_at) ~ ' МСК'),
+      ('eligibility', 'Какие билеты участвуют', 'Источники: ' ~ selected.sources|length ~ ' · ' ~ ('Ограниченный список' if selected.hosts or selected.plans else 'Все пакеты и тарифы')),
+      ('prizes', 'Призовые места', 'Мест: ' ~ places|length ~ ' · Занято: ' ~ winners|length)
+  ] %}
+    <details id="{{ block }}" class="ct-block"{% if loop.first %} open{% endif %}>
+      {{ summary(name, hint) }}
+      <form method="post" action="{{ url_for('contests_save', **navigation) }}" data-editor>
+        {{ contest_fields() }}<input type="hidden" name="block" value="{{ block }}">
+        <fieldset class="ct-stack"{% if readonly %} disabled{% endif %}>
+          {% if block == 'description' %}
+            {{ description() }}
+          {% elif block == 'schedule' %}
+            {{ schedule() }}
+          {% elif block == 'eligibility' %}
+            <p>Условия применяются только к новым начислениям. Количество билетов задаётся в разделе <a href="{{ page_url(section='rules', id=selected.id, tab='settings') }}">«Начисления»</a>.</p>
+            <div class="ct-options">
+              {% for key, text in sources.items() %}
+              <label class="ct-check"><input type="checkbox" class="form-check-input" name="sources" value="{{ key }}"{% if key in selected.sources %} checked{% endif %}>{{ text }}</label>
+              {% endfor %}
+            </div>
+            <strong>Пакеты и тарифы</strong>
+            <small>Без отметок участвуют все. Отметьте пакет целиком или отдельные тарифы. Достаточно совпадения по пакету или тарифу.</small>
+            {% for host in rules.hosts %}
+              <div class="ct-group">
+                <label class="ct-check">
+                  <input type="checkbox" class="form-check-input" name="hosts" value="{{ host.host_name }}"{% if host.host_name in selected.hosts %} checked{% endif %}>
+                  <strong>{{ host.host_name }} · весь пакет</strong>
+                </label>
+                {% for plan in host.plans %}
+                <label class="ct-check ct-indent">
+                  <input type="checkbox" class="form-check-input" name="plans" value="{{ plan.plan_id }}"{% if plan.plan_id in selected.plans %} checked{% endif %}>
+                  {{ plan.plan_name }}
+                </label>
+                {% endfor %}
+              </div>
+            {% else %}<small>Пакеты и тарифы ещё не добавлены.</small>{% endfor %}
+          {% else %}
+            <label>Призы по порядку, начиная с первого места
+              <textarea class="form-control" name="prize_places" rows="{{ [places|length + 1, 4]|max }}" required>{{ selected.prize_places|join('\n') }}</textarea>
+            </label>
+            <small>Каждая строка — отдельное место, до 120 символов. Можно добавить до 50 мест. Призы на занятых местах менять нельзя.</small>
+            {% for place, prize, winner in places if winner %}
+              <span>{{ place }} место · {{ prize }} · билет №{{ winner.ticket }}</span>
+            {% endfor %}
+          {% endif %}
+          {% if not readonly %}{{ save_bar() }}{% endif %}
+        </fieldset>
+      </form>
+    </details>
+  {% endfor %}
+  {% if not selected.archived %}
+    <div class="ct-bar ct-danger-zone">
+      {% if selected.drawn_at or selected.cancelled %}
+        <small>В архиве сохраняются условия, билеты и история.</small>
+        {{ lifecycle('archive', 'В архив', ask='Перенести конкурс «' ~ selected.title ~ '» в архив?') }}
+      {% else %}
+        <small>Для временной остановки используйте паузу. Отмену нельзя обратить.</small>
+        {{ lifecycle('cancel', 'Отменить конкурс', 'danger', 'Отменить конкурс «' ~ selected.title ~ '»? Его билеты останутся в других конкурсах.') }}
+      {% endif %}
+    </div>
+  {% endif %}
+{% endif %}

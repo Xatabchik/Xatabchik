@@ -96,7 +96,7 @@ def test_admin_create_filter_toggle_and_delete(temp_db):
             session["logged_in"] = True
         page = client.get("/analytics/coupons")
         token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
-        assert client.post("/analytics/coupons/create", data={"code": "demo"}).status_code == 400
+        assert client.post("/promotion/coupons/create", data={"code": "demo"}).status_code == 400
         assert repo.create_promo_code("OTHER", discount_amount=10)
         result = client.post("/analytics/coupons/create", data={
             "csrf_token": token, "code": "demo", "discount_percent": "10",
@@ -105,18 +105,19 @@ def test_admin_create_filter_toggle_and_delete(temp_db):
             "applicable_plan_ids": plan_ids,
         })
         assert result.status_code == 302
+        assert result.location == "/promotion/coupons"
         promo = repo.get_promo_code("DEMO")
         assert promo["valid_from"] == "2038-01-02T22:00:00"
         assert promo["segment_value"] == 100
         with sqlite3.connect(temp_db.DB_FILE) as conn:
             conn.execute("INSERT INTO promo_code_usages(code, user_id) VALUES ('DEMO', 101)")
-        page = client.get("/analytics/coupons", query_string={"q": "зим", "status": "scheduled"})
+        page = client.get(result.location, query_string={"q": "зим", "status": "scheduled"})
         assert "2038-01-03 01:00" in page.text
         assert "Нет данных" in page.text and "Без подтверждения: 1 из 1" in page.text
         assert "тарифы: " + ", ".join(plan_ids) in page.text
         assert page.text.index('data-code="DEMO"') < page.text.index("Создать промокод")
         assert 'data-code="OTHER"' not in page.text
-        assert client.post("/analytics/coupons/DEMO/toggle", data={"csrf_token": token, "is_active": "0"}).status_code == 302
+        assert client.post("/promotion/coupons/DEMO/toggle", data={"csrf_token": token, "is_active": "0"}).status_code == 302
         assert 'data-code="DEMO"' not in client.get("/analytics/coupons?status=scheduled").text
         assert 'data-code="DEMO"' in client.get("/analytics/coupons?status=disabled").text
         assert client.post("/analytics/coupons/DEMO/delete", data={"csrf_token": token}).status_code == 302
