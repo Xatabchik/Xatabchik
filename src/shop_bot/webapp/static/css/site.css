@@ -2620,6 +2620,21 @@ body.website-cabinet .site-contest-row:not(:last-child) {
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+body.website-cabinet .site-contest-entries {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    color: #10b981;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+body.website-cabinet .site-contest-entries .material-symbols-rounded {
+    font-size: 20px;
+}
+
 body.website-cabinet .site-contest-row > span:nth-child(2) {
     display: grid;
     gap: 3px;
@@ -2807,19 +2822,24 @@ body.website-cabinet .site-contest-ticket.is-winner {
 }
 
 body.website-cabinet .site-contest-pager {
-    display: flex;
+    display: grid;
+    grid-template-columns: 44px minmax(64px, max-content) 44px;
+    justify-content: center;
     align-items: center;
-    justify-content: flex-start;
-    gap: 14px;
-    margin-top: 12px;
+    gap: 10px;
+    width: 100%;
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 body.website-cabinet .site-contest-pager button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 14px;
     background: rgba(255, 255, 255, 0.08);
@@ -2830,9 +2850,9 @@ body.website-cabinet .site-contest-pager .material-symbols-rounded {
     font-size: 28px;
 }
 
-body.website-cabinet .site-contest-pager span:not(.material-symbols-rounded) {
-    min-width: 64px;
+body.website-cabinet .site-contest-pager > span {
     text-align: center;
+    font-variant-numeric: tabular-nums;
     color: #e5e7eb;
     font-size: 15px;
     font-weight: 600;

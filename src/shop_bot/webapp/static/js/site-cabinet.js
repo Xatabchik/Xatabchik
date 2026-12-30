@@ -280,7 +280,7 @@
     const contestRule = 'Билет выигрывает только один раз. Разные билеты одного человека могут получить несколько призов в одном конкурсе.';
     const contestTitles = {
         contest: 'Конкурсы', list: 'Все конкурсы', archive: 'Завершённые',
-        tickets: 'Мои билеты', active: 'Мои билеты', won: 'Мои билеты',
+        entries: 'Билеты конкурса', tickets: 'Мои билеты', active: 'Мои билеты', won: 'Мои билеты',
         ticket: 'Мой билет', wins: 'Мои выигрыши', claim: 'Получение приза',
     };
 
@@ -427,7 +427,14 @@
         }
         contestLine(summary, 'Розыгрыш: ' + contest.draw_at);
         if (contest.prizes) contestLine(summary, 'Призы: ' + contest.prizes);
-        contestLine(summary, 'Ваши билеты: ' + String(contest.ticket_count || 0));
+        if (contest.ticket_count) {
+            const entries = contestButton(`Ваши билеты: ${contest.ticket_count}`,
+                () => openContest('entries', { contest_id: contest.id }), 'site-contest-entries');
+            entries.append(contestIcon('chevron_right'));
+            summary.append(entries);
+        } else {
+            contestLine(summary, 'В этом конкурсе у вас пока нет билетов.');
+        }
         return summary;
     }
 
@@ -508,8 +515,9 @@
 
     function contestPager(card, { page, pages }, noun = 'билеты') {
         if (pages <= 1) return;
-        const pager = document.createElement('div');
+        const pager = document.createElement('nav');
         pager.className = 'site-contest-pager';
+        pager.setAttribute('aria-label', 'Страницы: ' + noun);
         const route = contestRoute();
         const move = (offset) => openContest(route.view || 'contest', { ...route, page: page + offset }, true);
         const prev = contestButton('', () => move(-1));
@@ -530,7 +538,7 @@
         const links = contestCard();
         const options = [
             ['list', 'Выбрать другой розыгрыш', 'confirmation_number'],
-            ['tickets', 'Все мои номера без повторов', 'key'],
+            ['tickets', 'Все мои билеты', 'key'],
             ['wins', 'Призы и статус выдачи', 'cup'],
             ['archive', 'История участия', 'calendar_today'],
         ];
@@ -594,17 +602,22 @@
         body.append(card, links, contestButton('Мои билеты', () => openContest('tickets')));
     }
 
-    function renderContestTickets(body, data) {
+    function renderContestOverview(body, data) {
         const tabs = document.createElement('div');
         tabs.className = 'site-contest-tabs';
-        if (data.contest) {
-            tabs.append(
-                contestTabButton('contest', 'Конкурс'),
-                contestTabButton('conditions', 'Условия'),
-                contestTabButton('help', 'Как получить билеты'),
-            );
-            body.append(tabs, renderContestPanel(data.contest));
-        } else {
+        tabs.append(
+            contestTabButton('contest', 'Конкурс'),
+            contestTabButton('conditions', 'Условия'),
+            contestTabButton('help', 'Как получить билеты'),
+        );
+        body.append(tabs, renderContestPanel(data.contest));
+        if (data.contest.status === 'drawn') body.append(renderContestWins(data, true));
+    }
+
+    function renderContestTickets(body, data) {
+        if (!data.contest) {
+            const tabs = document.createElement('div');
+            tabs.className = 'site-contest-tabs';
             tabs.append(
                 contestTabButton('tickets', 'Все'),
                 contestTabButton('active', 'Участвуют'),
@@ -612,21 +625,18 @@
             );
             body.append(tabs);
         }
-        const tickets = contestCard('Мои билеты');
+        const tickets = contestCard(data.contest?.title);
         if (!data.tickets.length) {
-            const closed = ['drawn', 'waiting'].includes(data.contest?.status);
-            contestLine(tickets, closed ? 'В этом конкурсе у вас нет билетов.' : 'Билетов пока нет.');
-            if (data.contest && !closed && !contestRoute().tab) contestLine(tickets, data.contest.description);
+            contestLine(tickets, data.contest ? 'В этом конкурсе у вас нет билетов.' : 'Билетов пока нет.');
         } else {
             const row = document.createElement('div');
             row.className = 'site-contest-tickets';
             data.tickets.forEach((item) => row.append(contestTicket(item, true, data.contest?.id)));
             tickets.append(row);
         }
-        contestPager(tickets, data);
         if (!data.contest) contestLine(tickets, 'Один номер может участвовать в нескольких конкурсах.');
+        contestPager(tickets, data);
         body.append(tickets);
-        if (data.contest?.status === 'drawn') body.append(renderContestWins(data, true));
     }
 
     function renderContest(body, view, data) {
@@ -652,6 +662,7 @@
         }
         if (view === 'list' || view === 'archive') body.append(renderContestCatalog(data, view === 'archive'));
         else if (view === 'wins') body.append(renderContestWins(data));
+        else if (view === 'contest') renderContestOverview(body, data);
         else renderContestTickets(body, data);
         body.append(contestLinks(view));
     }
@@ -684,7 +695,8 @@
         const route = onPage ? contestRoute() : {};
         const view = !onPage ? 'visibility' :
             Object.hasOwn(contestTitles, route.view) ? route.view : 'contest';
-        const query = new URLSearchParams({ view: view === 'claim' ? 'ticket' : view === 'won' ? 'wins' : view });
+        const apiView = { claim: 'ticket', won: 'wins', entries: 'contest' };
+        const query = new URLSearchParams({ view: apiView[view] || view });
         for (const key of ['contest_id', 'ticket_id', 'page']) {
             if (route[key]) query.set(key, route[key]);
         }
