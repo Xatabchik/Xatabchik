@@ -6221,7 +6221,12 @@ def create_webhook_app(bot_controller_instance):
 
             # refund.*, payout.*, deal.* и т.п. содержат в object.id не id платежа:
             # запрос /v3/payments/{id} по ним всегда даёт 404.
-            if event and not event.startswith('payment.'):
+            if event == 'refund.succeeded':
+                from shop_bot.data_manager.database import is_valid_yookassa_payment_id
+                provider_payment_id = obj.get('payment_id') if isinstance(obj, dict) else None
+                if not is_valid_yookassa_payment_id(provider_payment_id):
+                    return 'OK', 200
+            elif event and not event.startswith('payment.'):
                 logger.info(f"YooKassa webhook: event={event} object_id={provider_payment_id} (ignored)")
                 return 'OK', 200
 
@@ -6262,6 +6267,21 @@ def create_webhook_app(bot_controller_instance):
                 return 'Error', 502
 
             status = (data.get('status') or '').strip().lower()
+            if event == 'refund.succeeded':
+                # This branch never completes or cancels a payment. Verify a
+                # full reversal against the provider's original payment.
+                original = data.get('amount') or {}
+                returned = data.get('refunded_amount') or {}
+                if (status == 'succeeded' and data.get('id') == provider_payment_id
+                        and isinstance(original, dict) and isinstance(returned, dict)
+                        and original.get('currency') == returned.get('currency') == 'RUB'
+                        and isinstance(data.get('metadata'), dict)):
+                    expected = _parse_decimal_amount(original.get('value'), log_prefix='YooKassa payment')
+                    refunded = _parse_decimal_amount(returned.get('value'), log_prefix='YooKassa refund')
+                    if expected and expected.is_finite() and expected > 0 and refunded == expected:
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(data['metadata'].get('payment_id'), 'yookassa_payment_id', provider_payment_id)
+                return 'OK', 200
             if status != 'succeeded':
                 if status == 'canceled':
                     meta = data.get('metadata') or {}
@@ -6531,7 +6551,8 @@ def create_webhook_app(bot_controller_instance):
                     rec = rw_repo.get_pending_record(payment_id)
                 except Exception as e:
                     logger.error(f"Platega webhook: failed to read record for cancel {payment_id}: {e}", exc_info=True)
-                if not rec or (rec.get("status") or "").lower() == "paid":
+                paid = rec and (rec.get("status") or "").lower() == "paid"
+                if not rec or (paid and status_raw != "CHARGEBACKED"):
                     return 'OK', 200
                 if not _pending_method_allowed(rec.get("metadata"), "Platega", "Platega Crypto"):
                     return 'OK', 200
@@ -6550,6 +6571,12 @@ def create_webhook_app(bot_controller_instance):
                         payment_id,
                         remote.get("status"),
                     )
+                    return 'OK', 200
+                if paid:
+                    if (str(remote.get("status")).strip().upper() == "CHARGEBACKED"
+                            and str(remote.get("id") or txid) == txid):
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(payment_id, "platega_transaction_id", txid)
                     return 'OK', 200
                 mark_pending_canceled(payment_id, provider_transaction_id=txid)
                 return 'OK', 200
@@ -6644,7 +6671,8 @@ def create_webhook_app(bot_controller_instance):
                     rec = rw_repo.get_pending_record(cancel_pid)
                 except Exception as e:
                     logger.error(f"RollyPay webhook: failed to read record for cancel {cancel_pid}: {e}", exc_info=True)
-                if not rec or (rec.get("status") or "").lower() == "paid":
+                paid = rec and (rec.get("status") or "").lower() == "paid"
+                if not rec or (paid and event_type in ('payment.canceled', 'payment.expired')):
                     return 'OK', 200
                 if not _pending_method_allowed(rec.get("metadata"), "RollyPay"):
                     return 'OK', 200
@@ -6664,6 +6692,12 @@ def create_webhook_app(bot_controller_instance):
                         cancel_pid,
                         remote.get('order_id'),
                     )
+                    return 'OK', 200
+                if paid:
+                    if (remote_status in {'chargeback', 'refunded'}
+                            and str(remote.get('id') or provider_payment_id) == provider_payment_id):
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(cancel_pid, 'rollypay_payment_id', provider_payment_id)
                     return 'OK', 200
                 cancel_pending_transaction(cancel_pid)
                 logger.error(
