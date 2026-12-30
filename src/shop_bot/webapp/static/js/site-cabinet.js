@@ -285,7 +285,11 @@
     };
 
     function contestRoute() {
-        return Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1]));
+        const route = Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1]));
+        // During a rolling update the old API omitted the ID, leaving this
+        // literal in history. Request the default contest and pin its real ID.
+        if (route.contest_id === 'undefined') delete route.contest_id;
+        return route;
     }
 
     function openContest(view, params = {}, replace = false) {
@@ -716,6 +720,10 @@
             if (data.hidden) {
                 body.replaceChildren();
                 go('');
+                return;
+            }
+            if (data.contest && !data.contest.id) {
+                status.textContent = 'Конкурсы обновляются. Нажмите «Обновить» чуть позже.';
                 return;
             }
             // Pin the selected contest across refreshes and navigation, even if the default changes.
