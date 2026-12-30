@@ -19,7 +19,7 @@ from shop_bot.data_manager import key_write_guard
 from shop_bot.data_manager import reconciler
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.bot_controller import BotController
-from shop_bot.contests import draw_worker
+from shop_bot import contests
 from shop_bot.npd_worker import run_npd_worker
 
 def main():
@@ -109,6 +109,11 @@ def main():
 
     logger.info("Инициализация базы данных...")
     rw_repo.initialize_db()
+    try:
+        contests.initialize()
+    except Exception:
+        # A failed transactional upgrade can be retried independently of sales.
+        logger.exception("Не удалось подготовить конкурсы. Проверьте базу перед розыгрышем.")
     logger.info("Инициализация базы данных завершена.")
     os.environ.setdefault("SHOPBOT_SERVICE_NAME", "bot")
     key_write_guard.check_wal_mode()
@@ -245,7 +250,7 @@ def main():
         if main_bot_loop and main_bot_loop.is_running():
             asyncio.run_coroutine_threadsafe(periodic_subscription_check(bot_controller), main_bot_loop)
             asyncio.run_coroutine_threadsafe(reconciler.run_ops_loop(bot_controller), main_bot_loop)
-            asyncio.run_coroutine_threadsafe(draw_worker(bot_controller), main_bot_loop)
+            asyncio.run_coroutine_threadsafe(contests.draw_worker(bot_controller), main_bot_loop)
         else:
             logger.warning("Не удалось запустить планировщик: цикл событий основного бота недоступен.")
 

@@ -1,0 +1,107 @@
+{% set global_list = section == 'all' %}
+{% set prefix = 'all' if global_list else 'tickets' %}
+{% set editable = contests_enabled and (global_list or not (locked or selected.drawn_at)) %}
+{% set table = ticket_table %}
+{% set query = prefix ~ '_q' %}
+{% set state = prefix ~ '_status' %}
+{% set page = prefix ~ '_page' %}
+{% set reset = page_url(**{query: none, state: none, page: none}) %}
+<div class="ct-bar">
+  {% if global_list %}<h2>Все билеты · {{ table.total }}</h2>
+  {% else %}<h3>Билеты · {{ table.total }}</h3>{{ export() }}{% endif %}
+</div>
+<p class="ct-muted">
+  {% if global_list %}Один билет может участвовать в нескольких конкурсах. Удаление действует сразу во всех.
+  {% else %}Фильтры меняют только список на экране. В Excel попадут все участвующие номера этого конкурса.{% endif %}
+</p>
+<form method="get" class="ct-filter" action="{{ url_for('contests_page') }}">
+  {{ keep([query, state, page] if global_list else [query, state, page, 'id', 'tab']) }}
+  {% if not global_list %}
+    <input type="hidden" name="id" value="{{ selected.id }}"><input type="hidden" name="tab" value="tickets">
+  {% endif %}
+  <input class="form-control" type="search" maxlength="160" name="{{ query }}" value="{{ table.query }}" placeholder="Номер, владелец или оплата" aria-label="Найти билет">
+  <select class="form-select" name="{{ state }}" aria-label="Статус билета">
+    <option value="">Все статусы</option>
+    {% for key, label in ticket_statuses.items() if key != 'deleted' %}
+    <option value="{{ key }}"{% if table.status == key %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit" class="btn btn-outline-primary">Найти</button>
+  {% if table.query or table.status %}<a href="{{ reset }}">Сбросить</a>{% endif %}
+</form>
+{% if table.tickets and editable and global_list %}
+  <form id="ct-bulk" method="post" class="ct-bar" action="{{ url_for('contests_tickets', **navigation) }}" data-delete>
+    {{ csrf() }}<input type="hidden" name="action" value="delete">
+    <label class="ct-check"><input class="form-check-input" type="checkbox" id="ct-select-all">Выбрать все на странице</label>
+    <div class="ct-row" hidden id="ct-selected">
+      <span aria-live="polite">Выбрано: <b>0</b></span>
+      <button type="submit" class="btn btn-outline-danger">Удалить выбранные</button>
+    </div>
+  </form>
+{% endif %}
+<div class="ct-tickets">
+  {% for ticket in table.tickets %}
+  <article class="ct-ticket">
+    <div class="ct-ticket-row">
+      <div class="ct-row">
+        {% if editable and global_list %}
+          <input class="form-check-input" type="checkbox" aria-label="Выбрать билет №{{ ticket.label }}" name="ticket_ids" form="ct-bulk" value="{{ ticket.id }}"
+                 data-label="{{ ticket.label }}" data-links="{{ ticket.contests|tojson|forceescape }}">
+        {% endif %}
+        <strong class="ct-number">№{{ ticket.label }}</strong>
+      </div>
+      {{ owner(ticket) }}
+      <span>{{ ticket.reason }}<small>{{ display_time(ticket.awarded_at) }} МСК</small></span>
+      {{ status(ticket.status, ticket.status_text) }}
+    </div>
+    <details class="ct-links">
+      <summary>{% if global_list %}Конкурсы: {{ ticket.contests|length }}{% else %}Подробнее{% endif %} · оплата {{ ticket.payment_id }}</summary>
+      <div class="ct-stack">
+        {% for link in ticket.contests %}
+          <div class="ct-bar">
+            <a href="{{ url_for('contests_page', id=link.id, tab='tickets', tickets_q='#' ~ ticket.label) }}">{{ link.title }} · #{{ link.id }}</a>
+            <span>{{ link.status_text }}</span>
+          </div>
+        {% endfor %}
+        {% if ticket.win %}
+          <div>
+            <a href="{{ url_for('contests_page', id=ticket.win.contest_id, tab='results') }}">{{ ticket.win.title }}</a>
+            · {{ ticket.win.place }} место · {{ ticket.win.prize }}
+            {% if ticket.win.issued_at %} · Выдан {{ display_time(ticket.win.issued_at) }} МСК{% endif %}
+          </div>
+        {% endif %}
+        <div class="ct-row">
+          <a href="{{ page_url(section='history', history_q='#' ~ ticket.label, history_page=none) }}">История номера</a>
+          {% if global_list and editable and ticket.status != 'refunded' %}
+            <form method="post" action="{{ url_for('contests_refund', **navigation) }}"
+                  data-ask="Подтвердите, что деньги по оплате {{ ticket.payment_id }} уже возвращены. Это действие не переводит деньги. До розыгрыша оно аннулирует все билеты покупателя и пригласившего по этой оплате. Проведённые розыгрыши требуют отдельной проверки.">
+              {{ csrf() }}<input type="hidden" name="payment_id" value="{{ ticket.payment_id }}">
+              <button type="submit" class="btn btn-outline-secondary">Учесть подтверждённый возврат</button>
+            </form>
+          {% endif %}
+          {% if global_list and editable %}
+            <form method="post" action="{{ url_for('contests_tickets', **navigation) }}" data-delete>
+              {{ csrf() }}<input type="hidden" name="action" value="delete">
+              <input type="hidden" name="ticket_ids" value="{{ ticket.id }}" data-label="{{ ticket.label }}" data-links="{{ ticket.contests|tojson|forceescape }}">
+              <button type="submit" class="btn btn-outline-danger">Удалить билет</button>
+            </form>
+          {% elif not global_list and editable and ticket.status == 'participating' %}
+            <form method="post" action="{{ url_for('contests_tickets', **navigation) }}" data-ask="Исключить билет №{{ ticket.label }} только из конкурса «{{ selected.title }}»? Участие в остальных конкурсах сохранится.">
+              {{ contest_fields() }}
+              <input type="hidden" name="action" value="exclude"><input type="hidden" name="ticket_ids" value="{{ ticket.id }}">
+              <button type="submit" class="btn btn-outline-danger">Исключить из конкурса</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </details>
+  </article>
+  {% else %}
+    <div class="ct-empty">
+      <i class="ti ti-ticket" aria-hidden="true"></i>
+      {% if table.query or table.status %}<strong>Билетов по этому фильтру нет</strong><a href="{{ reset }}">Сбросить фильтры</a>
+      {% else %}<strong>Билетов пока нет</strong><span>Здесь появятся номера после подходящих оплат.</span>{% endif %}
+    </div>
+  {% endfor %}
+</div>
+{{ pager(table, page, 'Билеты') }}

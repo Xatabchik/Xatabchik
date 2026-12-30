@@ -693,6 +693,15 @@ def _complete_pending(payment_id: str) -> bool:
         return False
 
 
+def _snapshot_contest_payment(conn, payment_id, metadata):
+    # The payment lock and timestamp must survive even a broken contest module.
+    try:
+        from shop_bot.contest_payments import snapshot_payment
+        snapshot_payment(conn, payment_id, metadata)
+    except Exception:
+        logging.exception("Contest snapshot failed for %s", payment_id)
+
+
 def find_and_complete_pending_transaction(payment_id: str) -> dict | None:
     """Atomically mark pending transaction as paid and return its metadata.
 
@@ -731,13 +740,9 @@ def find_and_complete_pending_transaction(payment_id: str) -> dict | None:
                     pass
                 return None
 
+            meta = _tx_meta_dict(row[0])
+            _snapshot_contest_payment(conn, pid, meta)
             conn.commit()
-
-            raw = row[0] if isinstance(row, (tuple, list)) else row["metadata"]
-            try:
-                meta = json.loads(raw or "{}")
-            except Exception:
-                meta = {}
             meta.setdefault("payment_id", pid)
             return meta
 
@@ -780,7 +785,7 @@ def get_latest_pending_for_user(user_id: int) -> dict | None:
         return None
 
 
-def claim_processed_payment(payment_id: str) -> bool:
+def claim_processed_payment(payment_id: str, *, metadata: dict | None = None) -> bool:
     """Idempotency guard: returns True only once per payment_id."""
     pid = (payment_id or "").strip()
     if not pid:
@@ -790,11 +795,18 @@ def claim_processed_payment(payment_id: str) -> bool:
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_processed_payments_table(cursor)
+            if metadata is not None:
+                # Direct balance purchases have no pending invoice. Take the
+                # same snapshot before any panel/API work in fulfillment.
+                cursor.execute("BEGIN IMMEDIATE")
             cursor.execute(
                 "INSERT OR IGNORE INTO processed_payments (payment_id, processed_at) VALUES (?, CURRENT_TIMESTAMP)",
                 (pid,),
             )
-            return cursor.rowcount == 1
+            claimed = cursor.rowcount == 1
+            if claimed and metadata is not None:
+                _snapshot_contest_payment(conn, pid, metadata)
+            return claimed
 
     try:
         return bool(_retry_sqlite(_work))
@@ -917,6 +929,13 @@ def refund_payment_once(
         pid,
         user_id,
     )
+    # A refund claim alone is not confirmation: credit may fail and release
+    # it. Never undo a successful credit if contest reconciliation fails.
+    try:
+        from shop_bot.contest_payments import record_refund
+        record_refund(pid)
+    except Exception:
+        logging.exception("Contest refund needs reconciliation for %s", pid)
     return True
 
 
@@ -1210,6 +1229,7 @@ def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dic
                     pass
                 return None
 
+            _snapshot_contest_payment(conn, pid, meta)
             conn.commit()
             meta.setdefault('payment_id', pid)
             return meta
