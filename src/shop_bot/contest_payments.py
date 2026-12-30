@@ -24,7 +24,7 @@ def _ensure_jobs(conn):
         state TEXT NOT NULL, buyer_id INTEGER, action TEXT, amount REAL,
         subscription_days INTEGER, host_name TEXT, plan_id INTEGER, actor TEXT,
         attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT
+        last_error TEXT, admission TEXT
     )""")
     conn.execute("""CREATE INDEX IF NOT EXISTS raffle_jobs_due
                     ON raffle_payment_jobs(state,retry_at)""")
@@ -43,11 +43,42 @@ def _snapshot(conn, payment_id):
     from shop_bot import contests
 
     _ensure_jobs(conn)
-    conn.execute(
+    paid_at = int(time.time())
+    enabled = contests.module_enabled(conn)
+    inserted = conn.execute(
         """INSERT INTO raffle_payment_jobs(payment_id,paid_at,enabled,state)
            VALUES (?,?,?,'awaiting') ON CONFLICT(payment_id) DO NOTHING""",
-        (payment_id, int(time.time()), contests.module_enabled(conn)),
-    )
+        (payment_id, paid_at, enabled),
+    ).rowcount
+    if inserted and enabled:
+        # A technical retry must not attach an earlier order to a newly
+        # created contest, or silently pick up a new package price in tickets.
+        rows = []
+        if _exists(conn, "raffle_policy"):
+            rows = conn.execute(
+                """SELECT id, sources, hosts, plans FROM raffle_contests
+                   WHERE enabled=1 AND drawn_at IS NULL AND cancelled=0 AND archived=0
+                     AND starts_at<=? AND ends_at>?""",
+                (paid_at, paid_at),
+            ).fetchall()
+        admission = {
+            "contests": {cid: [json.loads(s), json.loads(h), json.loads(p)] for cid, s, h, p in rows},
+            "policy": contests._policy(conn) if rows else None,
+        }
+        conn.execute(
+            "UPDATE raffle_payment_jobs SET admission=? WHERE payment_id=?",
+            (json.dumps(admission), payment_id),
+        )
+
+
+def saved_admission(conn, payment_id):
+    if not _exists(conn, "raffle_payment_jobs"):
+        return None
+    job = conn.execute(
+        "SELECT admission FROM raffle_payment_jobs WHERE payment_id=? AND state='pending'",
+        (payment_id,),
+    ).fetchone()
+    return json.loads(job[0]) if job and job[0] else None
 
 
 def snapshot_payment(conn, payment_id, metadata):
@@ -234,9 +265,10 @@ def _process(payment_id):
         retry_at = now + min(3600, 15 * (2 ** min(job["attempts"], 8)))
     with _db() as conn:
         conn.execute(
-            """UPDATE raffle_payment_jobs SET state=?,retry_at=?,last_error=?
+            """UPDATE raffle_payment_jobs SET state=?,retry_at=?,last_error=?,
+                    admission=CASE WHEN ?='pending' THEN admission END
                WHERE payment_id=? AND state=? AND attempts=?""",
-            (state, retry_at, error, payment_id, job["state"], job["attempts"] + 1),
+            (state, retry_at, error, state, payment_id, job["state"], job["attempts"] + 1),
         )
 
 

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from shop_bot import contests as c, contest_schema
+from shop_bot import contest_payments
 
 
 def create(title, **kw):
@@ -18,6 +19,33 @@ def create(title, **kw):
         True,
         now=95,
     )
+
+
+def test_payment_keeps_original_eligibility_and_rates(temp_db, monkeypatch):
+    monkeypatch.setattr(c.time, "time", lambda: 110)
+    c.initialize()
+
+    def capture(pid):
+        with sqlite3.connect(temp_db.DB_FILE) as db:
+            contest_payments.snapshot_payment(db, pid, {"price": 100, "action": "new"})
+
+    capture("before")
+    first = create("first")
+    capture("paid")
+    c.save_rules([{"scope": "all", "tickets": 5}], 2, 2)
+    c.save(first, {"sources": ["gift"]}, True)
+    second = create("later")
+    for pid in ["before", "paid", "new"]:
+        asyncio.run(contest_payments.award_after_payment(pid, 7, "new", 100))
+    assert c.export_tickets(first) == [1]
+    assert c.export_tickets(second) == [2, 3, 4, 5, 6]
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        db.execute(
+            "UPDATE raffle_payment_jobs SET state='refund' WHERE payment_id='paid'"
+        )
+    assert not c.export_tickets(first)
+    with pytest.raises(ValueError):
+        c.record_winner(first, 1, 1, now=220)
 
 
 def test_atomic_legacy_migration_keeps_duplicate_labels_and_delivery_state(temp_db):

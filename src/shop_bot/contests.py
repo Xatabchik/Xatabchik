@@ -13,6 +13,7 @@ from shop_bot.data_manager import database
 from shop_bot.contest_schema import migrate
 from shop_bot.contest_payments import (
     retry_pending,
+    saved_admission,
     is_first_subscription,
     is_refunded,
 )
@@ -563,7 +564,9 @@ def parse_ticket_rules_form(form):
 
 
 def _policy(conn):
-    policy = dict(conn.execute("SELECT * FROM raffle_policy WHERE id=1").fetchone())
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    policy = dict(cursor.execute("SELECT * FROM raffle_policy WHERE id=1").fetchone())
     policy["rules"] = json.loads(policy["rules"])
     return policy
 
@@ -746,21 +749,23 @@ def award(
                 (payment_id,),
             ).fetchone():
                 return None
+        snapshot = saved_admission(conn, payment_id)
         matches = []
         if running:
-            matches = [
-                c
-                for c in map(
-                    _decode_contest,
-                    conn.execute(
-                        """SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL
+            for row in conn.execute(
+                """SELECT * FROM raffle_contests WHERE enabled=1 AND drawn_at IS NULL
                    AND starts_at<=? AND ends_at>? AND cancelled=0 AND archived=0 ORDER BY id""",
-                        (now, now),
-                    ),
-                )
-                if _eligible(c, host, plan)
-            ]
-        policy = _policy(conn)
+                (now, now),
+            ):
+                c = _decode_contest(row)
+                if snapshot:
+                    original = snapshot["contests"].get(str(c["id"]))
+                    if not original:
+                        continue
+                    c["sources"], c["hosts"], c["plans"] = original
+                if _eligible(c, host, plan):
+                    matches.append(c)
+        policy = (snapshot and snapshot["policy"]) or _policy(conn)
         grants = []
         if action == "gift":
             count, scope = policy["gift_tickets"], "gift"
@@ -833,11 +838,18 @@ def award(
 
 def export_tickets(contest_id):
     with _db() as conn:
+        # A confirmed refund can still be waiting for reconciliation.
+        pending = ""
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='raffle_payment_jobs'"
+        ).fetchone():
+            pending = """AND NOT EXISTS (SELECT 1 FROM raffle_payment_jobs j
+                WHERE j.payment_id=t.payment_id AND j.state IN ('refund','refunded'))"""
         return [
             row[0]
             for row in conn.execute(
-                """SELECT label FROM raffle_pool WHERE contest_id=? AND status='participating'
-               ORDER BY label""",
+                f"""SELECT p.label FROM raffle_pool p JOIN raffle_tickets t ON t.number=p.ticket_id
+                    WHERE p.contest_id=? AND p.status='participating' {pending} ORDER BY p.label""",
                 (contest_id,),
             )
         ]
