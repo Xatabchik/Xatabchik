@@ -286,9 +286,9 @@
 
     function contestRoute() {
         const route = Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1]));
-        // During a rolling update the old API omitted the ID, leaving this
-        // literal in history. Request the default contest and pin its real ID.
-        if (route.contest_id === 'undefined') delete route.contest_id;
+        // A missing ID from the previous API could be stringified into history.
+        // Request the default contest again so we can pin its real ID.
+        if (['undefined', 'null'].includes(route.contest_id)) delete route.contest_id;
         return route;
     }
 
