@@ -79,10 +79,13 @@
   root.addEventListener('reset', e => requestAnimationFrame(() => refresh(e.target)));
   root.addEventListener('invalid', e => {
     const input = e.target;
-    if (!input.form?.matches('[data-editor]') || input !== input.form.querySelector('input:invalid, textarea:invalid, select:invalid')) return;
+    if (!input.form?.matches('[data-editor]')) return;
+    if (input.type === 'number') e.preventDefault();
+    if (input !== input.form.querySelector('input:invalid, textarea:invalid, select:invalid')) return;
     const message = input.type === 'number' ? 'Введите целое число от 0 до 20.' : input.validationMessage;
     feedback(input.form, message, true);
     input.setAttribute('aria-invalid', 'true');
+    input.focus();
   }, true);
   window.addEventListener('beforeunload', e => {
     if (dirty.size) {

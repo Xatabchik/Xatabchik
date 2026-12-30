@@ -294,8 +294,13 @@ def test_admin_pause_and_refund_require_explicit_actions(admin, shared):
         revision=_revision(first),
     )
     post("/tickets", 422, action="delete", confirm=1, ticket_ids=1)
+    # A panel username must not make a manual refund a system event.
+    with client.session_transaction() as session:
+        session["username"] = "system"
+    post("/refund", 422, payment_id="pay-private", confirm=1)
     assert _numbers(client, second) == [1, 2, 3, 4]
     post("/switch", enabled=1)
+    post("/refund", 422, payment_id="unknown", confirm=1)
     post("/refund", 422, payment_id="pay-private")
     post("/refund", payment_id="pay-private", confirm=1)
     assert _numbers(client, first) == _numbers(client, second) == []

@@ -912,10 +912,10 @@ def delete_tickets(ticket_ids, *, actor="admin"):
         return len(ids)
 
 
-def refund_payment(payment_id, *, actor="system"):
+def refund_payment(payment_id, *, actor="system", manual=False):
     """Record an already confirmed refund. No financial mutations."""
     with _db(write=True) as conn:
-        if actor != "system":
+        if manual:
             _running(conn)
             if not conn.execute(
                 "SELECT 1 FROM raffle_events WHERE payment_id=?", (payment_id,)

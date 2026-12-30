@@ -378,14 +378,14 @@ def _action(view):
                 503,
             )
         else:
+            # The visibility badge already confirms the new state. A toast
+            # here would cover the navigation after the redirect.
+            if request.endpoint != "contests_visibility" and (
+                not as_json or request.form.get("block") in (None, "create")
+            ):
+                flash(message, "success")
             if as_json:
-                if (
-                    not request.form.get("block")
-                    or request.form.get("block") == "create"
-                ):
-                    flash(message, "success")
                 return jsonify(ok=True, message=message, target=target)
-            flash(message, "success")
             return redirect(target, 303)
         if as_json:
             return jsonify(ok=False, message=error, field=field), status
@@ -533,7 +533,7 @@ def register_contest_admin(app, login_required, common_data):
         payment = request.form.get("payment_id", "").strip()
         if not payment:
             raise FieldError("payment_id", "Укажите оплату.")
-        contests.refund_payment(payment, actor=actor)
+        contests.refund_payment(payment, actor=actor, manual=True)
         return "Возврат учтён. Проверьте результат в истории.", _url(
             section="history", history_page=None, history_q=None
         )
