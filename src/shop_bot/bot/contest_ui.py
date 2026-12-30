@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from html import escape
@@ -9,9 +10,18 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from shop_bot import contests
-from shop_bot.bot.phone_ui import phone_is_required
+from shop_bot.bot import phone_ui
 
 MSK = timezone(timedelta(hours=3))
+WIN_RULE = (
+    "Билет выигрывает только один раз. Разные билеты одного человека "
+    "могут получить несколько призов в одном конкурсе."
+)
+PAGE_SIZE = 10
+WINS_PAGE_SIZE = 5
+_FRAME = re.compile(
+    r"(detail|list|archive|tickets|all|wins|results|help|ticket):([0-9]{1,19}):([0-9]{1,9})"
+)
 
 
 def _when(timestamp):
@@ -22,141 +32,223 @@ def _button(text, target):
     return InlineKeyboardButton(text=text, callback_data=target)
 
 
-def _plural(count, one, few, many):
-    if 11 <= count % 100 <= 14:
-        return many
-    return one if count % 10 == 1 else few if 2 <= count % 10 <= 4 else many
+def _route(view, item_id=0, page=0, back=""):
+    """Keep recent screens in the message itself, within Telegram's 64-byte limit."""
+    target = f"contest:{view}:{item_id}:{page}"
+    if back:
+        for frame in back.removeprefix("contest:").split("|"):
+            if len(target) + len(frame) + 1 > 64:
+                break
+            target += "|" + frame
+    return target
 
 
-def _phone_gate():
-    return (
-        "<b>🎟 Конкурс</b>\n\nУкажите телефон, чтобы открыть конкурс и билеты. Номер можно изменить позже в профиле.",
-        InlineKeyboardMarkup(
-            inline_keyboard=[
-                [_button("Указать телефон", "contest:phone")],
-                [_button("☰ В меню", "back_to_main_menu")],
-            ]
-        ),
-    )
+def _parse_route(data):
+    # Older messages do not identify a contest. Resolve them against today's default.
+    if data in {"contest", "contest:help"}:
+        return ("detail" if data == "contest" else "help"), None, 0, ""
+    old = re.fullmatch(r"contest:(tickets|results):([0-9]{1,9})", data)
+    if old:
+        return old[1], None, int(old[2]), ""
+    frames = data.removeprefix("contest:").split("|")
+    for frame in frames:
+        match = _FRAME.fullmatch(frame)
+        if not match or int(match[2]) >= 2**63:
+            return None
+    view, item, page = frames[0].split(":")
+    back = "contest:" + "|".join(frames[1:]) if len(frames) > 1 else ""
+    return view, int(item) or None, int(page), back
 
 
-async def contest_screen_for(user_id, view="", requested_page=0):
-    if await asyncio.to_thread(contests.ui_hidden):
-        return _hidden_screen()
-    if await asyncio.to_thread(phone_is_required, user_id):
-        return _phone_gate()
+async def contest_screen_for(
+    user_id, view="detail", requested_page=0, *, contest_id=None, ticket_id=None, back=""
+):
+    view = view or "detail"
+    source = {"all": "tickets", "wins": "wins", "ticket": "ticket"}.get(view, "contest")
     state = await asyncio.to_thread(
-        contests.public_state,
+        contests.participant_state,
         user_id,
-        requested_page if view == "tickets" else 0,
+        contest_id,
+        view=source,
+        ticket_id=ticket_id,
+        page=requested_page if view in {"tickets", "all", "wins"} else 0,
+        size=WINS_PAGE_SIZE if view == "wins" else PAGE_SIZE,
     )
-    statuses = {}
-    if state[0]:
-        statuses = await asyncio.to_thread(
-            contests.user_ticket_statuses, user_id, state[0]["id"]
-        )
-    return _screen(state, view, requested_page, statuses=statuses)
+    if not state or (view == "ticket" and not state["tickets"]):
+        return _hidden_screen()
+    contact = None
+    if view == "ticket":
+        win = state["tickets"][0]["win"]
+        if (
+            win
+            and win["issued_at"] is None
+            and await asyncio.to_thread(phone_ui.phone_request_enabled)
+        ):
+            contact = bool(await asyncio.to_thread(phone_ui.current_phone, user_id))
+    return _screen(state, view, requested_page, back, contact)
 
 
-def _screen(state, view, requested_page=0, *, now=None, statuses=None):
-    contest, count, page, pages, tickets, winners = state
-    statuses = statuses or {}
-    menu = [_button("☰ В меню", "back_to_main_menu")]
-    back = [_button("О конкурсе", "contest")]
-    my_tickets = [_button("Мои билеты", "contest:tickets:0")]
-    if not contest:
-        return (
-            "<b>🎟 Конкурсы</b>\n\nСейчас нет открытых конкурсов.",
-            InlineKeyboardMarkup(inline_keyboard=[menu]),
+def _phase(contest, now):
+    if contest["drawn_at"] is not None:
+        return "🏁 Конкурс завершён."
+    if not contest["enabled"]:
+        return "⏸ Конкурс приостановлен."
+    if now < contest["starts_at"]:
+        return f"🗓 Старт: {_when(contest['starts_at'])}"
+    if now >= contest["ends_at"]:
+        return "Приём завершён. Ждём итогов эфира."
+    return "Билеты принимаются"
+
+
+def _slice(items, requested, size=PAGE_SIZE):
+    pages = max(1, (len(items) + size - 1) // size)
+    page = max(0, min(requested, pages - 1))
+    return items[page * size : (page + 1) * size], page, pages
+
+
+def _text_page(lines, requested, limit=2500):
+    """Leave room for the fixed text of the message. Escape after splitting."""
+    chunks = [""]
+    for line in lines:
+        if len(chunks[-1]) + len(line) + 1 > limit and chunks[-1]:
+            chunks.append("")
+        while len(line) > limit:
+            chunks[-1] = line[:limit]
+            chunks.append("")
+            line = line[limit:]
+        chunks[-1] += ("\n" if chunks[-1] else "") + line
+    page = max(0, min(requested, len(chunks) - 1))
+    return escape(chunks[page]), page, len(chunks)
+
+
+def _ticket_status(ticket, cid, status):
+    win = ticket["win"]
+    if win and win["contest_id"] == cid:
+        return f"Выиграл · {win['place']} место"
+    return escape(status)
+
+
+def _win_lines(win):
+    return [
+        "",
+        f"<b>{win['place']} место · {escape(win['prize'])}</b>",
+        escape(win["title"]),
+        f"<code>#{win['label']}</code> · "
+        + ("Приз выдан" if win["issued_at"] is not None else "Ожидает выдачи"),
+    ]
+
+
+def _screen(state, view, requested_page, back, contact):
+    contest = state["contest"]
+    cid = contest["id"]
+    title = escape(contest["title"])
+    drawn = contest["drawn_at"] is not None
+    now = int(time.time())
+    rows = []
+    item_id = cid if view in {"detail", "help", "tickets", "results"} else 0
+    page, pages = 0, 1
+    ticket_keys = []
+
+    def target(name, ident=0):
+        return _route(name, ident, back=_route(view, item_id, page, back))
+
+    if view in {"list", "archive"}:
+        archived = view == "archive"
+        lines = ["<b>🏆 Завершённые</b>" if archived else "<b>🎟 Все конкурсы</b>"]
+        items, page, pages = _slice(
+            [c for c in state["contests"] if (c["drawn_at"] is not None) == archived],
+            requested_page,
         )
-    now = int(time.time()) if now is None else now
-    status = contest["drawn_at"] is not None
-    if view == "tickets":
-        lines = ["<b>🎟 Мои билеты</b>", "", escape(contest["title"])]
-        if count:
+        for item in items:
             lines += [
-                f"Всего билетов: <b>{count}</b>",
                 "",
-                " · ".join(
-                    f"<code>#{n}</code> {escape(statuses.get(str(n), 'Участвует'))}"
-                    for n in tickets
-                ),
+                f"<b>{escape(item['title'])}</b>",
+                f"{_phase(item, now)} · {_when(item['draw_at'])}",
+                f"Ваши билеты: <b>{item['count']}</b>",
             ]
-        else:
-            lines += ["", "Билетов пока нет."]
-        rows = []
-        if pages > 1:
-            rows.append(
-                [
-                    _button("‹", f"contest:tickets:{max(0, page - 1)}"),
-                    _button(f"{page + 1} / {pages}", "contest:noop"),
-                    _button("›", f"contest:tickets:{min(pages - 1, page + 1)}"),
-                ]
+            rows.append([_button(item["title"], target("detail", item["id"]))])
+        if not items:
+            lines += [
+                "",
+                "Завершённых конкурсов пока нет." if archived else "Нет текущих конкурсов.",
+            ]
+    elif view in {"tickets", "all"}:
+        lines = ["<b>🎟 Мои билеты</b>", ""]
+        if view == "tickets":
+            lines.append(title)
+        lines += [f"Всего билетов: <b>{state['count']}</b>", ""]
+        page, pages = state["page"], state["pages"]
+        for ticket in state["tickets"]:
+            status = _ticket_status(ticket, item_id, ticket["status"])
+            lines.append(f"<code>#{ticket['label']}</code> · {status}")
+            ticket_keys.append((ticket["label"], ticket["id"]))
+        if not ticket_keys:
+            lines.append("Билетов пока нет.")
+            if view == "tickets" and contest["description"]:
+                lines += ["", escape(contest["description"])]
+        if view == "all":
+            lines += ["", "Один номер может участвовать в нескольких конкурсах."]
+    elif view in {"results", "wins"}:
+        if view == "results":
+            lines = ["<b>🏆 Итоги конкурса</b>", title]
+            wins, page, pages = _slice(
+                state["wins"] if drawn else [], requested_page, WINS_PAGE_SIZE
             )
-        rows += [back, menu]
-    elif view == "results":
-        lines = ["<b>🏆 Итоги конкурса</b>", "", escape(contest["title"]), ""]
-        if not status:
-            lines += ["Розыгрыш ещё не состоялся."]
-        elif not winners:
-            lines += ["Розыгрыш завершён. Билетов для выбора победителя не было."]
+            if not drawn:
+                lines += ["", "Итоги будут опубликованы после эфира."]
+            elif not wins:
+                lines += ["", "У вас нет выигрышей в этом конкурсе."]
         else:
-            last_page = (len(winners) - 1) // 10
-            page = min(last_page, requested_page)
-            for idx, number in enumerate(
-                winners[page * 10 : (page + 1) * 10], page * 10 + 1
-            ):
-                lines.append(f"{idx}-е место — <code>#{number}</code>")
-        rows = []
-        if winners and last_page:
-            rows.append(
-                [
-                    _button("‹", f"contest:results:{max(0, page - 1)}"),
-                    _button(f"{page + 1} / {last_page + 1}", "contest:noop"),
-                    _button("›", f"contest:results:{min(last_page, page + 1)}"),
-                ]
-            )
-        rows += [back, menu]
+            lines = ["<b>🏆 Мои выигрыши</b>"]
+            wins, page, pages = state["wins"], state["page"], state["pages"]
+            if not wins:
+                lines += ["", "Выигрышей пока нет."]
+        for win in wins:
+            lines += _win_lines(win)
+            ticket_keys.append((win["label"], win["ticket_id"]))
+    elif view == "ticket":
+        ticket = state["tickets"][0]
+        item_id = ticket["id"]
+        lines = [
+            f"<b>🎟 Билет #{ticket['label']}</b>",
+            "",
+            f"{escape(ticket['reason'])} · {_when(ticket['awarded_at'])}",
+        ]
+        if ticket["win"]:
+            lines += _win_lines(ticket["win"])
+            if contact is False:
+                rows.append([_button("Получить приз", f"contest:phone:{item_id}")])
+            elif contact is True:
+                lines.append("Контакт указан.")
+        items, page, pages = _slice(ticket["contests"], requested_page)
+        lines += ["", "<b>Участие в конкурсах</b>"]
+        for item in items:
+            status = _ticket_status(ticket, item["id"], item["status"])
+            lines.append(f"{escape(item['title'])} · {status}")
+            rows.append([_button(item["title"], target("detail", item["id"]))])
+        lines += ["", WIN_RULE]
     elif view == "help":
         lines = ["<b>🎟 Как получать билеты?</b>", ""]
-        for label, count in contests.purchase_rule_lines(contest):
-            lines.append(
-                f"• {label} — <b>+{count} {_plural(count, 'билет', 'билета', 'билетов')}</b>"
-            )
-        for label, field in (
-            ("Покупка подписки в подарок", "gift_tickets"),
-            (
-                "Друг оплатил или продлил подписку по вашему приглашению",
-                "invite_tickets",
-            ),
-        ):
-            n = contest[field]
-            if n:
-                lines.append(
-                    f"• {label} — <b>+{n} {_plural(n, 'билет', 'билета', 'билетов')}</b>"
-                )
-        if contests.purchase_rule_lines(contest):
-            lines += [
-                "",
-                "Каждая отдельная оплата подходящего тарифа даёт билеты, даже если вы продлеваете один и тот же ключ.",
-            ]
-        if contest["invite_tickets"]:
-            lines += [
-                "",
-                "Билеты начисляются за оплаты пользователей, привязанных к вашей реферальной ссылке.",
-            ]
-        if contest["help_text"]:
-            lines += ["", escape(contest["help_text"])]
-        rows = [my_tickets, back, menu]
+        rules, page, pages = _text_page(
+            ("• " + rule for rule in contest["rule_lines"]), requested_page
+        )
+        if rules:
+            lines.append(rules)
+        for field in ("description", "help_text"):
+            if contest[field]:
+                lines += ["", escape(contest[field])]
+        lines += [
+            "",
+            "Билеты начисляются один раз и участвуют во всех подходящих конкурсах.",
+            "",
+            WIN_RULE,
+        ]
+        rows.append([_button("Мои билеты", _route("tickets", cid, back=back))])
     else:
-        lines = [f"<b>🎟 {escape(contest['title'])}</b>", ""]
-        if status:
-            lines += ["🏁 Конкурс завершён."]
-        elif not contest["enabled"]:
-            lines += ["⏸ Конкурс приостановлен. Новые билеты пока не начисляются."]
-        elif now < contest["starts_at"]:
-            lines.append(f"🗓 <b>Старт:</b> {_when(contest['starts_at'])}")
-        if not status:
+        lines = [f"<b>🎟 {title}</b>", ""]
+        if drawn or not contest["enabled"] or not contest["starts_at"] <= now < contest["ends_at"]:
+            lines.append(_phase(contest, now))
+        if not drawn:
             lines += [
                 f"⏳ <b>Билеты до:</b> {_when(contest['ends_at'])}",
                 f"🏆 <b>Розыгрыш:</b> {_when(contest['draw_at'])}",
@@ -164,15 +256,39 @@ def _screen(state, view, requested_page=0, *, now=None, statuses=None):
         if contest["description"]:
             lines += ["", "<b>Условия конкурса</b>", escape(contest["description"])]
         if contest["prizes"]:
-            lines += ["", "<b>Призы</b>", escape(contest["prizes"])]
-        lines += ["", f"Ваши билеты: <b>{count}</b>"]
-        rows = [
-            [_button("Как получать билеты?", "contest:help")],
-            my_tickets,
+            prizes, page, pages = _text_page(contest["prizes"].splitlines(), requested_page)
+            lines += ["", "<b>Призы</b>", prizes]
+        lines += ["", f"Ваши билеты: <b>{contest['count']}</b>"]
+        if drawn:
+            rows.append([_button("Итоги розыгрыша", _route("results", cid, back=back))])
+        rows += [
+            [_button("Как получать билеты?", _route("help", cid, back=back))],
+            [_button("Мои билеты", _route("tickets", cid, back=back))],
+            [_button("Все конкурсы", target("list"))],
+            [_button("Мои выигрыши", target("wins"))],
         ]
-        if status:
-            rows.insert(0, [_button("Итоги розыгрыша", "contest:results:0")])
-        rows += [menu]
+    keys = [_button(f"#{label}", target("ticket", ident)) for label, ident in ticket_keys]
+    rows.extend(keys[i : i + 2] for i in range(0, len(keys), 2))
+    if pages > 1:
+        rows.append(
+            [
+                _button("‹", _route(view, item_id, max(0, page - 1), back)),
+                _button(f"{page + 1} / {pages}", "contest:noop"),
+                _button("›", _route(view, item_id, min(pages - 1, page + 1), back)),
+            ]
+        )
+    if view in {"tickets", "list"}:
+        rows.append([_button("Все мои билеты", target("all"))])
+    if view == "list":
+        rows += [
+            [_button("Мои выигрыши", target("wins"))],
+            [_button("Завершённые", target("archive"))],
+        ]
+    if view in {"tickets", "results", "help"}:
+        rows.append([_button("О конкурсе", _route("detail", cid, back=back))])
+    elif back or view != "detail":
+        rows.append([_button("Назад", back or "contest")])
+    rows.append([_button("☰ В меню", "back_to_main_menu")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -186,49 +302,33 @@ def _hidden_screen():
 def register_contest(router):
     @router.callback_query(
         F.message.chat.type == "private",
-        F.data.regexp(r"^contest(?::(?:help|noop|(?:tickets|results):[0-9]{1,9}))?$"),
+        F.data.regexp(r"^contest(?::|$)"),
     )
-    async def open_contest(callback):
-        _, _, suffix = callback.data.partition(":")
-        view, _, raw_page = suffix.partition(":")
+    async def open_contest(callback, state):
         await callback.answer()
-        if view == "noop" or not isinstance(callback.message, Message):
+        if callback.data == "contest:noop" or not isinstance(callback.message, Message):
             return
-        requested = int(raw_page or 0)
+        route = _parse_route(callback.data)
+        if not route:
+            return
+        view, ident, requested, back = route
+        await phone_ui.leave_contest_phone(callback.message, state, callback.from_user.id)
         text, keyboard = await contest_screen_for(
-            callback.from_user.id, view, requested
+            callback.from_user.id,
+            view,
+            requested,
+            contest_id=ident if view != "ticket" else None,
+            ticket_id=ident if view == "ticket" else None,
+            back=back,
         )
         try:
-            await callback.message.edit_text(
-                text, reply_markup=keyboard, parse_mode="HTML"
-            )
+            await callback.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
         except TelegramBadRequest as exc:
             if "message is not modified" not in str(exc).lower():
                 raise
-        if (
-            not await asyncio.to_thread(contests.ui_hidden)
-            and await asyncio.to_thread(phone_is_required, callback.from_user.id)
-        ):
-            from shop_bot.bot.phone_ui import prompt_phone_request
-
-            await prompt_phone_request(callback.message, callback.from_user.id)
-        elif isinstance(callback.message, Message):
-            from shop_bot.bot.phone_ui import dismiss_phone_keyboard
-
-            await dismiss_phone_keyboard(callback.message, callback.from_user.id)
 
     @router.message(Command("contest"), F.chat.type == "private")
-    async def contest_command(message):
+    async def contest_command(message, state):
+        await phone_ui.leave_contest_phone(message, state, message.from_user.id)
         text, keyboard = await contest_screen_for(message.from_user.id)
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
-        if (
-            not await asyncio.to_thread(contests.ui_hidden)
-            and await asyncio.to_thread(phone_is_required, message.from_user.id)
-        ):
-            from shop_bot.bot.phone_ui import prompt_phone_request
-
-            await prompt_phone_request(message, message.from_user.id)
-        else:
-            from shop_bot.bot.phone_ui import dismiss_phone_keyboard
-
-            await dismiss_phone_keyboard(message, message.from_user.id)
