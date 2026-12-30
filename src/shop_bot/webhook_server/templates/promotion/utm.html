@@ -1,0 +1,117 @@
+{% extends "promotion/_layout.html" %}
+{% block analytics_content %}
+<h2>UTM-метки</h2>
+<form method="get" class="analytics-tools">
+  <label>Поиск по меткам
+    <input type="search" name="q" class="form-control" value="{{ request.args.get('q', '') }}" placeholder="Код, название, источник, канал или кампания">
+  </label>
+  <button class="btn btn-outline-primary" type="submit">Найти</button>
+  {% if request.args.get('q') %}<a class="btn" href="{{ url_for('promotion_utm_page') }}">Сбросить</a>{% endif %}
+</form>
+{% if not bot_username %}
+<p class="text-warning">Укажите имя Telegram-бота в настройках, чтобы копировать ссылки.</p>
+{% endif %}
+<div class="card mb-3">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table utm-report">
+      <thead>
+        <tr><th>Метка</th><th>Старты</th><th>Регистрации</th><th>Плательщики</th><th>Поступления</th><th>ROAS</th><th>Действия</th></tr>
+      </thead>
+      <tbody>
+        {% for l in links %}
+        <tr>
+          <td><div>
+            <strong>{{ l.label or l.slug }}</strong>
+            {% if l.label %}<div>{{ l.slug }}</div>{% endif %}
+            <div class="text-secondary small">{{ [l.source, l.medium, l.campaign]|select|join(' / ') }}</div>
+            {% if not l.is_active %}<span class="badge bg-secondary-lt">Выключена</span>{% endif %}
+          </div></td>
+          <td><div>{{ l.starts }}<div class="text-secondary small">Уникальных: {{ l.unique_users }}</div></div></td>
+          <td>{{ l.registrations }}</td>
+          <td><div>{{ l.paid_users }}<div class="text-secondary small">Оплат: {{ l.payments }}</div></div></td>
+          <td>{{ "%.2f"|format(l.revenue) }} ₽</td>
+          <td><div>
+            {% if l.roas_pct is not none %}{{ "%.1f"|format(l.roas_pct) }}%
+              <div class="text-secondary small">Бюджет: {{ "%.2f"|format(l.budget) }} ₽</div>
+            {% else %}—<div class="text-secondary small">Нет бюджета</div>{% endif %}
+          </div></td>
+          <td><div class="d-flex flex-wrap gap-1">
+            {% if bot_username %}
+            {% set link = 'https://t.me/' ~ bot_username ~ '?start=utm_' ~ l.slug %}
+            <button type="button" class="btn btn-sm utm-copy-link" data-link="{{ link }}" title="{{ link }}">
+              <i class="ti ti-copy" aria-hidden="true"></i>Ссылка
+            </button>
+            {% endif %}
+            <form method="post" action="{{ url_for('promotion_utm_delete_route', slug=l.slug) }}" onsubmit="return confirm('Удалить метку и всю её статистику?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Удалить метку {{ l.slug }}"><i class="ti ti-trash" aria-hidden="true"></i></button>
+            </form>
+          </div></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">{{ 'Метки не найдены' if request.args.get('q') else 'Меток пока нет' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-secondary small">
+    Старты — все команды /start по ссылке, в том числе повторные. Уникальные — разные пользователи этой метки.
+    Регистрация учитывается только для нового аккаунта по первой действующей метке за 24 часа до регистрации.
+    Старые привязки без подтверждения регистрации не учитываются.
+    Плательщики — зарегистрированные по метке пользователи с внешними оплатами после регистрации.
+    ROAS = поступления / бюджет × 100%.
+  </div>
+</div>
+
+<details class="card">
+  <summary class="card-body fw-semibold" role="button">Добавить UTM-метку</summary>
+  <form method="post" action="{{ url_for('promotion_utm_create_route') }}" class="card-body border-top">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+      <label class="col-md-6">Код метки
+        <input class="form-control" name="slug" placeholder="vk_promo1" required maxlength="60" pattern="[A-Za-z0-9_\-]+">
+        <span class="form-text">До 60 символов: латиница, цифры, дефис и подчёркивание.</span>
+      </label>
+      <label class="col-md-6">Название<input class="form-control" name="label"></label>
+      <label class="col-md-6">Источник<input class="form-control" name="source" placeholder="vk"></label>
+      <label class="col-md-6">Канал<input class="form-control" name="medium" placeholder="post"></label>
+      <label class="col-md-6">Кампания<input class="form-control" name="campaign"></label>
+      <label class="col-md-6">Бюджет, ₽<input class="form-control" name="budget" type="number" min="0" step="0.01"></label>
+    </div>
+    <button type="submit" class="btn btn-primary mt-3">Создать метку</button>
+  </form>
+</details>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { return document.execCommand('copy'); } finally { ta.remove(); }
+      } catch (__) {
+        return false;
+      }
+    }
+  }
+
+  document.querySelectorAll('.utm-copy-link').forEach(function (el) {
+    const handler = async function () {
+      const link = el.getAttribute('data-link') || '';
+      if (!link) return;
+      const ok = await copyText(link);
+      try { window.showToast(ok ? 'success' : 'danger', ok ? 'Ссылка скопирована' : 'Не удалось скопировать ссылку'); } catch (_) {}
+    };
+    el.addEventListener('click', handler);
+  });
+});
+</script>
+{% endblock %}

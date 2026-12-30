@@ -527,11 +527,6 @@ def initialize_db():
 
                 "main_menu_text": None,
                 "main_menu_promo_text": "🌐 Множество локаций\n🚀 Скорость серверов 1 Гбит/с, смена IP\n📊 Безлимитный трафик\n\nСпасибо, что вы с нами!",
-                "howto_intro_text": None,
-                "howto_android_text": None,
-                "howto_ios_text": None,
-                "howto_windows_text": None,
-                "howto_linux_text": None,
 
                 # Key card buttons (key info screen)
                 "key_info_show_connect_device": "true",
@@ -594,7 +589,8 @@ def initialize_db():
                 "auto_renew_globally_enabled": "false",
                 "auto_renew_hours_before": "24",
 
-                # Hide contest buttons and pages until an admin turns them back on.
+                # Preserve existing schedules and the separate visibility preference.
+                "contests_enabled": "true",
                 "contest_ui_hidden": "false",
             }
             run_migration()
@@ -604,7 +600,16 @@ def initialize_db():
                     (key, value),
                 )
             conn.commit()
-            
+            conn.execute(
+                """
+                DELETE FROM bot_settings
+                WHERE key IN (
+                    'howto_intro_text', 'howto_android_text', 'howto_ios_text',
+                    'howto_windows_text', 'howto_linux_text'
+                )
+                """
+            )
+            conn.commit()
 
             initialize_default_button_configs()
             
@@ -619,6 +624,9 @@ def initialize_db():
             ensure_admin_plans_button()
             ensure_admin_trial_button()
             ensure_admin_auto_renew_button()
+            ensure_admin_menu_groups()
+            ensure_admin_lte_button()
+            retire_howto_buttons()
             
 
             try:
@@ -1618,6 +1626,37 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
         """
     )
     _ensure_index(cursor, "idx_server_cost_entries_status", "server_cost_entries", "status")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS server_cost_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL REFERENCES server_cost_entries(id) ON DELETE CASCADE,
+            occurred_at TIMESTAMP NOT NULL,
+            kind TEXT NOT NULL,
+            server_label TEXT NOT NULL,
+            linked_host_name TEXT,
+            provider TEXT,
+            location TEXT,
+            monthly_cents INTEGER NOT NULL,
+            currency TEXT NOT NULL,
+            status TEXT NOT NULL,
+            comment TEXT
+        )
+    """)
+    _ensure_index(cursor, "idx_server_cost_events_entry", "server_cost_events", "entry_id, id")
+    _ensure_table_column(cursor, "server_cost_events", "actor", "TEXT")
+    _ensure_table_column(cursor, "server_cost_events", "recorded_at", "TIMESTAMP")
+    # Не храним даже идентификатор сервера после окончательного удаления.
+    # Числитель в копейках × микросекундах может не поместиться в SQLite INTEGER.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS server_cost_anonymous_daily (
+            day TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            cents_microseconds TEXT NOT NULL,
+            PRIMARY KEY (day, currency)
+        )
+    """)
+    from shop_bot.data_manager import server_costs
+    server_costs.migrate(cursor.connection)
 
     cursor.execute(
         """
@@ -1710,6 +1749,42 @@ def _ensure_analytics_tables(cursor: sqlite3.Cursor) -> None:
     _ensure_table_column(cursor, "broadcast_campaigns", "spend_max_rub", "REAL")
     _ensure_table_column(cursor, "broadcast_campaigns", "schedule_mode", "TEXT")
     _ensure_table_column(cursor, "broadcast_campaigns", "status", "TEXT")
+    # Не меняем правила активных кампаний до проверки затронутых сегментов.
+    _ensure_table_column(cursor, "broadcast_campaigns", "dispatch_targeting_v2", "INTEGER DEFAULT 0")
+    # В старых установках уже есть broadcast_runs с другой схемой и своими ID.
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS broadcast_dispatch_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'running',
+            started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            heartbeat_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            finished_at TIMESTAMP,
+            audience INTEGER NOT NULL,
+            recipients INTEGER NOT NULL
+        )
+        """
+    )
+    _ensure_index(cursor, "idx_broadcast_dispatch_runs_campaign", "broadcast_dispatch_runs", "campaign_id, id")
+    cursor.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_broadcast_dispatch_running "
+        "ON broadcast_dispatch_runs(campaign_id) WHERE status='running'"
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS broadcast_dispatch_deliveries (
+            run_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            telegram INTEGER,
+            email INTEGER,
+            cabinet INTEGER,
+            finished_at TIMESTAMP,
+            PRIMARY KEY (run_id, user_id)
+        )
+        """
+    )
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS cabinet_notifications (

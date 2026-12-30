@@ -1,38 +1,39 @@
-{% extends "base.html" %}
-
-{% block title %}Продажи и аналитика — Оплаты{% endblock %}
-
-{% block content %}
-<div class="page-header d-print-none mb-3">
-  <div class="row align-items-center"><div class="col"><h1 class="page-title mb-1">Продажи и аналитика</h1></div></div>
+{% extends "analytics/_layout.html" %}
+{% block analytics_content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h2 class="mb-0">Способы оплаты</h2>
+  <nav class="btn-group" aria-label="Период отчёта">
+    {% for n in (7, 30, 90) %}
+    <a class="btn btn-sm{% if days == n %} btn-primary{% endif %}" href="{{ url_for('analytics_payment_methods_page', days=n) }}"
+       {% if days == n %}aria-current="page"{% endif %}>{{ n }} дней</a>
+    {% endfor %}
+  </nav>
 </div>
-
-{% include "analytics/_tabs.html" %}
-
-<div class="card">
-  <div class="card-header"><h3 class="card-title">Методы оплаты</h3></div>
-  <div class="table-responsive">
-    <table class="table table-vcenter card-table">
-      <thead>
-        <tr><th>Метод</th><th>Успешных транзакций</th><th>Выручка</th><th>Всего попыток</th><th>Успешность</th></tr>
-      </thead>
-      <tbody>
-        {% for m in methods %}
-        <tr>
-          <td>{{ m.payment_method }}</td>
-          <td>{{ m.success_transactions }}</td>
-          <td>{{ "%.2f"|format(m.revenue) }} ₽</td>
-          <td>{{ m.total_attempts }}</td>
-          <td>{{ "%.1f"|format(m.success_rate_pct) }}%</td>
-        </tr>
-        {% else %}
-        <tr><td colspan="5" class="text-center text-secondary py-4">Нет данных</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <div class="card-footer text-secondary small">
-    Среднее время подтверждения оплаты недоступно: в таблице транзакций хранится только дата создания записи (created_date), отдельного поля времени фактического подтверждения нет.
-  </div>
+<p class="text-secondary">Внешние платежи за {{ days }} дней, включая сегодня (МСК). Успешность — доля оплат среди всех попыток в журнале, включая ожидающие.</p>
+{% set total = methods|sum(attribute='revenue') %}
+<dl class="analytics-summary">
+  <div><dt>Поступления</dt><dd><a href="{{ url_for('analytics_transactions_page', kind='income', days=days) }}">{{ "%.2f"|format(total) }} ₽</a></dd></div>
+  <div><dt>Попытки</dt><dd>{{ methods|sum(attribute='total_attempts') }}</dd></div>
+  <div><dt>Оплаты</dt><dd>{{ methods|sum(attribute='success_transactions') }}</dd></div>
+  <div><dt>В ожидании</dt><dd>{{ methods|sum(attribute='pending') }}</dd></div>
+</dl>
+<div class="table-responsive">
+  <table class="table">
+    <thead><tr><th>Способ</th><th>Попытки</th><th>Оплаты</th><th>В ожидании</th><th>Успешность</th><th>Поступления</th><th>Доля суммы</th></tr></thead>
+    <tbody>
+      {% for m in methods %}
+      <tr>
+        <td><a href="{{ url_for('analytics_transactions_page', method=m.payment_method, days=days) }}">{{ m.payment_method }}</a></td>
+        <td>{{ m.total_attempts }}</td><td>{{ m.success_transactions }}</td><td>{{ m.pending }}</td>
+        <td>{{ "%.1f"|format(m.success_rate_pct) }}%</td>
+        <td><a href="{{ url_for('analytics_transactions_page', kind='income', days=days, method=m.payment_method) }}">{{ "%.2f"|format(m.revenue) }} ₽</a></td>
+        <td>{% if total %}{{ "%.1f"|format(m.revenue / total * 100) }}%{% else %}—{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">За выбранный период попыток оплаты не было.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </div>
+<a href="{{ url_for('analytics_transactions_page', reconcile=1, days=days) }}">Сверить журнал со счетами</a>
 {% endblock %}

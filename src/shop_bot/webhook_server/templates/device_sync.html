@@ -2,12 +2,12 @@
 {% block title %}Лимиты устройств · {{ host_name }}{% endblock %}
 {% block content %}
 <div class="page-header mb-3">
-  <a href="{{ url_for('settings_page', tab='hosts') }}" class="text-secondary">← К настройкам хостов</a>
+  <a href="{{ url_for('settings_page', tab='hosts') }}" class="text-secondary">← К пакетам и тарифам</a>
   <h1 class="page-title mt-2">Лимиты устройств · {{ host_name }}</h1>
 </div>
 <div class="card">
   <div class="card-body">
-    <p>Здесь только действующие ключи с лимитом от хоста. Пробные, подарочные, ожидающие сверки и ключи с собственным лимитом тарифа пропускаются.</p>
+    <p>Здесь только действующие ключи с лимитом от пакета. Пробные, подарочные, ожидающие сверки и ключи с собственным лимитом тарифа пропускаются.</p>
     <p class="text-secondary mb-0">Новый лимит включает оплаченные места. Срок, трафик и список зарегистрированных устройств не меняются.</p>
   </div>
   {% if rows %}
@@ -18,7 +18,7 @@
       <table class="table table-vcenter card-table">
         <thead><tr>
           <th>{% if changes %}<input type="checkbox" class="form-check-input" id="select-page" aria-label="Выбрать все изменения на странице" title="Выбрать все изменения на странице">{% endif %}</th>
-          <th>Ключ</th><th>Тариф</th><th>На панели</th><th>От хоста</th><th>Докуплено</th><th>Станет</th>
+          <th>Ключ</th><th>Тариф</th><th>На панели</th><th>От пакета</th><th>Докуплено</th><th>Станет</th>
         </tr></thead>
         <tbody>
           {% for row in rows %}

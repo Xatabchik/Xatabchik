@@ -1,0 +1,146 @@
+/* Use the settings frame (including its mobile breakpoint) for every report. */
+#analytics {
+  container: settings / inline-size;
+  padding-bottom: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  --report-accent: #95dfc4;
+}
+#analytics [hidden], #analytics-picker, .report-sort { display: none; }
+#analytics .page-title { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+#analytics-search { padding-left: 34px !important; }
+#analytics .settings-nav { min-height: 640px; }
+.analytics-group h3 {
+  margin: 15px 10px 5px;
+  font-size: 12px;
+  color: var(--text-1);
+  letter-spacing: .02em;
+}
+.analytics-group:first-child h3 { margin-top: 3px; }
+.analytics-group a { margin-bottom: 2px; }
+.analytics-group a i { flex-shrink: 0; }
+#analytics [data-no-matches]:not([hidden]) {
+  display: block;
+  padding: 12px 10px;
+  color: var(--text-0);
+  background: var(--surface-1);
+  border-radius: var(--radius-sm);
+}
+#analytics :is(.form-control, .form-select) {
+  min-width: 0;
+  min-height: 40px;
+  border-radius: var(--radius-sm) !important;
+}
+#analytics .form-select { appearance: auto; padding: 8px 12px !important; color-scheme: dark; }
+#analytics :is(button, a, summary, input, select):focus-visible {
+  outline: 2px solid var(--report-accent);
+  outline-offset: 2px;
+}
+.analytics-workspace { container: report / inline-size; font-variant-numeric: tabular-nums; }
+.analytics-workspace > h2 { margin-bottom: 18px; }
+.analytics-workspace :is(.row, .d-flex, .card-header) > * { min-width: 0; }
+.analytics-workspace .btn { max-width: 100%; white-space: normal; }
+.analytics-workspace .btn-group .btn { white-space: nowrap; }
+.analytics-workspace .card {
+  min-width: 0;
+  border: 1px solid var(--border-1) !important;
+  border-radius: 14px !important;
+  background: var(--surface-1) !important;
+  box-shadow: none !important;
+}
+.analytics-workspace .card-header { flex-wrap: wrap; gap: 8px; }
+.analytics-workspace .card-title { margin: 0; font-size: 16px; }
+.analytics-workspace .table :is(th, td) { white-space: normal; vertical-align: middle; }
+.analytics-workspace .table thead th {
+  width: auto;
+  text-transform: none !important;
+  font-size: 13px !important;
+  letter-spacing: normal !important;
+}
+.analytics-workspace .table a { overflow-wrap: anywhere; }
+@container report (width > 720px) {
+  .analytics-workspace .utm-report :is(th, td) { padding-inline: 7px; }
+  .analytics-workspace .utm-report th:first-child { min-width: 140px; }
+}
+.analytics-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 18px; }
+.analytics-tools label { flex: 1 1 150px; min-width: 0; }
+.analytics-tools .btn { min-height: 40px; }
+.analytics-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 14px;
+  padding: 16px 0;
+  margin: 0 0 16px;
+  border-block: 1px solid var(--border-1);
+}
+.analytics-summary dt { color: var(--text-1); font-weight: 400; font-size: 13px; }
+.analytics-summary dd { font-size: 17px; margin: 3px 0 0; font-weight: 600; }
+@container settings (max-width: 820px) {
+  #analytics .settings-nav { min-height: 0; }
+  #analytics .settings-search { margin-bottom: 0; }
+  #analytics-picker { display: block; }
+  /* При поиске вместо полного списка остаются только найденные ссылки. */
+  #analytics .settings-nav.has-search + #analytics-picker { display: none; }
+  #analytics .settings-nav.has-search nav { display: grid; }
+  #analytics .settings-nav.has-search { background: var(--surface-0); border-radius: 14px; }
+  #analytics :is(.form-control, .form-select) { min-height: 44px; font-size: 16px !important; }
+  #analytics .btn { min-height: 42px; }
+  #analytics .analytics-workspace h2 { display: block; }
+}
+/* Only switch tables whose column labels have been attached by analytics.js. */
+@container report (max-width: 720px) {
+  .report-sort { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; }
+  #analytics .report-rows, #analytics .report-rows tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  #analytics .report-rows thead {
+    position: absolute;
+    display: block;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  #analytics .report-rows thead :is(tr, th) {
+    display: block;
+    padding: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  #analytics .report-rows tr { display: block; padding: 10px 0; }
+  #analytics .report-rows tr + tr { border-top: 1px solid var(--border-1); }
+  #analytics .report-rows td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    position: static;
+    white-space: normal !important;
+    padding: 6px 12px;
+    gap: 6px;
+    width: 100%;
+    border: 0;
+    box-shadow: none;
+  }
+  #analytics .report-rows td > * { max-width: 100%; min-width: 0; white-space: normal; }
+  #analytics .report-rows td[data-label]::before {
+    content: attr(data-label);
+    margin-right: auto;
+    color: var(--text-1);
+    font-size: 13px;
+  }
+  #analytics .report-rows td[colspan] { justify-content: center; }
+}
+@container report (max-width: 480px) {
+  .analytics-tools > * { flex-basis: 100%; }
+  .analytics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 991px) {
+  #analytics { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+@media print {
+  #analytics .settings-layout { display: block; }
+}

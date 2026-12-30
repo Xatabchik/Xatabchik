@@ -8,7 +8,7 @@ import logging
 import math
 import re
 
-from .. import referral_operations
+from .. import referral_operations, referral_periods
 
 __all__ = (
     "claim_referral_start_bonus",
@@ -121,6 +121,7 @@ def get_referrals_analytics() -> dict:
         "referrers_count": 0,
         "referrals_count": 0,
         "active_referrals": 0,
+        "active_paid_referrals": 0,
         "paying_referrals": 0,
         "accrued_total": 0.0,
         "current_balance_total": 0.0,
@@ -130,42 +131,30 @@ def get_referrals_analytics() -> dict:
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT COUNT(DISTINCT referred_by) FROM users WHERE referred_by IS NOT NULL")
-            data["referrers_count"] = int((cursor.fetchone() or [0])[0] or 0)
-
-            cursor.execute("SELECT COUNT(*) FROM users WHERE referred_by IS NOT NULL")
-            data["referrals_count"] = int((cursor.fetchone() or [0])[0] or 0)
-
-            cursor.execute(
-                """
-                SELECT COUNT(DISTINCT k.user_id)
-                FROM vpn_keys k
-                JOIN users u ON u.telegram_id = k.user_id
-                WHERE u.referred_by IS NOT NULL
-                  AND (k.expire_at IS NULL OR datetime(k.expire_at) > CURRENT_TIMESTAMP)
-                """
-            )
-            data["active_referrals"] = int((cursor.fetchone() or [0])[0] or 0)
-
-            cursor.execute(
-                f"""
-                SELECT COUNT(DISTINCT t.user_id)
-                FROM transactions t
-                JOIN users u ON u.telegram_id = t.user_id
-                WHERE u.referred_by IS NOT NULL AND {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                """
-            )
-            data["paying_referrals"] = int((cursor.fetchone() or [0])[0] or 0)
-
-            cursor.execute(
-                f"""
-                SELECT COALESCE(SUM(t.amount_rub), 0)
-                FROM transactions t
-                JOIN users u ON u.telegram_id = t.user_id
-                WHERE u.referred_by IS NOT NULL AND {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                """
-            )
-            data["revenue_from_referrals"] = float((cursor.fetchone() or [0.0])[0] or 0.0)
+            cursor.row_factory = sqlite3.Row
+            # Each join returns at most one row per invitee, even with multiple keys and payments.
+            row = cursor.execute(f"""
+                WITH active_paid AS ({referral_periods.ACTIVE_SQL}),
+                     active_keys AS (
+                         SELECT DISTINCT user_id FROM vpn_keys
+                         WHERE missing_from_server_at IS NULL
+                           AND (expire_at IS NULL OR datetime(expire_at) > CURRENT_TIMESTAMP)
+                     ),
+                     payers AS (
+                         SELECT user_id, SUM(amount_rub) AS income FROM transactions
+                         WHERE {_INCOME_SQL} GROUP BY user_id
+                     )
+                SELECT COUNT(DISTINCT u.referred_by) AS referrers_count,
+                       COUNT(*) AS referrals_count, COUNT(k.user_id) AS active_referrals,
+                       COUNT(p.user_id) AS active_paid_referrals, COUNT(t.user_id) AS paying_referrals,
+                       COALESCE(SUM(t.income), 0) AS revenue_from_referrals
+                FROM users u
+                LEFT JOIN active_keys k ON k.user_id = u.telegram_id
+                LEFT JOIN active_paid p ON p.user_id = u.telegram_id
+                LEFT JOIN payers t ON t.user_id = u.telegram_id
+                WHERE u.referred_by IS NOT NULL AND u.referred_by != u.telegram_id
+            """).fetchone()
+            data.update(dict(row))
 
             cursor.execute("SELECT COALESCE(SUM(referral_balance_all), 0), COALESCE(SUM(referral_balance), 0) FROM users")
             accrued_all, balance_now = cursor.fetchone() or (0.0, 0.0)
@@ -186,14 +175,14 @@ def get_top_referrers(limit: int = 10) -> list[dict]:
             cursor = conn.cursor()
             cursor.execute(
                 f"""
+                WITH active_paid AS ({referral_periods.ACTIVE_SQL}),
+                     payers AS (SELECT DISTINCT user_id FROM transactions WHERE {_INCOME_SQL})
                 SELECT
                     u.referred_by AS referrer_id,
                     ref_owner.username AS referrer_username,
                     COUNT(DISTINCT u.telegram_id) AS invited_count,
-                    SUM(CASE WHEN EXISTS (
-                        SELECT 1 FROM transactions t
-                        WHERE t.user_id = u.telegram_id AND {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                    ) THEN 1 ELSE 0 END) AS paying_count,
+                    COUNT(t.user_id) AS paying_count,
+                    COUNT(p.user_id) AS active_paid_count,
                     ref_owner.referral_balance_all AS bonus_total,
                     ref_owner.referral_balance AS current_balance,
                     COALESCE((
@@ -204,7 +193,9 @@ def get_top_referrers(limit: int = 10) -> list[dict]:
                     ), 0) AS withdrawn_total
                 FROM users u
                 LEFT JOIN users ref_owner ON ref_owner.telegram_id = u.referred_by
-                WHERE u.referred_by IS NOT NULL
+                LEFT JOIN active_paid p ON p.user_id = u.telegram_id
+                LEFT JOIN payers t ON t.user_id = u.telegram_id
+                WHERE u.referred_by IS NOT NULL AND u.referred_by != u.telegram_id
                 GROUP BY u.referred_by
                 ORDER BY invited_count DESC
                 LIMIT ?

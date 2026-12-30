@@ -8,6 +8,11 @@ from datetime import datetime, timezone, timedelta
 import logging
 import json
 
+from ..server_costs import (
+    create_server_cost_entry, delete_server_cost_entry, get_economics_summary,
+    get_server_cost_entries, purge_server_cost_entry, update_server_cost_entry,
+)
+
 __all__ = (
     "insert_resource_metric",
     "get_latest_resource_metric",
@@ -22,6 +27,7 @@ __all__ = (
     "create_server_cost_entry",
     "update_server_cost_entry",
     "delete_server_cost_entry",
+    "purge_server_cost_entry",
     "get_economics_summary",
     "get_revenue_forecast",
     "get_broadcast_stats",
@@ -132,231 +138,132 @@ def get_metrics_series(scope: str, object_name: str, *, since_hours: int = 24, l
         return []
 
 def get_admin_stats() -> dict:
-    """Return aggregated statistics for the admin dashboard.
-    Includes:
-    - total_users: count of users
-    - total_keys: count of all keys
-    - active_keys: keys with expire_at in the future
-    - total_income: sum of amount_rub for successful transactions
-    """
+    """Общая сводка для панели и бота. Календарные границы — по Москве."""
     stats = {
         "total_users": 0,
         "total_keys": 0,
         "active_keys": 0,
         "total_income": 0.0,
-
+        "total_payments": 0,
         "today_new_users": 0,
         "today_income": 0.0,
+        "today_payments": 0,
         "today_issued_keys": 0,
     }
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
 
-            cursor.execute("SELECT COUNT(*) FROM users")
-            row = cursor.fetchone()
-            stats["total_users"] = (row[0] or 0) if row else 0
-
-
-            cursor.execute("SELECT COUNT(*) FROM vpn_keys")
-            row = cursor.fetchone()
-            stats["total_keys"] = (row[0] or 0) if row else 0
-
-
-            cursor.execute("SELECT COUNT(*) FROM vpn_keys WHERE expire_at IS NOT NULL AND datetime(expire_at) > CURRENT_TIMESTAMP")
-            row = cursor.fetchone()
-            stats["active_keys"] = (row[0] or 0) if row else 0
-
-
-            cursor.execute(
+            today = get_msk_time().date().isoformat()
+            stats["total_users"], stats["today_new_users"] = cursor.execute(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE date(registration_date, '+3 hours') = ?) FROM users",
+                (today,),
+            ).fetchone()
+            stats["total_keys"], stats["active_keys"], stats["today_issued_keys"] = cursor.execute(
                 """
-                SELECT COALESCE(SUM(amount_rub), 0)
-                FROM transactions
-                WHERE status IN ('paid','success','succeeded')
-                  AND LOWER(COALESCE(payment_method, '')) NOT IN ('balance', 'referral_transfer', 'referral_payout', 'referraltransfer')
-                """
-            )
-            row = cursor.fetchone()
-            stats["total_income"] = float(row[0] or 0.0) if row else 0.0
-
-
-
-            cursor.execute(
-                "SELECT COUNT(*) FROM users WHERE date(registration_date) = date('now')"
-            )
-            row = cursor.fetchone()
-            stats["today_new_users"] = (row[0] or 0) if row else 0
-
-
-            cursor.execute(
-                """
-                SELECT COALESCE(SUM(amount_rub), 0)
-                FROM transactions
-                WHERE status IN ('paid','success','succeeded')
-                  AND date(created_date) = date('now')
-                  AND LOWER(COALESCE(payment_method, '')) NOT IN ('balance', 'referral_transfer', 'referral_payout', 'referraltransfer')
-                """
-            )
-            row = cursor.fetchone()
-            stats["today_income"] = float(row[0] or 0.0) if row else 0.0
-
-
-            cursor.execute(
-                "SELECT COUNT(*) FROM vpn_keys WHERE date(COALESCE(created_at, updated_at, CURRENT_TIMESTAMP)) = date('now')"
-            )
-            row = cursor.fetchone()
-            stats["today_issued_keys"] = (row[0] or 0) if row else 0
+                SELECT COUNT(*), COUNT(*) FILTER (WHERE datetime(expire_at) > CURRENT_TIMESTAMP),
+                       COUNT(*) FILTER (WHERE date(created_at, '+3 hours') = ?)
+                FROM vpn_keys
+                """, (today,),
+            ).fetchone()
+            (stats["total_payments"], stats["total_income"],
+             stats["today_payments"], stats["today_income"]) = cursor.execute(
+                f"""
+                SELECT COUNT(*), TOTAL(amount_rub),
+                       COUNT(*) FILTER (WHERE {_MSK_DAY_SQL} = :today),
+                       TOTAL(amount_rub) FILTER (WHERE {_MSK_DAY_SQL} = :today)
+                FROM transactions WHERE {_INCOME_SQL}
+                """, {"today": today},
+            ).fetchone()
     except sqlite3.Error as e:
         logging.error(f"Failed to get admin stats: {e}")
     return stats
 
 
-def get_sales_overview() -> dict:
-    """Главный дашборд продаж (Этап 4.1 плана): выручка/транзакции/чек/плательщики
-    за сегодня, 7, 30 дней и всё время + неуспешные/ожидающие платежи.
-    Переиспользует те же SQL-условия успешности, что get_admin_stats()/statistics_page().
-    """
-    periods = {"today": 0, "d7": 7, "d30": 30, "all": None}
-    result: dict = {}
+def _calendar_days(days: int) -> list[str]:
+    today = get_msk_time().date()
+    return [(today - timedelta(days=i)).isoformat() for i in reversed(range(max(1, int(days))))]
+
+
+def get_sales_overview(days: int = 30) -> dict:
+    """Два соседних периода по МСК, каждый длиной days, текущий включает сегодня."""
+    days = days if days in (7, 30, 90) else 30
+    dates = _calendar_days(max(90, 2 * days))
+    periods = {
+        "today": (dates[-1], dates[-1]),
+        "d7": (dates[-7], dates[-1]),
+        "d30": (dates[-30], dates[-1]),
+        "d90": (dates[-90], dates[-1]),
+        "previous": (dates[-2 * days], dates[-days - 1]),
+        "all": (None, None),
+    }
+    result = {
+        key: dict(start=start, end=end, transactions=0, revenue=0.0, unique_payers=0,
+                  avg_check=0.0, new_payers=0, repeat_payers=0)
+        for key, (start, end) in periods.items()
+    }
+    current = result["current"] = result[f"d{days}"]
+    result["failed_or_pending_by_status"] = {}
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            for key, days in periods.items():
-                if key == "today":
-                    date_filter = "date(created_date) = date('now')"
-                elif days is None:
-                    date_filter = "1=1"
-                else:
-                    date_filter = f"date(created_date) >= date('now', '-{int(days) - 1} days')"
-
-                cursor.execute(
-                    f"""
-                    SELECT COUNT(*), COALESCE(SUM(amount_rub), 0), COUNT(DISTINCT user_id)
-                    FROM transactions
-                    WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL} AND {date_filter}
-                    """
-                )
-                cnt, revenue, unique_payers = cursor.fetchone() or (0, 0.0, 0)
-                cnt = int(cnt or 0)
-                revenue = float(revenue or 0.0)
-                result[key] = {
-                    "transactions": cnt,
-                    "revenue": revenue,
-                    "unique_payers": int(unique_payers or 0),
-                    "avg_check": (revenue / cnt) if cnt > 0 else 0.0,
-                }
-
-            # Неуспешные / ожидающие / отменённые (за всё время)
-            cursor.execute(
+            # Первый платёж ищем за всю историю, а повторы считаем внутри окна.
+            values = ", ".join("(?, ?, ?)" for _ in periods)
+            params = [value for key, bounds in periods.items() for value in (key, *bounds)]
+            rows = conn.execute(
                 f"""
-                SELECT status, COUNT(*)
+                WITH periods(name, start, end) AS (VALUES {values}),
+                income AS (
+                    SELECT user_id, amount_rub, {_MSK_DAY_SQL} AS day,
+                           MIN({_MSK_DAY_SQL}) OVER (PARTITION BY user_id) AS first_day
+                    FROM transactions WHERE {_INCOME_SQL}
+                ), payers AS (
+                    SELECT name, user_id, COUNT(*) AS n, TOTAL(amount_rub) AS revenue,
+                           first_day BETWEEN start AND end AS is_new
+                    FROM income JOIN periods ON start IS NULL OR day BETWEEN start AND end
+                    GROUP BY name, user_id
+                )
+                SELECT name, SUM(n), TOTAL(revenue), COUNT(*), SUM(is_new), SUM(n >= 2)
+                FROM payers GROUP BY name
+                """, params,
+            )
+            for key, count, revenue, payers, new, repeat in rows:
+                result[key].update(transactions=count, revenue=revenue, unique_payers=payers,
+                                   avg_check=revenue / count, new_payers=new or 0, repeat_payers=repeat)
+            result["failed_or_pending_by_status"] = dict(conn.execute(
+                f"""
+                SELECT lower(trim(status)) AS state, COUNT(*)
                 FROM transactions
-                WHERE NOT ({_SUCCESS_TX_SQL})
-                GROUP BY status
-                """
-            )
-            status_breakdown = {row[0] or "unknown": int(row[1] or 0) for row in cursor.fetchall()}
-            result["failed_or_pending_by_status"] = status_breakdown
-
-            cursor.execute("SELECT COUNT(*) FROM pending_transactions WHERE status = 'pending'")
-            row = cursor.fetchone()
-            result["pending_payments"] = int((row[0] if row else 0) or 0)
-
-            # Новые / повторные плательщики (по первой успешной транзакции пользователя)
-            cursor.execute(
-                f"""
-                WITH first_tx AS (
-                    SELECT user_id, MIN(date(created_date)) AS first_day
-                    FROM transactions
-                    WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                    GROUP BY user_id
-                )
-                SELECT
-                    SUM(CASE WHEN first_day >= date('now', '-29 days') THEN 1 ELSE 0 END) AS new_payers_30d,
-                    COUNT(*) AS total_payers
-                FROM first_tx
-                """
-            )
-            new_payers_30d, total_payers = cursor.fetchone() or (0, 0)
-            result["new_payers_30d"] = int(new_payers_30d or 0)
-            result["total_payers"] = int(total_payers or 0)
-
-            # Повторные покупки: доля плательщиков с >=2 успешными транзакциями
-            cursor.execute(
-                f"""
-                SELECT
-                    SUM(CASE WHEN cnt >= 2 THEN 1 ELSE 0 END) AS repeat_payers,
-                    COUNT(*) AS all_payers
-                FROM (
-                    SELECT user_id, COUNT(*) AS cnt
-                    FROM transactions
-                    WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                    GROUP BY user_id
-                )
-                """
-            )
-            repeat_payers, all_payers = cursor.fetchone() or (0, 0)
-            repeat_payers = int(repeat_payers or 0)
-            all_payers = int(all_payers or 0)
-            result["repeat_payers"] = repeat_payers
-            result["repeat_conversion_pct"] = (repeat_payers / all_payers * 100.0) if all_payers > 0 else 0.0
-
-            # MRR (оценочный): успешные платежи за последние 30 дней по тарифам с months/duration_days,
-            # нормализованные к месяцу. Явно помечается в UI как оценка.
-            cursor.execute(
-                f"""
-                SELECT metadata, amount_rub
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                  AND date(created_date) >= date('now', '-29 days')
-                """
-            )
-            mrr_estimate = 0.0
-            for meta_str, amount in cursor.fetchall() or []:
-                try:
-                    meta = json.loads(meta_str) if meta_str else {}
-                except Exception:
-                    meta = {}
-                months = meta.get("months") if isinstance(meta, dict) else None
-                try:
-                    months_f = float(months) if months else 1.0
-                    if months_f <= 0:
-                        months_f = 1.0
-                except Exception:
-                    months_f = 1.0
-                try:
-                    mrr_estimate += float(amount or 0.0) / months_f
-                except Exception:
-                    pass
-            result["mrr_estimate"] = mrr_estimate
+                WHERE {_EXTERNAL_TX_SQL} AND NOT ({_ANALYTICS_SUCCESS_SQL})
+                  AND {_MSK_DAY_SQL} BETWEEN ? AND ?
+                GROUP BY state ORDER BY COUNT(*) DESC
+                """, (current["start"], current["end"]),
+            ))
     except sqlite3.Error as e:
-        logging.error(f"Failed to get sales overview: {e}")
+        logging.error("Failed to get sales overview: %s", e)
+    result["pending_payments"] = result["failed_or_pending_by_status"].get("pending", 0)
+    result["new_payers_30d"] = result["d30"]["new_payers"]
+    result["total_payers"] = result["all"]["unique_payers"]
+    result["repeat_payers"] = result["all"]["repeat_payers"]
     return result
 
 
 def get_revenue_series(days: int = 30) -> dict:
-    """Ряд выручки/транзакций по дням для графика раздела «Продажи и аналитика».
-    Использует тот же SQL-фильтр успешности, что и get_sales_overview()."""
-    series = {"revenue": {}, "transactions": {}}
+    """Непрерывный ряд поступлений с нулями во все дни без оплат."""
+    dates = _calendar_days(days)
+    series = {"revenue": dict.fromkeys(dates, 0.0), "transactions": dict.fromkeys(dates, 0)}
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
+            for day, revenue, count in conn.execute(
                 f"""
-                SELECT date(created_date) AS day, COALESCE(SUM(amount_rub), 0), COUNT(*)
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                  AND date(created_date) >= date('now', ?)
+                SELECT {_MSK_DAY_SQL} AS day, TOTAL(amount_rub), COUNT(*)
+                FROM transactions WHERE {_INCOME_SQL} AND {_MSK_DAY_SQL} BETWEEN ? AND ?
                 GROUP BY day
-                ORDER BY day
-                """,
-                (f"-{max(1, int(days)) - 1} days",),
-            )
-            for day, revenue, cnt in cursor.fetchall() or []:
-                series["revenue"][day] = float(revenue or 0.0)
-                series["transactions"][day] = int(cnt or 0)
+                """, (dates[0], dates[-1]),
+            ):
+                series["revenue"][day] = revenue
+                series["transactions"][day] = count
     except sqlite3.Error as e:
-        logging.error(f"Failed to get revenue series: {e}")
+        logging.error("Failed to get revenue series: %s", e)
     return series
 
 
@@ -365,20 +272,20 @@ def get_trial_key_stats() -> dict:
 
     - active_trial_users: пользователи с ключом tag='trial' и expire_at в будущем
     - total_trial_used: users.trial_used = 1
-    - extended_trial_*: DISTINCT user_id с успешной транзакцией action='extend',
-      где metadata.key_id указывает на первый ключ пользователя (trial выдаётся
-      первым), и users.trial_used = 1.
+    - extended_trial_*: способ первого успешного продления самого раннего
+      сохранившегося ключа у пользователя с trial_used = 1.
 
     Важно: при продлении key_id НЕ меняется (UPDATE vpn_keys), но tag
     перезаписывается на 'paid' (см. process_successful_payment в bot/handlers.py),
     поэтому нельзя фильтровать текущий tag='trial' для продлений — используем
-    связку «первый ключ пользователя» + trial_used.
+    связку «первый ключ пользователя» + trial_used только как оценку.
     """
     result = {
         "active_trial_users": 0,
         "total_trial_used": 0,
         "extended_trial_real_money": 0,
         "extended_trial_via_referral_balance": 0,
+        "extended_trial_via_balance": 0,
     }
     try:
         with sqlite3.connect(DB_FILE) as conn:
@@ -398,55 +305,45 @@ def get_trial_key_stats() -> dict:
             cursor.execute("SELECT COUNT(*) FROM users WHERE trial_used = 1")
             result["total_trial_used"] = int((cursor.fetchone() or [0])[0] or 0)
 
-            # Первый ключ пользователя (по created_at, затем key_id).
-            # Продление триала: action=extend + metadata.key_id == этот первый ключ.
-            first_key_match_sql = """
-                CAST(json_extract(t.metadata, '$.key_id') AS INTEGER) = (
-                    SELECT k2.key_id
-                    FROM vpn_keys k2
-                    WHERE k2.user_id = t.user_id
-                    ORDER BY datetime(COALESCE(k2.created_at, '1970-01-01')) ASC, k2.key_id ASC
-                    LIMIT 1
+            # Исторические metadata могут не быть JSON. Более поздние продления
+            # не должны повторно засчитать переход по другому способу оплаты.
+            cursor.execute(
+                f"""
+                WITH keys AS (
+                    SELECT k.user_id, k.key_id, k.created_at,
+                           ROW_NUMBER() OVER (PARTITION BY k.user_id ORDER BY datetime(k.created_at), k.key_id) AS seq
+                    FROM vpn_keys k JOIN users u ON u.telegram_id = k.user_id
+                    WHERE u.trial_used = 1
+                ), extensions AS (
+                    SELECT {_income_sql("t")} AS external, lower(trim(t.payment_method)) AS method,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY t.user_id ORDER BY datetime(t.created_date), t.transaction_id
+                           ) AS seq
+                    FROM transactions t JOIN keys k ON k.user_id = t.user_id AND k.seq = 1
+                    WHERE {_ANALYTICS_SUCCESS_SQL} AND t.amount_rub > 0
+                      AND datetime(t.created_date) >= datetime(k.created_at)
+                      AND CASE WHEN json_valid(t.metadata) THEN
+                          json_extract(t.metadata, '$.action') = 'extend'
+                          AND json_extract(t.metadata, '$.key_id') = k.key_id END
                 )
-            """
-
-            cursor.execute(
-                f"""
-                SELECT COUNT(DISTINCT t.user_id)
-                FROM transactions t
-                JOIN users u ON u.telegram_id = t.user_id
-                WHERE u.trial_used = 1
-                  AND {_SUCCESS_TX_SQL}
-                  AND {_REAL_MONEY_SQL}
-                  AND json_extract(t.metadata, '$.action') = 'extend'
-                  AND json_extract(t.metadata, '$.key_id') IS NOT NULL
-                  AND {first_key_match_sql}
+                SELECT COUNT(*) FILTER (WHERE external),
+                       COUNT(*) FILTER (WHERE method IN ('referralbalance','referral_balance')),
+                       COUNT(*) FILTER (WHERE method = 'balance')
+                FROM extensions WHERE seq = 1
                 """
             )
-            result["extended_trial_real_money"] = int((cursor.fetchone() or [0])[0] or 0)
-
-            cursor.execute(
-                f"""
-                SELECT COUNT(DISTINCT t.user_id)
-                FROM transactions t
-                JOIN users u ON u.telegram_id = t.user_id
-                WHERE u.trial_used = 1
-                  AND {_SUCCESS_TX_SQL}
-                  AND LOWER(COALESCE(t.payment_method, '')) = 'referralbalance'
-                  AND json_extract(t.metadata, '$.action') = 'extend'
-                  AND json_extract(t.metadata, '$.key_id') IS NOT NULL
-                  AND {first_key_match_sql}
-                """
-            )
-            result["extended_trial_via_referral_balance"] = int((cursor.fetchone() or [0])[0] or 0)
+            (result["extended_trial_real_money"], result["extended_trial_via_referral_balance"],
+             result["extended_trial_via_balance"]) = cursor.fetchone()
     except sqlite3.Error as e:
         logging.error(f"Failed to get trial key stats: {e}")
     return result
 
 
-def get_top_buyers(limit: int = 10) -> list[dict]:
-    """Топ пользователей по покупкам (Этап 6.4): сумма, число успешных транзакций, средний чек."""
+def get_top_buyers(limit: int = 10, days: int | None = None) -> list[dict]:
+    """Топ плательщиков по внешним поступлениям за период."""
     result: list[dict] = []
+    today = get_msk_time().date()
+    start = (today - timedelta(days=days - 1)).isoformat() if days else None
     try:
         with sqlite3.connect(DB_FILE) as conn:
             conn.row_factory = sqlite3.Row
@@ -456,290 +353,127 @@ def get_top_buyers(limit: int = 10) -> list[dict]:
                 SELECT
                     t.user_id,
                     u.username,
-                    u.total_spent,
                     COUNT(*) AS successful_tx,
-                    COALESCE(SUM(t.amount_rub), 0) AS revenue
+                    TOTAL(t.amount_rub) AS revenue,
+                    AVG(t.amount_rub) AS avg_check
                 FROM transactions t
                 LEFT JOIN users u ON u.telegram_id = t.user_id
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
+                WHERE {_income_sql("t")}
+                  AND (:start IS NULL OR {_MSK_DAY_SQL} BETWEEN :start AND :today)
                 GROUP BY t.user_id
-                ORDER BY revenue DESC
-                LIMIT ?
+                ORDER BY revenue DESC, t.user_id
+                LIMIT :limit
                 """,
-                (max(1, int(limit)),),
+                {"start": start, "today": today.isoformat(), "limit": max(1, int(limit))},
             )
-            for row in cursor.fetchall():
-                d = dict(row)
-                cnt = int(d.get("successful_tx") or 0)
-                d["avg_check"] = (float(d.get("revenue") or 0.0) / cnt) if cnt > 0 else 0.0
-                result.append(d)
+            result = [dict(row) for row in cursor]
     except sqlite3.Error as e:
         logging.error(f"Failed to get top buyers: {e}")
     return result
 
 
 def get_coupons_analytics() -> list[dict]:
-    """Аналитика купонов/промокодов (Этап 6.3) поверх существующих таблиц
-    promo_codes / promo_code_usages — без создания новой системы купонов."""
-    result: list[dict] = []
+    """Один заказ — одно применение. Не подбираем платёж по пользователю или дате."""
+    from math import ceil
+
     try:
         with sqlite3.connect(DB_FILE) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute("SELECT * FROM promo_codes ORDER BY created_at DESC")
-            codes = [dict(r) for r in cursor.fetchall()]
-
-            cursor.execute(
-                """
-                SELECT code, COUNT(*) AS uses, COALESCE(SUM(applied_amount), 0) AS discount_sum
-                FROM promo_code_usages
-                GROUP BY code
-                """
-            )
-            usage_map = {row["code"]: dict(row) for row in cursor.fetchall()}
-
-            # Выручка по купону: сопоставляем order_id использования с payment_id транзакции,
-            # при отсутствии совпадения по order_id пробуем найти по user_id+ближайшему времени.
-            cursor.execute(
-                f"""
-                SELECT payment_id, user_id, amount_rub, created_date
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                """
-            )
-            tx_by_payment_id = {}
-            tx_by_user: dict[int, list] = {}
-            for payment_id, user_id, amount_rub, created_date in cursor.fetchall() or []:
-                if payment_id:
-                    tx_by_payment_id[payment_id] = float(amount_rub or 0.0)
-                tx_by_user.setdefault(user_id, []).append(float(amount_rub or 0.0))
-
-            cursor.execute("SELECT code, order_id, user_id FROM promo_code_usages")
-            revenue_by_code: dict[str, float] = {}
-            for code, order_id, user_id in cursor.fetchall() or []:
-                amount = None
-                if order_id and order_id in tx_by_payment_id:
-                    amount = tx_by_payment_id[order_id]
-                elif user_id in tx_by_user and tx_by_user[user_id]:
-                    amount = tx_by_user[user_id][0]
-                if amount is not None:
-                    revenue_by_code[code] = revenue_by_code.get(code, 0.0) + amount
-
-            for c in codes:
-                code = c["code"]
-                usage = usage_map.get(code, {"uses": 0, "discount_sum": 0.0})
-                uses = int(usage.get("uses") or 0)
-                limit_total = c.get("usage_limit_total")
-                c["uses"] = uses
-                c["discount_sum"] = float(usage.get("discount_sum") or 0.0)
-                c["revenue"] = float(revenue_by_code.get(code, 0.0))
-                c["usage_conversion_pct"] = (uses / limit_total * 100.0) if limit_total else None
-                try:
-                    c["is_expired"] = bool(c.get("valid_until")) and str(c["valid_until"]) < _now_str()
-                except Exception:
-                    c["is_expired"] = False
-                c["days_left"] = None
-                if c.get("valid_until") and not c["is_expired"]:
-                    try:
-                        vu_raw = str(c["valid_until"])
-                        vu_dt = datetime.fromisoformat(vu_raw.replace(" ", "T")) if "T" not in vu_raw else datetime.fromisoformat(vu_raw)
-                        delta = vu_dt - datetime.now()
-                        c["days_left"] = max(0, delta.days + (1 if delta.seconds > 0 else 0))
-                    except Exception:
-                        c["days_left"] = None
+            # Older databases may have duplicate order IDs (the unique index
+            # could not be installed). Do not give the same payment to two codes.
+            rows = conn.execute(f"""
+                WITH usages AS (
+                    SELECT code, user_id, order_id, applied_amount,
+                           COUNT(*) OVER (PARTITION BY order_id) AS order_uses
+                    FROM promo_code_usages
+                ), totals AS (
+                    SELECT u.code, COUNT(*) AS uses, COUNT(DISTINCT u.user_id) AS unique_users,
+                           SUM(u.applied_amount) AS discount_sum, COUNT(t.payment_id) AS matched_orders,
+                           SUM(CASE WHEN {_income_sql('t')} THEN t.amount_rub ELSE 0 END) AS income
+                    FROM usages u LEFT JOIN transactions t
+                      ON u.order_uses = 1 AND trim(u.order_id) <> '' AND u.order_id = t.payment_id
+                      AND u.user_id = t.user_id AND {_ANALYTICS_SUCCESS_SQL}
+                    GROUP BY u.code
+                )
+                SELECT c.*, COALESCE(a.uses, 0) AS uses, COALESCE(a.unique_users, 0) AS unique_users,
+                       COALESCE(a.discount_sum, 0) AS discount_sum, COALESCE(a.matched_orders, 0) AS matched_orders,
+                       (SELECT COUNT(*) FROM promo_code_reservations r
+                        WHERE r.code = c.code AND r.status = 'reserved') AS reserved,
+                       CASE WHEN a.uses IS NULL THEN 0 WHEN a.matched_orders > 0 THEN a.income END AS revenue,
+                       datetime(c.valid_from, '+3 hours') AS from_msk, datetime(c.valid_until, '+3 hours') AS until_msk,
+                       julianday(c.valid_until) - julianday('now') AS remaining,
+                       julianday(c.valid_from) > julianday('now') AS scheduled
+                FROM promo_codes c LEFT JOIN totals a ON a.code = c.code
+                ORDER BY revenue DESC, c.created_at DESC, c.code
+            """)
+            result = [dict(row) for row in rows]
+            for c in result:
+                c["unmatched_uses"] = c["uses"] - c["matched_orders"]
+                limit_total = c["usage_limit_total"]
+                c["limit_used_pct"] = c["uses"] / limit_total * 100 if limit_total else None
+                # Checkout reserves a slot before redemption, so used_total
+                # can exceed the number of recorded discounts.
+                occupied = max(c["used_total"] or 0, c["uses"] + c["reserved"])
+                remaining = c["remaining"]
+                c["is_expired"] = remaining is not None and remaining < 0
+                c["days_left"] = None if remaining is None or remaining < 0 else ceil(remaining)
+                if c["is_expired"]:
+                    c["status"] = "expired"
+                elif limit_total and occupied >= limit_total:
+                    c["status"] = "exhausted"
+                elif not c["is_active"]:
+                    c["status"] = "disabled"
+                elif c["scheduled"]:
+                    c["status"] = "scheduled"
+                else:
+                    c["status"] = "active"
                 c["targeting_plans_label"] = _promo_plans_label(c.get("applicable_plan_ids"))
                 c["targeting_segment_label"] = _promo_segment_label(c.get("segment_type"), c.get("segment_value"))
-                result.append(c)
-
-            result.sort(key=lambda c: c["revenue"], reverse=True)
+            return result
     except sqlite3.Error as e:
         logging.error(f"Failed to get coupons analytics: {e}")
-    return result
-
-
-def get_server_cost_entries(*, only_active: bool = False) -> list[dict]:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            query = "SELECT * FROM server_cost_entries"
-            if only_active:
-                query += " WHERE status = 'active'"
-            query += " ORDER BY created_at DESC"
-            cursor.execute(query)
-            return [dict(r) for r in cursor.fetchall()]
-    except sqlite3.Error as e:
-        logging.error(f"Failed to get server cost entries: {e}")
         return []
 
 
-def create_server_cost_entry(
-    server_label: str,
-    *,
-    linked_host_name: str | None = None,
-    provider: str | None = None,
-    location: str | None = None,
-    monthly_cost: float = 0.0,
-    currency: str = "RUB",
-    status: str = "active",
-    started_at=None,
-    ended_at=None,
-    comment: str | None = None,
-) -> int | None:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                INSERT INTO server_cost_entries
-                    (server_label, linked_host_name, provider, location, monthly_cost, currency, status, started_at, ended_at, comment)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    (server_label or "").strip(),
-                    (linked_host_name or None),
-                    (provider or None),
-                    (location or None),
-                    float(monthly_cost or 0.0),
-                    (currency or "RUB").strip() or "RUB",
-                    (status or "active").strip() or "active",
-                    started_at,
-                    ended_at,
-                    (comment or None),
-                ),
-            )
-            conn.commit()
-            return cursor.lastrowid
-    except sqlite3.Error as e:
-        logging.error(f"Failed to create server cost entry: {e}")
-        return None
-
-
-def update_server_cost_entry(entry_id: int, **fields) -> bool:
-    allowed = {
-        "server_label", "linked_host_name", "provider", "location",
-        "monthly_cost", "currency", "status", "started_at", "ended_at", "comment",
-    }
-    sets, params = [], []
-    for k, v in fields.items():
-        if k in allowed:
-            sets.append(f"{k} = ?")
-            params.append(v)
-    if not sets:
-        return False
-    sets.append("updated_at = CURRENT_TIMESTAMP")
-    params.append(int(entry_id))
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(f"UPDATE server_cost_entries SET {', '.join(sets)} WHERE id = ?", params)
-            conn.commit()
-            return cursor.rowcount > 0
-    except sqlite3.Error as e:
-        logging.error(f"Failed to update server cost entry {entry_id}: {e}")
-        return False
-
-
-def delete_server_cost_entry(entry_id: int) -> bool:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM server_cost_entries WHERE id = ?", (int(entry_id),))
-            conn.commit()
-            return cursor.rowcount > 0
-    except sqlite3.Error as e:
-        logging.error(f"Failed to delete server cost entry {entry_id}: {e}")
-        return False
-
-
-def get_economics_summary() -> dict:
-    """Приблизительная экономика (Этап 7.3): расходы по провайдеру/локации,
-    итог расходов, сопоставление с выручкой за 30 дней (без точной unit-экономики)."""
-    result = {
-        "total_monthly_cost_by_currency": {},
-        "by_provider": [],
-        "by_location": [],
-        "revenue_30d": 0.0,
-        "gross_profit_estimate_by_currency": {},
-    }
-    try:
-        entries = get_server_cost_entries(only_active=True)
-        by_provider: dict[str, float] = {}
-        by_location: dict[str, float] = {}
-        by_currency: dict[str, float] = {}
-        for e in entries:
-            cost = float(e.get("monthly_cost") or 0.0)
-            currency = e.get("currency") or "RUB"
-            provider = e.get("provider") or "N/A"
-            location = e.get("location") or "N/A"
-            by_provider[provider] = by_provider.get(provider, 0.0) + cost
-            by_location[location] = by_location.get(location, 0.0) + cost
-            by_currency[currency] = by_currency.get(currency, 0.0) + cost
-
-        result["total_monthly_cost_by_currency"] = by_currency
-        result["by_provider"] = [{"provider": k, "monthly_cost": v} for k, v in sorted(by_provider.items(), key=lambda x: -x[1])]
-        result["by_location"] = [{"location": k, "monthly_cost": v} for k, v in sorted(by_location.items(), key=lambda x: -x[1])]
-
-        overview = get_sales_overview()
-        revenue_30d = float((overview.get("d30") or {}).get("revenue") or 0.0)
-        result["revenue_30d"] = revenue_30d
-        # Оценка маржи только для RUB (основная валюта проекта), остальные валюты — только расходы без сопоставления.
-        rub_cost = by_currency.get("RUB", 0.0)
-        result["gross_profit_estimate_by_currency"]["RUB"] = revenue_30d - rub_cost
-    except Exception as e:
-        logging.error(f"Failed to get economics summary: {e}")
-    return result
-
-
 def get_revenue_forecast() -> dict:
-    """Прозрачный прогноз (Этап 4.6/9): скользящее среднее за 7 дней + линейная
-    экстраполяция до конца текущего месяца. Помечается как оценка в UI."""
+    """Факт месяца с сегодняшним днём + оценка только будущих полных дней."""
     from calendar import monthrange
+
+    today = get_msk_time().date()
+    days_left = monthrange(today.year, today.month)[1] - today.day
     result = {
         "daily_avg_revenue_7d": 0.0,
         "daily_avg_transactions_7d": 0.0,
         "revenue_so_far_this_month": 0.0,
-        "days_left_in_month": 0,
+        "transactions_so_far_this_month": 0,
+        "days_left_in_month": days_left,
         "forecast_revenue_month_end": 0.0,
         "forecast_transactions_month_end": 0,
     }
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
+            rev7, cnt7, rev_month, cnt_month = conn.execute(
                 f"""
-                SELECT COALESCE(SUM(amount_rub), 0), COUNT(*)
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                  AND date(created_date) >= date('now', '-6 days')
-                """
+                SELECT TOTAL(amount_rub) FILTER (WHERE day >= :week AND day < :today),
+                       COUNT(*) FILTER (WHERE day >= :week AND day < :today),
+                       TOTAL(amount_rub) FILTER (WHERE day >= :month),
+                       COUNT(*) FILTER (WHERE day >= :month)
+                FROM (SELECT amount_rub, {_MSK_DAY_SQL} AS day FROM transactions WHERE {_INCOME_SQL})
+                WHERE day BETWEEN min(:month, :week) AND :today
+                """,
+                {"week": (today - timedelta(days=7)).isoformat(),
+                 "month": today.replace(day=1).isoformat(), "today": today.isoformat()},
+            ).fetchone()
+            result.update(
+                daily_avg_revenue_7d=rev7 / 7,
+                daily_avg_transactions_7d=cnt7 / 7,
+                revenue_so_far_this_month=rev_month,
+                transactions_so_far_this_month=cnt_month,
+                forecast_revenue_month_end=rev_month + rev7 / 7 * days_left,
+                forecast_transactions_month_end=cnt_month + round(cnt7 / 7 * days_left),
             )
-            rev7, cnt7 = cursor.fetchone() or (0.0, 0)
-            daily_avg_revenue = float(rev7 or 0.0) / 7.0
-            daily_avg_tx = float(cnt7 or 0) / 7.0
-
-            now = datetime.now()
-            days_in_month = monthrange(now.year, now.month)[1]
-            days_left = max(0, days_in_month - now.day)
-
-            cursor.execute(
-                f"""
-                SELECT COALESCE(SUM(amount_rub), 0), COUNT(*)
-                FROM transactions
-                WHERE {_SUCCESS_TX_SQL} AND {_NON_BALANCE_SQL}
-                  AND strftime('%Y-%m', created_date) = strftime('%Y-%m', 'now')
-                """
-            )
-            rev_month, cnt_month = cursor.fetchone() or (0.0, 0)
-
-            result["daily_avg_revenue_7d"] = daily_avg_revenue
-            result["daily_avg_transactions_7d"] = daily_avg_tx
-            result["revenue_so_far_this_month"] = float(rev_month or 0.0)
-            result["days_left_in_month"] = days_left
-            result["forecast_revenue_month_end"] = float(rev_month or 0.0) + daily_avg_revenue * days_left
-            result["forecast_transactions_month_end"] = int(cnt_month or 0) + round(daily_avg_tx * days_left)
-    except Exception as e:
-        logging.error(f"Failed to get revenue forecast: {e}")
+    except sqlite3.Error as e:
+        logging.error("Failed to get revenue forecast: %s", e)
     return result
 
 
@@ -789,20 +523,9 @@ def update_user_stats(telegram_id: int, amount_spent: float, months_purchased: i
 def get_total_spent_sum() -> float:
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute(
-                """
-                SELECT COALESCE(SUM(amount_rub), 0.0)
-                FROM transactions
-                WHERE LOWER(COALESCE(status, '')) IN ('paid', 'completed', 'success')
-                  AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                """
-            )
-            val = cursor.fetchone()
-            return (val[0] if val else 0.0) or 0.0
+            return conn.execute(f"SELECT TOTAL(amount_rub) FROM transactions WHERE {_INCOME_SQL}").fetchone()[0]
     except sqlite3.Error as e:
-        logging.error(f"Failed to get total spent sum: {e}")
+        logging.error("Failed to get total spent sum: %s", e)
         return 0.0
 
 
@@ -850,38 +573,22 @@ def update_key_status_from_server(key_email: str, client_data) -> bool:
 
 
 def get_daily_stats_for_charts(days: int = 30) -> dict:
-    stats = {'users': {}, 'keys': {}}
+    dates = _calendar_days(days)
+    stats = {"users": dict.fromkeys(dates, 0), "keys": dict.fromkeys(dates, 0)}
     try:
         with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT date(registration_date) AS day, COUNT(*)
-                FROM users
-                WHERE registration_date >= date('now', ?)
-                GROUP BY day
-                ORDER BY day
-                """,
-                (f'-{days} days',),
-            )
-            for day, count in cursor.fetchall():
-                stats['users'][day] = count
-
-            cursor.execute(
-                """
-                SELECT date(COALESCE(created_at, updated_at, CURRENT_TIMESTAMP)) AS day, COUNT(*)
-                FROM vpn_keys
-                WHERE COALESCE(created_at, updated_at, CURRENT_TIMESTAMP) >= date('now', ?)
-                GROUP BY day
-                ORDER BY day
-                """,
-                (f'-{days} days',),
-            )
-            for day, count in cursor.fetchall():
-                stats['keys'][day] = count
+            for key, table, field in (("users", "users", "registration_date"), ("keys", "vpn_keys", "created_at")):
+                stats[key].update(conn.execute(
+                    f"""
+                    SELECT date({field}, '+3 hours') AS day, COUNT(*) FROM {table}
+                    WHERE date({field}, '+3 hours') BETWEEN ? AND ?
+                    GROUP BY day
+                    """, (dates[0], dates[-1]),
+                ))
     except sqlite3.Error as e:
         logging.error("Failed to get daily stats for charts: %s", e)
     return stats
+
 
 def get_reachability_stats() -> dict:
     """Статистика по доступности пользователей в Telegram: сколько всего

@@ -14,7 +14,7 @@
       {% endfor %}
     </div>
   {% else %}
-    <p class="hc-hint">Добавьте сквады через «Remnawave» вверху страницы.</p>
+    <p class="hc-hint">Добавьте сквады через кнопку «Remnawave» в списке пакетов.</p>
   {% endif %}
 {% endmacro %}
 
@@ -22,7 +22,7 @@
   <form action="{{ url_for('rename_host_route') }}" method="post" class="hc-inline" data-rename-host>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="old_host_name" value="{{ host.host_name }}">
-    <label>Название хоста
+    <label>Название пакета
       <input class="form-control" type="text" name="new_host_name" value="{{ host.host_name }}" required>
     </label>
     <button type="submit" class="btn btn-outline-secondary">Переименовать</button>
@@ -42,16 +42,16 @@
     {% if remnawave_squads %}<button type="submit" class="btn btn-primary">Сохранить сквады</button>{% endif %}
   </form>
   <form class="hc-block" action="{{ url_for('delete_host_route', host_name=host.host_name) }}" method="post"
-        data-confirm="Удалить хост «{{ host.host_name }}» и все его тарифы? Это действие необратимо.">
+        data-confirm="Удалить пакет «{{ host.host_name }}» и все его тарифы? Это действие необратимо.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="btn btn-outline-danger" type="submit"><i class="ti ti-trash"></i> Удалить хост и его тарифы</button>
+    <button class="btn btn-outline-danger" type="submit"><i class="ti ti-trash"></i> Удалить пакет и его тарифы</button>
   </form>
 {% endmacro %}
 
 {% macro host_traffic(host, label, gb) %}
-  <h4>{{ 'LTE хоста' if label == 'LTE' else label ~ ' · лимиты хоста' }}</h4>
+  <h4>{{ 'LTE пакета' if label == 'LTE' else label ~ ' · лимиты пакета' }}</h4>
   {% if host.lte_squad_missing %}
-    <p class="hc-warning">У хоста нет активного сквада класса LTE. Для учёта и докупки трафика подключите сквад в разделе «Хост и сквады».</p>
+    <p class="hc-warning">У пакета нет активного сквада класса LTE. Для учёта и докупки трафика подключите сквад в разделе «Пакет и сквады».</p>
   {% endif %}
   <form class="hc-inline" action="{{ url_for('update_host_lte_default_route') }}" method="post">
     {{ devices.package_scope(host, none, none) }}
@@ -68,7 +68,7 @@
   </div>
   {% if host.plans %}
     <form action="{{ url_for('copy_plan_lte_packages_to_host_route') }}" method="post" class="hc-inline hc-block"
-          data-confirm="Скопировать пакеты тарифа на хост? Дубликаты пропускаются, оригиналы останутся на тарифе.">
+          data-confirm="Скопировать пакеты тарифа в пакет? Дубликаты пропускаются, оригиналы останутся на тарифе.">
       {{ devices.package_scope(host, none, none) }}
       <label>Тариф для копирования
         <select class="form-select" name="source_plan_id">
@@ -80,22 +80,26 @@
   {% endif %}
 {% endmacro %}
 
+{% macro catalog_actions() %}
+  <div class="hc-picker-actions">
+    <button type="button" class="btn btn-outline-secondary" data-global="remnawave"><i class="ti ti-settings"></i> Remnawave</button>
+    <button type="button" class="btn btn-primary" data-global="create"><i class="ti ti-plus"></i> Добавить пакет</button>
+  </div>
+{% endmacro %}
+
 <div class="hc-catalog" data-host-catalog>
   <div class="hc-bar">
-    <h2>Хосты и тарифы</h2>
-    <div class="hc-buttons">
-      <button type="button" class="btn btn-outline-secondary" data-global="remnawave"><i class="ti ti-settings"></i> Remnawave</button>
-      <button type="button" class="btn btn-primary" data-global="create"><i class="ti ti-plus"></i> Добавить хост</button>
-    </div>
+    <h2>Пакеты и тарифы</h2>
   </div>
   <div class="hc-layout">
-    {% if hosts %}
     <div class="hc-picker">
+      {% if hosts %}
       <div class="hc-desktop">
-        <div class="hc-bar"><h3>Хосты</h3><span class="hc-count">{{ hosts|length }}</span></div>
+        {{ catalog_actions() }}
+        <div class="hc-bar"><h3>Пакеты</h3><span class="hc-count">{{ hosts|length }}</span></div>
         <div class="hc-search">
           <i class="ti ti-search" aria-hidden="true"></i>
-          <input type="search" class="form-control" aria-label="Поиск хоста" placeholder="Найти хост" data-search>
+          <input type="search" class="form-control" aria-label="Поиск пакета" placeholder="Найти пакет" data-search>
         </div>
         <div class="hc-list">
           {% for host in hosts %}
@@ -107,14 +111,17 @@
             <i class="ti ti-chevron-right"></i>
           </button>
           {% endfor %}
-          <p hidden class="hc-hint" data-no-results>Хост не найден</p>
+          <p hidden class="hc-hint" data-no-results>Пакет не найден</p>
         </div>
       </div>
-      <select class="form-select hc-mobile" aria-label="Выбрать хост" data-host-select>
+      <div class="hc-picker-mobile">{{ catalog_actions() }}</div>
+      <select class="form-select hc-mobile" aria-label="Выбрать пакет" data-host-select>
         {% for host in hosts %}<option value="{{ host.host_name }}">{{ host.host_name }}</option>{% endfor %}
       </select>
+      {% else %}
+      <div class="hc-picker-empty">{{ catalog_actions() }}</div>
+      {% endif %}
     </div>
-    {% endif %}
     <div class="hc-workspace" tabindex="-1">
       <div class="hc-body" data-screen="remnawave" hidden>
         <div class="hc-bar">
@@ -124,16 +131,16 @@
         {% include 'partials/remnawave_settings.html' %}
       </div>
       <div class="hc-body" data-screen="create" hidden>
-        <div class="hc-bar"><h3>Новый хост</h3></div>
+        <div class="hc-bar"><h3>Новый пакет</h3></div>
         <form action="{{ url_for('add_host_route') }}" method="post" data-create-host>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label>Название хоста
+          <label>Название пакета
             <input class="form-control" type="text" name="host_name" required placeholder="Например, Семейный · 3 устройства">
           </label>
           <p class="hc-hint">Адрес панели, токен и ссылка подписки берутся из общих настроек Remnawave.</p>
           <div class="hc-block">{{ squads() }}</div>
           <div class="hc-buttons">
-            <button type="submit" class="btn btn-primary">Создать хост</button>
+            <button type="submit" class="btn btn-primary">Создать пакет</button>
             <button type="button" class="btn btn-outline-secondary" data-back>Отмена</button>
           </div>
         </form>
@@ -151,11 +158,11 @@
               <div><dt>Сквады</dt><dd>{{ host.selected_squad_ids|length }}</dd></div>
             </dl>
           </header>
-          <div class="hc-tabs" aria-label="Разделы хоста">
+          <div class="hc-tabs" aria-label="Разделы пакета">
             <button type="button" data-open="plans" aria-pressed="true"><i class="ti ti-tags"></i> Тарифы</button>
             <button type="button" data-open="devices"><i class="ti ti-devices"></i> Устройства</button>
             <button type="button" data-open="lte"><i class="ti ti-bolt"></i> {{ label }}</button>
-            <button type="button" data-open="settings"><i class="ti ti-adjustments"></i> Хост и сквады</button>
+            <button type="button" data-open="settings"><i class="ti ti-adjustments"></i> Пакет и сквады</button>
           </div>
           <div class="hc-body" data-pane="plans">{{ plans.list_plans(host, label) }}</div>
           <div class="hc-body" data-pane="devices" hidden>{{ devices.host_settings(host) }}</div>
@@ -166,8 +173,8 @@
         </article>
       {% else %}
         <div class="hc-body" data-empty>
-          <h3>Добавьте первый хост</h3>
-          <p class="hc-hint">Сначала настройте подключение к Remnawave, затем создайте хост и добавьте тарифы.</p>
+          <h3>Добавьте первый пакет</h3>
+          <p class="hc-hint">Сначала настройте подключение к Remnawave, затем создайте пакет и добавьте тарифы.</p>
         </div>
       {% endfor %}
     </div>

@@ -20,7 +20,7 @@ from datetime import datetime, timezone, timedelta
 from functools import wraps
 from math import ceil
 from flask import Flask, request, render_template, redirect, url_for, flash, session, current_app, jsonify, send_file, Response, abort
-from flask_wtf.csrf import CSRFProtect, generate_csrf
+from flask_wtf.csrf import CSRFError, CSRFProtect, generate_csrf
 import secrets
 import urllib.error
 import urllib.parse
@@ -81,11 +81,13 @@ from shop_bot.data_manager.remnawave_repository import (
     get_admin_stats,
 )
 from shop_bot.data_manager.database import (
-    get_button_configs, get_button_configs_admin, create_button_config, update_button_config, 
+    get_button_configs, get_button_configs_admin, get_button_config_by_db_id,
+    create_button_config, update_button_config,
     delete_button_config, reorder_button_configs
 )
 from shop_bot.data_manager.database import update_host_remnawave_settings, get_plan_by_id, SECRET_SETTING_KEYS
 from shop_bot.data_manager.database import (
+    update_settings_block,
     add_host_squad,
     get_host_squads,
     set_host_squad_active,
@@ -128,7 +130,7 @@ from shop_bot.data_manager.database import get_all_key_ids, extend_key, set_key_
 from shop_bot.data_manager.database import (
     get_sales_overview, get_revenue_series, get_plans_analytics,
     get_payment_methods_analytics, get_referrals_analytics, get_top_referrers,
-    get_top_buyers, get_coupons_analytics, get_server_cost_entries,
+    get_top_buyers, get_coupons_analytics, purge_server_cost_entry,
     create_server_cost_entry, update_server_cost_entry, delete_server_cost_entry,
     get_economics_summary, get_revenue_forecast, get_utm_links, create_utm_link,
     get_utm_analytics, delete_utm_link,
@@ -360,132 +362,231 @@ def _send_bot_message_now(user_id: int, text: str) -> bool:
 
 
 
-ALL_SETTINGS_KEYS = [
-    "panel_login",
-    "panel_password",
-    "panel_totp_enabled",
-    "panel_totp_secret",
-    "about_text",
-    "terms_url",
-    "privacy_url",
-    "support_user",
-    "support_text",
-    "channel_url",
-    "channel_link",
-    "chat_link",
-    "telegram_bot_token",
-    "telegram_bot_username",
-    "admin_telegram_id",
-    "auto_start_main_bot",
-    "auto_start_support_bot",
-    "yookassa_shop_id",
-    "yookassa_secret_key",
-    "sbp_enabled",
-    "receipt_email",
-    "cryptobot_token",
-    "heleket_merchant_id",
-    "heleket_api_key",
-    "platega_base_url",
-    "platega_merchant_id",
-    "platega_secret",
-    "platega_active_methods",
-    "rollypay_api_key",
-    "rollypay_terminal_id",
-    "rollypay_signing_secret",
-    "rollypay_payment_method",
-    "domain",
-    "ton_wallet_address",
-    "tonapi_key",
-    "force_subscription",
-    "trial_enabled",
-    "trial_duration_days",
-    "trial_traffic_limit_gb",
-    "trial_device_limit",
-    "trial_default_host",
-    "support_forum_chat_id",
-    "ticket_auto_close_days",
-    "support_bot_token",
-    "support_bot_username",
-    "panel_brand_title",
-    "main_menu_text",
-    "main_menu_promo_text",
-    "howto_intro_text",
-    "howto_android_text",
-    "howto_ios_text",
-    "howto_windows_text",
-    "howto_linux_text",
-    "btn_trial_text",
-    "btn_profile_text",
-    "btn_my_keys_text",
-    "btn_buy_key_text",
-    "btn_topup_text",
-    "btn_referral_text",
-    "referral_share_text",
-    "gift_share_text",
-    "btn_support_text",
-    "btn_about_text",
-    "btn_howto_text",
-    "btn_admin_text",
-    "btn_back_to_menu_text",
-    "backup_interval_days",
-    "monitoring_enabled",
-    "monitoring_interval_sec",
-    "monitoring_cpu_threshold",
-    "monitoring_mem_threshold",
-    "monitoring_disk_threshold",
-    "monitoring_alert_cooldown_sec",
-    "yoomoney_enabled",
-    "yoomoney_wallet",
-    "yoomoney_secret",
+# Only directly writable settings belong here. The TOTP secret is generated
+# server-side and the logo URL is derived from the uploaded file.
+SETTINGS_BLOCKS = {
+    "panel": ("panel_login", "panel_password"),
+    "totp": ("panel_totp_enabled",),
+    "backups": ("backup_interval_days",),
+    "email": ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from_email", "smtp_use_tls"),
+    "monitoring": (
+        "monitoring_enabled", "monitoring_interval_sec", "monitoring_cpu_threshold",
+        "monitoring_mem_threshold", "monitoring_disk_threshold", "monitoring_alert_cooldown_sec",
+    ),
+    "bot": ("telegram_bot_token", "telegram_bot_username", "admin_telegram_id", "auto_start_main_bot"),
+    "support-bot": (
+        "support_bot_token", "support_bot_username", "support_forum_chat_id",
+        "ticket_auto_close_days", "auto_start_support_bot",
+    ),
+    "referrals": ("enable_referral_days_bonus",),
+    "trial": (
+        "trial_enabled", "trial_duration_days", "trial_traffic_limit_gb",
+        "trial_device_limit", "trial_default_host",
+    ),
+    "franchise": (
+        "franchise_enabled", "franchise_menu_button_visible",
+        "franchise_commission_percent", "franchise_min_withdraw_rub",
+    ),
+    "auto-renew": ("auto_renew_globally_enabled", "auto_renew_hours_before"),
+    "checkout": ("payment_email_prompt_enabled", "payment_label_balance"),
+    "yookassa": (
+        "payment_label_yookassa_card", "payment_label_yookassa_sbp", "receipt_email",
+        "yookassa_shop_id", "yookassa_secret_key", "sbp_enabled",
+    ),
+    "cryptobot": ("payment_label_cryptobot", "cryptobot_token"),
+    "heleket": ("payment_label_heleket", "heleket_merchant_id", "heleket_api_key", "domain"),
+    "platega": (
+        "payment_label_platega", "platega_base_url", "platega_merchant_id",
+        "platega_secret", "platega_active_methods",
+    ),
+    "rollypay": (
+        "payment_label_rollypay", "rollypay_terminal_id", "rollypay_api_key",
+        "rollypay_signing_secret", "rollypay_payment_method",
+    ),
+    "tonconnect": ("payment_label_tonconnect", "ton_wallet_address", "tonapi_key"),
+    "stars": ("payment_label_stars", "stars_enabled", "stars_per_rub"),
+    "yoomoney": (
+        "payment_label_yoomoney", "yoomoney_enabled", "yoomoney_wallet", "yoomoney_secret",
+        "yoomoney_api_token", "yoomoney_client_id", "yoomoney_client_secret", "yoomoney_redirect_uri",
+    ),
+    "webapp": ("webapp_enabled", "webapp_title"),
+    "phone": ("phone_request_enabled",),
+    "domains": ("webapp_domain", "webapp_port", "site_origin", "webapp_ssl_email"),
+    "content": (
+        "about_text", "support_text", "main_menu_text",
+        "referral_share_text", "gift_share_text", "main_menu_promo_text",
+    ),
+    "buttons": (
+        "btn_back_to_menu_text",
+        "key_info_show_connect_device",
+    ),
+    "links": (
+        "terms_url", "privacy_url", "support_user", "channel_url",
+        "force_subscription", "channel_link", "chat_link",
+    ),
+}
 
-    "payment_label_balance",
-    "payment_label_yookassa_card",
-    "payment_label_yookassa_sbp",
-    "payment_label_platega",
-    "payment_label_rollypay",
-    "payment_label_cryptobot",
-    "payment_label_heleket",
-    "payment_label_tonconnect",
-    "payment_label_stars",
-    "payment_label_yoomoney",
+# Older clients can still submit individual known fields without a block.
+MAIN_MENU_LABEL_SETTINGS = {
+    "trial": "btn_trial_text",
+    "profile": "btn_profile_text",
+    "my_keys": "btn_my_keys_text",
+    "buy_key": "btn_buy_key_text",
+    "topup": "btn_topup_text",
+    "referral": "btn_referral_text",
+    "support": "btn_support_text",
+    "about": "btn_about_text",
+    "admin": "btn_admin_text",
+}
+ALL_SETTINGS_KEYS = frozenset().union(*SETTINGS_BLOCKS.values(), MAIN_MENU_LABEL_SETTINGS.values(), {
+    "panel_brand_title", "webapp_logo", "webapp_icon",
+    "remnawave_base_url", "remnawave_api_token", "remnawave_subscription_url",
+})
+ADMIN_MENU_HIDDEN_CALLBACKS = {
+    "admin_monitor", "admin_backup_db", "admin_restore_db",
+    "admin_admins_menu", "admin_plans", "admin_trial",
+}
+SETTINGS_CHECKBOXES = {
+    "panel_totp_enabled", "enable_referral_days_bonus", "force_subscription",
+    "key_info_show_connect_device", "payment_email_prompt_enabled",
+    "auto_start_main_bot", "auto_start_support_bot", "monitoring_enabled", "sbp_enabled",
+    "stars_enabled", "trial_enabled", "yoomoney_enabled", "franchise_enabled",
+    "franchise_menu_button_visible", "webapp_enabled", "phone_request_enabled",
+    "auto_renew_globally_enabled", "smtp_use_tls",
+}
+PRESERVE_IF_BLANK = SECRET_SETTING_KEYS | {
+    "panel_password", "smtp_password", "telegram_bot_token", "support_bot_token",
+    "platega_secret", "yoomoney_secret", "yoomoney_client_secret", "yoomoney_api_token",
+}
 
-    "stars_per_rub",
-    "stars_enabled",
-    "yoomoney_api_token",
-    "yoomoney_client_id",
-    "yoomoney_client_secret",
-    "yoomoney_redirect_uri",
-    "key_info_show_connect_device",
-    "key_info_show_howto",
-    "payment_email_prompt_enabled",
-    "enable_referral_days_bonus",
-    "franchise_enabled",
-    "franchise_menu_button_visible",
-    "franchise_commission_percent",
-    "franchise_min_withdraw_rub",
 
-    "auto_renew_globally_enabled",
-    "auto_renew_hours_before",
+def _settings_json_request() -> bool:
+    return (
+        request.endpoint == "settings_page" and request.method == "POST"
+        and request.accept_mimetypes.best == "application/json"
+    )
 
-    "webapp_enabled",
-    "webapp_domain",
-    "webapp_port",
-    "webapp_ssl_email",
-    "webapp_title",
-    "webapp_logo",
-    "webapp_icon",
-    "site_origin",
-    "phone_request_enabled",
-    "smtp_host",
-    "smtp_port",
-    "smtp_user",
-    "smtp_password",
-    "smtp_from_email",
-    "smtp_use_tls",
-    "remnawave_base_url",
-    "remnawave_api_token",
-    "remnawave_subscription_url",
-]
+
+def _submitted_settings(block: str | None) -> dict[str, str]:
+    fields = ALL_SETTINGS_KEYS if block is None else SETTINGS_BLOCKS[block]
+    changes = {}
+    for key in fields:
+        if key in SETTINGS_CHECKBOXES:
+            # Only a complete block guarantees that an absent box is unchecked.
+            if block is not None or key in request.form:
+                values = request.form.getlist(key)
+                changes[key] = "true" if values and _setting_flag_enabled(values[-1]) else "false"
+        elif key in request.form:
+            value = request.form[key]
+            if key in PRESERVE_IF_BLANK and not value.strip():
+                continue
+            changes[key] = value.strip() if key in SECRET_SETTING_KEYS else value
+    return changes
+
+
+def _prepare_totp(changes: dict[str, str]) -> tuple[str, int]:
+    enabled = _setting_flag_enabled(get_setting("panel_totp_enabled"))
+    confirm = request.form.get("panel_totp_confirm", "").strip()
+    # On the second submission the QR has been shown, but the checkbox
+    # still reflects the disabled state until verification succeeds.
+    if changes["panel_totp_enabled"] == "false" and (enabled or not confirm):
+        return "TOTP выключен.", 200
+
+    secret = decrypt_managed_bot_token(get_setting("panel_totp_secret") or "")
+    if not secret:
+        changes["panel_totp_secret"] = encrypt_managed_bot_token(pyotp.random_base32())
+    elif enabled:
+        return "Настройки сохранены.", 200
+    elif confirm:
+        if not pyotp.TOTP(secret).verify(confirm, valid_window=1):
+            return "Неверный код TOTP. Введите текущий код из приложения.", 400
+        changes["panel_totp_enabled"] = "true"
+        return "TOTP включён. Дальше для входа нужен код из приложения.", 200
+
+    changes["panel_totp_enabled"] = "false"
+    return (
+        "Отсканируйте QR в приложении на телефоне (или введите секрет вручную) "
+        "и сохраните настройки с кодом из приложения — тогда TOTP включится.",
+        200,
+    )
+
+
+def _save_settings_block(block: str | None):
+    from werkzeug.utils import secure_filename
+
+    def respond(message, status=200, **extra):
+        if _settings_json_request():
+            if block == "totp":
+                extra["reload"] = True
+            return jsonify(ok=status == 200, message=message, **extra), status
+        flash(message, "success" if status == 200 else "warning")
+        if request.form.get("next_page") == "button-constructor":
+            return redirect(url_for("button_constructor_page"))
+        tab = block if block in SETTINGS_BLOCKS else request.form.get("next_hash", "").strip().lstrip("#")
+        return redirect(url_for("settings_page", tab=tab or "panel"))
+
+    if block is not None and (block not in SETTINGS_BLOCKS or len(request.form.getlist("settings_block")) != 1):
+        return respond("Неизвестный раздел настроек.", 400)
+
+    changes = _submitted_settings(block)
+    message = "Настройки сохранены."
+    extra = {}
+    if "ticket_auto_close_days" in changes:
+        days, error = validate_ticket_auto_close_days(changes["ticket_auto_close_days"])
+        if error:
+            return respond(error, 400)
+        changes["ticket_auto_close_days"] = str(days)
+
+    if "panel_password" in changes:
+        password = changes["panel_password"].encode("utf-8")
+        if len(password) > 72:
+            return respond("Пароль панели не должен превышать 72 байта.", 400)
+        changes["panel_password"] = bcrypt.hashpw(password, bcrypt.gensalt()).decode("utf-8")
+
+    if "panel_totp_enabled" in changes:
+        message, status = _prepare_totp(changes)
+        if status != 200:
+            return respond(message, status)
+
+    logo = request.files.get("webapp_logo_file") if block in (None, "webapp") else None
+    if logo and logo.filename:
+        ext = os.path.splitext(secure_filename(logo.filename))[1].lower()
+        if ext not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            return respond("Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.", 400)
+        uploads = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "uploads")
+        os.makedirs(uploads, exist_ok=True)
+        filename = f"webapp_logo{ext}"
+        logo.save(os.path.join(uploads, filename))
+        changes["webapp_logo"] = f"/uploads/{filename}?v={int(time.time())}"
+
+    bonus = changes.pop("enable_referral_days_bonus", None)
+    if bonus is not None:
+        revision = request.form.get("referral_revision", type=int)
+        if bonus != get_setting("enable_referral_days_bonus"):
+            if not referral_tiers.update_legacy({"enable_referral_days_bonus": bonus}, revision):
+                return respond("Настройка бонуса не сохранена: условия программы изменились.", 409)
+            extra["revision"] = revision + 1
+        else:
+            extra["revision"] = int(get_setting("referral_revision") or 0)
+
+    update_settings_block(changes)
+    if "franchise_enabled" in changes:
+        _apply_franchise_runtime(franchise_settings())
+    return respond(message, **extra)
+
+
+def _sync_main_menu_label_setting(button: dict | None) -> None:
+    """Keep the fallback menu label in step with the constructor button text."""
+    if not button or button.get("menu_type") != "main_menu":
+        return
+    setting_key = MAIN_MENU_LABEL_SETTINGS.get(button.get("button_id"))
+    text = (button.get("text") or "").strip()
+    if not setting_key or not text:
+        return
+    if button.get("button_id") == "my_keys":
+        text = text.replace(" ({len(user_keys)})", "").replace("({len(user_keys)})", "").strip()
+    if text:
+        update_setting(setting_key, text)
 
 
 # === Franchise settings management (module level) ===
@@ -716,6 +817,11 @@ def create_webhook_app(bot_controller_instance):
     csrf = CSRFProtect()
     csrf.init_app(flask_app)
 
+    @flask_app.errorhandler(CSRFError)
+    def csrf_error(error):
+        if _settings_json_request():
+            return jsonify(ok=False, message="Обновите страницу и повторите сохранение."), 400
+        return error
 
     def _handle_promo_after_payment(metadata: dict) -> None:
         try:
@@ -855,6 +961,8 @@ def create_webhook_app(bot_controller_instance):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if session.get('logged_in') is not True:
+                if _settings_json_request():
+                    return jsonify(ok=False, message="Войдите в панель заново."), 401
                 return redirect(url_for('login_page'))
             return f(*args, **kwargs)
         return decorated_function
@@ -1061,10 +1169,12 @@ def create_webhook_app(bot_controller_instance):
         return jsonify(data)
 
 
+    # === Раздел «Продажи и аналитика» ===
+
     @flask_app.route('/statistics')
     @login_required
-    def statistics_page():
-        """Страница статистики (обзор)."""
+    def analytics_statistics_page():
+        """Общая статистика по прежнему адресу панели."""
         # Hosts / servers
         try:
             hosts = get_all_hosts() or []
@@ -1109,42 +1219,6 @@ def create_webhook_app(bot_controller_instance):
             clients_active = 0
         clients_no_sub = max(0, clients_total - clients_active)
 
-        # Payments (transactions)
-        payments_total = 0
-        payments_sum = 0.0
-        payments_today = 0
-        payments_today_sum = 0.0
-        try:
-            db_path = str(rw_repo.database.DB_FILE)
-            with sqlite3.connect(db_path) as conn:
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    SELECT COUNT(*), COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    """
-                )
-                row = cur.fetchone() or (0, 0)
-                payments_total = int(row[0] or 0)
-                payments_sum = float(row[1] or 0.0)
-
-                cur.execute(
-                    """
-                    SELECT COUNT(*), COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND date(created_date) = date('now')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    """
-                )
-                row = cur.fetchone() or (0, 0)
-                payments_today = int(row[0] or 0)
-                payments_today_sum = float(row[1] or 0.0)
-        except Exception:
-            pass
-
         # Referrals
         referrals_total = 0
         referrals_today = 0
@@ -1159,7 +1233,7 @@ def create_webhook_app(bot_controller_instance):
                     SELECT COUNT(*)
                     FROM users
                     WHERE referred_by IS NOT NULL
-                      AND date(registration_date) = date('now')
+                      AND date(registration_date, '+3 hours') = date('now', '+3 hours')
                     """
                 )
                 referrals_today = int((cur.fetchone() or [0])[0] or 0)
@@ -1198,10 +1272,10 @@ def create_webhook_app(bot_controller_instance):
             'clients_active': clients_active,
             'clients_no_sub': clients_no_sub,
             'clients_today_new': clients_today_new,
-            'payments_total': payments_total,
-            'payments_sum': payments_sum,
-            'payments_today': payments_today,
-            'payments_today_sum': payments_today_sum,
+            'payments_total': a.get('total_payments', 0),
+            'payments_sum': a.get('total_income', 0.0),
+            'payments_today': a.get('today_payments', 0),
+            'payments_today_sum': a.get('today_income', 0.0),
             'referrals_total': referrals_total,
             'referrals_today': referrals_today,
             'servers_total': servers_total,
@@ -1218,16 +1292,10 @@ def create_webhook_app(bot_controller_instance):
         # Charts
         daily = get_daily_stats_for_charts(days=30) or {'users': {}, 'keys': {}}
 
-        from datetime import date
-        def _labels(days: int) -> list[str]:
-            today = date.today()
-            return [(today - timedelta(days=i)).isoformat() for i in reversed(range(days))]
-
-        labels30 = _labels(30)
-        labels7 = _labels(7)
-
-        payments_map: dict[str, float] = {}
-        referrals_map: dict[str, int] = {}
+        payments_map = get_revenue_series(days=7)['revenue']
+        labels30 = list(daily['users'])
+        labels7 = list(payments_map)
+        referrals_map = dict.fromkeys(labels30, 0)
         plans_labels: list[str] = []
         plans_values: list[int] = []
         try:
@@ -1235,58 +1303,23 @@ def create_webhook_app(bot_controller_instance):
             with sqlite3.connect(db_path) as conn:
                 cur = conn.cursor()
 
-                # Payments series (last 7 days)
-                cur.execute(
-                    """
-                    SELECT date(created_date) AS day, COALESCE(SUM(amount_rub), 0)
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                      AND date(created_date) >= date('now', '-6 days')
-                      AND LOWER(COALESCE(payment_method, '')) <> 'balance'
-                    GROUP BY day
-                    ORDER BY day
-                    """
-                )
-                for day, total in cur.fetchall() or []:
-                    payments_map[str(day)] = float(total or 0.0)
-
                 # Referrals series (last 30 days)
                 cur.execute(
                     """
-                    SELECT date(registration_date) AS day, COUNT(*)
+                    SELECT date(registration_date, '+3 hours') AS day, COUNT(*)
                     FROM users
                     WHERE referred_by IS NOT NULL
-                      AND date(registration_date) >= date('now', '-29 days')
+                      AND date(registration_date, '+3 hours') BETWEEN ? AND ?
                     GROUP BY day
                     ORDER BY day
-                    """
+                    """, (labels30[0], labels30[-1]),
                 )
                 for day, cnt in cur.fetchall() or []:
                     referrals_map[str(day)] = int(cnt or 0)
 
-                # Plans popularity (all time, based on metadata.plan_name)
-                cur.execute(
-                    """
-                    SELECT metadata
-                    FROM transactions
-                    WHERE status IN ('paid','success','succeeded')
-                    """
-                )
-                counts: dict[str, int] = {}
-                for (meta,) in cur.fetchall() or []:
-                    if not meta:
-                        name = 'N/A'
-                    else:
-                        try:
-                            m = json.loads(meta)
-                            name = (m.get('plan_name') or 'N/A')
-                        except Exception:
-                            name = 'N/A'
-                    name = str(name).strip() or 'N/A'
-                    counts[name] = counts.get(name, 0) + 1
-                top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
-                plans_labels = [k for k, _ in top]
-                plans_values = [v for _, v in top]
+                top = get_plans_analytics(limit=8)
+                plans_labels = [f"{p['host_name']} · {p['plan_name']}" for p in top]
+                plans_values = [p['sales'] for p in top]
         except Exception:
             pass
 
@@ -1301,58 +1334,82 @@ def create_webhook_app(bot_controller_instance):
         }
 
         common_data = get_common_template_data()
-        return render_template('statistics.html', metrics=metrics, chart_data=chart_data, **common_data)
+        return render_template('analytics/statistics.html', active_tab='statistics',
+                               metrics=metrics, chart_data=chart_data, **common_data)
 
-    # === Раздел «Продажи и аналитика» ===
+    def _analytics_days():
+        days = request.args.get('days', 30, type=int)
+        return days if days in (7, 30, 90) else 30
 
     @flask_app.route('/analytics')
     @login_required
     def analytics_overview_page():
-        overview = get_sales_overview()
-        forecast = get_revenue_forecast()
-        users_no_real_pay = get_users_without_real_payment_with_keys()
-        trial_stats = get_trial_key_stats()
+        days = _analytics_days()
         common_data = get_common_template_data()
         return render_template(
             'analytics/overview.html',
             active_tab='overview',
-            overview=overview,
-            forecast=forecast,
-            users_no_real_pay=users_no_real_pay,
-            trial_stats=trial_stats,
+            days=days,
+            overview=get_sales_overview(days=days),
+            series=get_revenue_series(days=days),
+            top_buyers=get_top_buyers(limit=15, days=days),
+            users_no_real_pay=get_users_without_real_payment_with_keys(),
+            trial_stats=get_trial_key_stats(),
             **common_data,
         )
 
     @flask_app.route('/analytics/overview_charts.json')
     @login_required
     def analytics_overview_charts_json():
-        days = request.args.get('days', 30, type=int)
-        series = get_revenue_series(days=days)
-        return jsonify(series)
+        return jsonify(get_revenue_series(days=_analytics_days()))
+
+    def _journal_filters():
+        args = request.args
+        days = args.get('days', type=int)
+        sort_by = args.get('sort_by')
+        return {
+            'search': args.get('q', '').strip(),
+            'status': args.get('status', '').strip().lower(),
+            'method': args.get('method', '').strip(),
+            'purpose': args.get('purpose', '').strip().lower(),
+            'kind': args.get('kind', '').strip().lower(),
+            'days': days if days in (7, 30, 90) else None,
+            'reconcile': args.get('reconcile') == '1',
+            'sort_by': sort_by if sort_by in ('amount', 'payment_method', 'status') else 'date',
+            'sort_dir': 'asc' if args.get('sort_dir', '').lower() == 'asc' else 'desc',
+        }
 
     @flask_app.route('/analytics/transactions')
     @login_required
     def analytics_transactions_page():
-        page = request.args.get('page', 1, type=int)
+        from shop_bot.data_manager.database import get_transaction_filter_options, get_transaction_keys
+
+        filters = _journal_filters()
+
+        def journal_url(endpoint='analytics_transactions_page', **changes):
+            args = {**filters, **changes}
+            args['q'] = args.pop('search')
+            args['reconcile'] = int(args['reconcile'])
+            return url_for(endpoint, **{key: value for key, value in args.items() if value})
+
+        page = max(1, request.args.get('page', 1, type=int))
         per_page = 20
-        search = request.args.get('q')
-        sort_by = request.args.get('sort_by')
-        sort_dir = request.args.get('sort_dir')
-        transactions, total = get_transactions_paginated(
-            page=page, per_page=per_page, search=search, sort_by=sort_by, sort_dir=sort_dir,
-        )
+        transactions, total = get_transactions_paginated(page=page, per_page=per_page, **filters)
         total_pages = max(1, ceil(total / per_page))
-        common_data = get_common_template_data()
+        if page > total_pages:
+            return redirect(journal_url(page=total_pages))
         return render_template(
             'analytics/transactions.html',
             active_tab='transactions',
             transactions=transactions,
+            total=total,
             current_page=page,
             total_pages=total_pages,
-            search=search or '',
-            sort_by=sort_by or '',
-            sort_dir=sort_dir or '',
-            **common_data,
+            filters=filters,
+            options=get_transaction_filter_options(filters['reconcile']),
+            journal_url=journal_url,
+            keys=get_transaction_keys(transactions),
+            **get_common_template_data(),
         )
 
     @flask_app.route('/analytics/transactions.csv')
@@ -1360,75 +1417,114 @@ def create_webhook_app(bot_controller_instance):
     def analytics_transactions_csv():
         import csv
         import io
-        search = request.args.get('q')
-        sort_by = request.args.get('sort_by')
-        sort_dir = request.args.get('sort_dir')
-        transactions, _total = get_transactions_paginated(
-            page=1, per_page=100000, search=search, sort_by=sort_by, sort_dir=sort_dir,
-        )
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=';')
-        writer.writerow(['ID', 'Пользователь', 'Сумма RUB', 'Статус', 'Метод оплаты', 'ID провайдера', 'Тариф', 'Действие', 'Дата'])
-        for t in transactions:
-            writer.writerow([
-                t.get('transaction_id'),
-                t.get('username') or t.get('user_id'),
-                t.get('amount_rub'),
-                t.get('status'),
-                t.get('payment_method'),
-                t.get('provider_transaction_id'),
-                t.get('plan_name'),
-                t.get('action_label'),
-                t.get('created_date'),
-            ])
-        from flask import Response
+        from shop_bot.data_manager.database import iter_transaction_export
+
+        filters = _journal_filters()
+        fields = {
+            'transaction_id': 'ID', 'payment_id': 'payment_id', 'user_id': 'ID пользователя',
+            'username': 'Пользователь', 'amount_rub': 'Сумма RUB', 'status': 'Статус',
+            'payment_method': 'Метод оплаты', 'provider_transaction_id': 'ID провайдера',
+            'host_name': 'Пакет', 'plan_name': 'Тариф', 'action_label': 'Назначение', 'package': 'Докупка',
+            'key_id': 'ID ключа из платежа', 'created_msk': 'Дата (МСК)',
+        }
+        if filters['reconcile']:
+            fields.update({
+                'issue': 'Расхождение', 'ledger_status': 'Статус в журнале',
+                'pending_status': 'Статус счёта', 'pending_user_id': 'ID пользователя в счёте',
+                'pending_amount_rub': 'Сумма счёта RUB', 'pending_provider_id': 'ID провайдера в счёте',
+            })
+
+        def csv_value(value):
+            # Текст от пользователя/провайдера не должен стать формулой таблицы.
+            if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+                return "'" + value
+            return value
+
+        def generate():
+            buf = io.StringIO(newline='')
+            buf.write('\ufeff')
+            writer = csv.writer(buf, delimiter=';')
+            writer.writerow(fields.values())
+            for tx in iter_transaction_export(**filters):
+                writer.writerow(csv_value(tx.get(key)) for key in fields)
+                if buf.tell() >= 65536:
+                    yield buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate()
+            if buf.tell():
+                yield buf.getvalue()
+
         return Response(
-            buf.getvalue().encode('utf-8-sig'),
+            generate(),
             mimetype='text/csv',
-            headers={'Content-Disposition': 'attachment; filename=transactions.csv'},
+            headers={'Content-Disposition': 'attachment; filename=transactions.csv', 'Cache-Control': 'no-store'},
         )
 
     @flask_app.route('/analytics/plans')
     @login_required
     def analytics_plans_page():
-        plans = get_plans_analytics(limit=50)
-        common_data = get_common_template_data()
-        return render_template('analytics/plans.html', active_tab='plans', plans=plans, **common_data)
+        days = request.args.get('days', type=int)
+        days = days if days in (7, 30, 90) else None
+        package = request.args.get('package', '')
+        order = 'revenue' if request.args.get('sort') == 'revenue' else 'sales'
+        plans = get_plans_analytics(limit=None, days=days)
+        packages = sorted({p['host_name'] for p in plans}, key=str.casefold)
+        if package:
+            if package not in packages:
+                packages.append(package)
+            plans = [p for p in plans if p['host_name'] == package]
+        if order == 'revenue':
+            plans.sort(key=lambda p: p['revenue'], reverse=True)
+        return render_template(
+            'analytics/plans.html', active_tab='plans', plans=plans,
+            packages=packages, package=package, days=days, order=order,
+            **get_common_template_data(),
+        )
 
     @flask_app.route('/analytics/payment-methods')
     @login_required
     def analytics_payment_methods_page():
-        methods = get_payment_methods_analytics()
+        days = _analytics_days()
+        methods = get_payment_methods_analytics(days=days)
         common_data = get_common_template_data()
-        return render_template('analytics/payment_methods.html', active_tab='payment_methods', methods=methods, **common_data)
+        return render_template('analytics/payment_methods.html', active_tab='payment_methods',
+                               methods=methods, days=days, **common_data)
 
     @flask_app.route('/analytics/referrals')
     @login_required
     def analytics_referrals_page():
         referrals = get_referrals_analytics()
         top_referrers = get_top_referrers(limit=15)
-        top_buyers = get_top_buyers(limit=15)
         common_data = get_common_template_data()
         return render_template(
             'analytics/referrals.html',
             active_tab='referrals',
             referrals=referrals,
             top_referrers=top_referrers,
-            top_buyers=top_buyers,
             **common_data,
         )
 
+    # Прежние /analytics/... остаются для закладок и открытых форм.
+    # Основной маршрут регистрируется первым, чтобы url_for строил /promotion/...
     @flask_app.route('/analytics/coupons')
+    @flask_app.route('/promotion/coupons')
     @login_required
-    def analytics_coupons_page():
+    def promotion_coupons_page():
         coupons = get_coupons_analytics()
+        status = request.args.get('status', '')
+        query = request.args.get('q', '').strip().casefold()
+        if status:
+            coupons = [c for c in coupons if c['status'] == status]
+        if query:
+            coupons = [c for c in coupons if query in c['code'].casefold() or query in (c['description'] or '').casefold()]
         plans = get_all_plans() or []
         common_data = get_common_template_data()
-        return render_template('analytics/coupons.html', active_tab='coupons', coupons=coupons, plans=plans, **common_data)
+        return render_template('promotion/coupons.html', active_tab='coupons', coupons=coupons, plans=plans, **common_data)
 
     @flask_app.route('/analytics/coupons/create', methods=['POST'])
+    @flask_app.route('/promotion/coupons/create', methods=['POST'])
     @login_required
-    def analytics_coupons_create_route():
+    def promotion_coupons_create_route():
         code = (request.form.get('code') or '').strip()
         discount_percent = (request.form.get('discount_percent') or '').strip()
         discount_amount = (request.form.get('discount_amount') or '').strip()
@@ -1441,9 +1537,18 @@ def create_webhook_app(bot_controller_instance):
         segment_value_raw = (request.form.get('segment_value') or '').strip()
         plan_ids_raw = request.form.getlist('applicable_plan_ids')
 
+        def promo_time(raw):
+            # datetime-local is displayed in Moscow; the promo service expects naive UTC.
+            if not raw:
+                return None
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone(timedelta(hours=3)))
+            return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
         try:
-            valid_from = datetime.fromisoformat(valid_from_raw) if valid_from_raw else None
-            valid_until = datetime.fromisoformat(valid_until_raw) if valid_until_raw else None
+            valid_from = promo_time(valid_from_raw)
+            valid_until = promo_time(valid_until_raw)
             applicable_plan_ids = None
             if plan_ids_raw:
                 applicable_plan_ids = [int(x) for x in plan_ids_raw if str(x).strip()]
@@ -1465,48 +1570,57 @@ def create_webhook_app(bot_controller_instance):
                 segment_value=segment_value,
             )
         except ValueError as e:
-            flash(f'Не удалось создать купон: {e}', 'danger')
-            return redirect(url_for('analytics_coupons_page'))
+            flash(f'Не удалось создать промокод: {e}', 'danger')
+            return redirect(url_for('promotion_coupons_page'))
         except Exception:
             logger.warning('Ошибка создания промокода', exc_info=True)
-            flash('Не удалось создать купон: некорректные данные.', 'danger')
-            return redirect(url_for('analytics_coupons_page'))
+            flash('Не удалось создать промокод: некорректные данные.', 'danger')
+            return redirect(url_for('promotion_coupons_page'))
 
         if ok:
-            flash(f'Купон {code.strip().upper()} создан.', 'success')
+            flash(f'Промокод {code.strip().upper()} создан.', 'success')
         else:
-            flash('Не удалось создать купон: код уже существует или занят.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+            flash('Не удалось создать промокод: код уже существует или занят.', 'danger')
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/toggle', methods=['POST'])
+    @flask_app.route('/promotion/coupons/<path:code>/toggle', methods=['POST'])
     @login_required
-    def analytics_coupons_toggle_route(code):
+    def promotion_coupons_toggle_route(code):
         make_active = (request.form.get('is_active') == '1')
         ok = rw_repo.update_promo_code_status(code, is_active=make_active)
         if ok:
-            flash(f'Купон {code.strip().upper()} {"активирован" if make_active else "деактивирован"}.', 'success')
+            flash(f'Промокод {code.strip().upper()} {"включён" if make_active else "выключен"}.', 'success')
         else:
-            flash('Не удалось изменить статус купона.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+            flash('Не удалось изменить статус промокода.', 'danger')
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/coupons/<path:code>/delete', methods=['POST'])
+    @flask_app.route('/promotion/coupons/<path:code>/delete', methods=['POST'])
     @login_required
-    def analytics_coupons_delete_route(code):
+    def promotion_coupons_delete_route(code):
         ok = rw_repo.delete_promo_code(code)
         if ok:
-            flash(f'Купон {code.strip().upper()} удалён.', 'success')
+            flash(f'Промокод {code.strip().upper()} удалён.', 'success')
         else:
-            flash('Не удалось удалить купон.', 'danger')
-        return redirect(url_for('analytics_coupons_page'))
+            flash('Не удалось удалить промокод.', 'danger')
+        return redirect(url_for('promotion_coupons_page'))
 
     @flask_app.route('/analytics/utm')
+    @flask_app.route('/promotion/utm')
     @login_required
-    def analytics_utm_page():
+    def promotion_utm_page():
         links = get_utm_analytics()
-        bot_username = (get_setting('telegram_bot_username') or '').strip()
+        query = request.args.get('q', '').strip().casefold()
+        if query:
+            links = [link for link in links if any(
+                query in (link[key] or '').casefold()
+                for key in ('slug', 'label', 'source', 'medium', 'campaign')
+            )]
+        bot_username = (get_setting('telegram_bot_username') or '').strip().lstrip('@')
         common_data = get_common_template_data()
         return render_template(
-            'analytics/utm.html',
+            'promotion/utm.html',
             active_tab='utm',
             links=links,
             bot_username=bot_username,
@@ -1514,8 +1628,9 @@ def create_webhook_app(bot_controller_instance):
         )
 
     @flask_app.route('/analytics/utm/create', methods=['POST'])
+    @flask_app.route('/promotion/utm/create', methods=['POST'])
     @login_required
-    def analytics_utm_create_route():
+    def promotion_utm_create_route():
         slug = (request.form.get('slug') or '').strip()
         ok = create_utm_link(
             slug,
@@ -1531,18 +1646,19 @@ def create_webhook_app(bot_controller_instance):
         if ok:
             flash('UTM-метка создана.', 'success')
         else:
-            flash('Не удалось создать метку (пустой/занятый slug).', 'danger')
-        return redirect(url_for('analytics_utm_page'))
+            flash('Проверьте бюджет и код метки: он должен быть уникальным, от 1 до 60 символов (A–Z, a–z, 0–9, _ и -).', 'danger')
+        return redirect(url_for('promotion_utm_page'))
 
     @flask_app.route('/analytics/utm/<path:slug>/delete', methods=['POST'])
+    @flask_app.route('/promotion/utm/<path:slug>/delete', methods=['POST'])
     @login_required
-    def analytics_utm_delete_route(slug):
+    def promotion_utm_delete_route(slug):
         ok = delete_utm_link(slug)
         if ok:
             flash(f'UTM-метка "{slug}" удалена.', 'success')
         else:
             flash('Не удалось удалить метку.', 'danger')
-        return redirect(url_for('analytics_utm_page'))
+        return redirect(url_for('promotion_utm_page'))
 
     # === Раздел «Рефералка» ===
 
@@ -1688,45 +1804,129 @@ def create_webhook_app(bot_controller_instance):
     @flask_app.route('/analytics/economics')
     @login_required
     def analytics_economics_page():
-        entries = get_server_cost_entries()
-        summary = get_economics_summary()
-        common_data = get_common_template_data()
+        return _economics_view()
+
+    def _economics_view(*, error=None, edit_id=None):
+        from datetime import date
+        from shop_bot.data_manager import server_costs
+
+        today = server_costs.now().date()
+        first = today.replace(day=1)
+        previous = first - timedelta(days=1)
+        periods = [
+            ('Сегодня', today, today),
+            ('7 дней', today - timedelta(days=6), today),
+            ('30 дней', today - timedelta(days=29), today),
+            ('Этот месяц', first, today),
+            ('Прошлый месяц', previous.replace(day=1), previous),
+        ]
+        view = request.args.get('view', 'servers')
+        if view not in ('servers', 'history', 'expenses') or error:
+            view = 'servers'
+        kind = request.args.get('kind', '')
+        server_id = request.args.get('server', type=int)
+        try:
+            start = date.fromisoformat(request.args['start']) if request.args.get('start') else None
+            end = date.fromisoformat(request.args['end']) if request.args.get('end') else today
+            if (start and start > end) or end > today:
+                raise ValueError
+        except ValueError:
+            flash('Проверьте даты. Укажите период по сегодняшний день включительно.', 'danger')
+            return redirect(url_for('analytics_economics_page'))
+        summary = get_economics_summary(start or end.replace(day=1), end, include_income=view == 'expenses')
+        entries = summary['entries'] + summary['archived']
+        feed = []
+        if view == 'history':
+            feed = server_costs.event_feed(entries, server_id=server_id, kind=kind, start=start, end=end)
+        common = get_common_template_data()
+        packages = sorted({row['host_name'] for row in common['hosts'] if row.get('host_name')})
         return render_template(
             'analytics/economics.html',
-            active_tab='economics',
-            entries=entries,
-            summary=summary,
-            **common_data,
-        )
+            active_tab='economics', summary=summary, periods=periods, view=view, packages=packages,
+            feed=feed, event_types=server_costs.EVENT_FILTERS, server_id=server_id, kind=kind,
+            entries=entries, error=error, edit_id=edit_id, **common,
+        ), 400 if error else 200
+
+    def _economics_save(operation, message, *, edit_id=None, view=None):
+        try:
+            if not operation():
+                flash('Запись не найдена или уже перенесена в историю.', 'warning')
+            else:
+                flash(message, 'success')
+        except ValueError as exc:
+            if edit_id is not None:
+                return _economics_view(error=str(exc), edit_id=edit_id)
+            flash(str(exc), 'danger')
+        except sqlite3.Error:
+            logger.exception('Не удалось сохранить изменения в журнале серверов')
+            flash('Не удалось сохранить изменения. Повторите попытку.', 'danger')
+        return redirect(url_for('analytics_economics_page', view=view,
+                                start=request.args.get('start'), end=request.args.get('end')))
+
+    def _economics_actor():
+        return session.get('username') or get_setting('panel_login') or 'admin'
+
+    def _economics_fields(*, creating=False):
+        from shop_bot.data_manager.server_costs import FIELDS, MSK
+
+        fields = {field: request.form[field] for field in FIELDS if field in request.form}
+        fields['actor'] = _economics_actor()
+        if creating:
+            fields.setdefault('server_label', '')
+            fields.setdefault('monthly_cost', '')
+            if request.form.get('started_at'):
+                try:
+                    start = datetime.fromisoformat(request.form['started_at'])
+                    if start.tzinfo is not None or start.year < 1970:
+                        raise ValueError
+                except ValueError:
+                    raise ValueError('Укажите корректное начало учёта по Москве.') from None
+                fields['started_at'] = start.replace(tzinfo=MSK)
+        return fields
 
     @flask_app.route('/analytics/economics/create', methods=['POST'])
     @login_required
     def analytics_economics_create_route():
-        create_server_cost_entry(
-            request.form.get('server_label') or '',
-            linked_host_name=request.form.get('linked_host_name') or None,
-            provider=request.form.get('provider') or None,
-            location=request.form.get('location') or None,
-            monthly_cost=float(request.form.get('monthly_cost') or 0),
-            currency=request.form.get('currency') or 'RUB',
-            status=request.form.get('status') or 'active',
-            comment=request.form.get('comment') or None,
-        )
-        flash('Запись о расходах добавлена.', 'success')
-        return redirect(url_for('analytics_economics_page'))
+        return _economics_save(lambda: create_server_cost_entry(**_economics_fields(creating=True)),
+                               'Сервер добавлен.', edit_id=0)
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/edit', methods=['POST'])
+    @login_required
+    def analytics_economics_edit_route(entry_id: int):
+        return _economics_save(
+            lambda: update_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             **_economics_fields()),
+            'Изменения сохранены.', edit_id=entry_id)
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/status', methods=['POST'])
+    @login_required
+    def analytics_economics_status_route(entry_id: int):
+        return _economics_save(
+            lambda: update_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             status=request.form.get('status'), actor=_economics_actor()),
+            'Состояние сервера изменено.')
 
     @flask_app.route('/analytics/economics/<int:entry_id>/delete', methods=['POST'])
     @login_required
     def analytics_economics_delete_route(entry_id: int):
-        delete_server_cost_entry(entry_id)
-        flash('Запись удалена.', 'success')
-        return redirect(url_for('analytics_economics_page'))
+        return _economics_save(
+            lambda: delete_server_cost_entry(entry_id, revision=request.form.get('revision'),
+                                             actor=_economics_actor()),
+            'Сервер перенесён в историю. Начисления остановлены.', view='history')
+
+    @flask_app.route('/analytics/economics/<int:entry_id>/purge', methods=['POST'])
+    @login_required
+    def analytics_economics_purge_route(entry_id: int):
+        return _economics_save(
+            lambda: purge_server_cost_entry(entry_id, confirmed=request.form.get('confirm') == 'yes'),
+            'Карточка и события удалены. Сохранены только обезличенные суммы по дням и валютам.',
+            view='history')
 
     @flask_app.route('/analytics/forecast')
     @login_required
     def analytics_forecast_page():
         forecast = get_revenue_forecast()
-        plans = get_plans_analytics(limit=5)
+        plans = get_plans_analytics(limit=None, days=30)
         common_data = get_common_template_data()
         return render_template(
             'analytics/forecast.html',
@@ -1738,192 +1938,182 @@ def create_webhook_app(bot_controller_instance):
 
     # ─── Рассылки ───────────────────────────────────────────────────────────────
 
+    from itsdangerous import BadSignature, URLSafeTimedSerializer
+    from shop_bot.data_manager.db import broadcasts
+
+    def _broadcast_tokens():
+        return URLSafeTimedSerializer(current_app.secret_key, salt='broadcast-preview')
+
+    def _broadcast_confirmation():
+        try:
+            return _broadcast_tokens().loads(request.form.get('preview', ''), max_age=900)
+        except BadSignature:
+            raise ValueError('Перед запуском заново проверьте аудиторию.') from None
+
+    def _broadcast_time(value):
+        if not value:
+            return '—'
+        try:
+            dt = datetime.fromisoformat(value)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone(timedelta(hours=3))).strftime('%d.%m.%Y %H:%M')
+        except ValueError:
+            return '—'
+
     @flask_app.route('/analytics/broadcasts')
+    @flask_app.route('/promotion/broadcasts')
+    @flask_app.route('/promotion')
     @login_required
-    def analytics_broadcasts_page():
-        campaigns = get_broadcast_campaigns()
-        for c in campaigns:
-            c['stats'] = get_broadcast_stats(c['id'])
+    def promotion_broadcasts_page():
+        from shop_bot.broadcast_delivery import html_to_plain
+
+        view = request.args.get('view', 'list')
+        if view not in {'list', 'new', 'edit', 'preview', 'history'}:
+            abort(404)
+        campaigns = get_broadcast_campaigns() if view == 'list' else []
+        campaign = None
+        preview = None
+        page = min(1000000, max(1, request.args.get('page', 1, type=int)))
+        runs = []
+        legacy_runs = []
+        if view in {'edit', 'preview', 'history'}:
+            campaign = get_broadcast_campaign(request.args.get('campaign_id', 0, type=int))
+            if not campaign:
+                abort(404)
+            if broadcast_campaign_finished(campaign):
+                view = 'history'
+            if view == 'preview':
+                preview = broadcasts.broadcast_preview(campaign, with_overlap=True)
+                preview.pop('recipients')
+                preview['token'] = _broadcast_tokens().dumps(preview.pop('fingerprint'))
+                preview['body'] = html_to_plain(campaign['text_html'])
+            if view == 'history':
+                runs = broadcasts.get_broadcast_runs(campaign['id'], limit=21, offset=(page - 1) * 20)
+                if page == 1:
+                    legacy_runs = broadcasts.legacy_broadcast_runs(campaign['id'])
+        summaries = broadcasts.broadcast_campaign_summaries() if campaigns or campaign else {}
+        for c in campaigns or ([campaign] if campaign else []):
+            c['state'] = broadcasts.broadcast_campaign_state(c)
             c['audience_label'] = broadcast_audience_label(c)
-            try:
-                c['selected_hosts'] = json.loads(c.get('filter_hosts') or '[]')
-            except (TypeError, ValueError):
-                c['selected_hosts'] = []
-            try:
-                c['selected_plans'] = [int(item) for item in json.loads(c.get('filter_plans') or '[]')]
-            except (TypeError, ValueError):
-                c['selected_plans'] = []
+            c.update(broadcasts.broadcast_targeting_fields(c))
+            c['stats'] = summaries.get(c['id'], {'total_sends': 0})
+            c['latest'] = c['stats'].get('latest')
+            if c['latest'] and c['latest']['status'] == 'running':
+                c['state'] = 'running'
+                if view in {'edit', 'preview'}:
+                    return redirect(url_for('promotion_broadcasts_page', view='history', campaign_id=c['id']))
         hosts = []
-        for host in get_all_hosts() or []:
-            host_name = str(host.get('host_name') or '').strip()
-            if not host_name:
-                continue
-            hosts.append({
-                'host_name': host_name,
-                'plans': get_plans_for_host(host_name) or [],
-            })
-        common_data = get_common_template_data()
+        if view in {'new', 'edit', 'preview'}:
+            for host in get_all_hosts() or []:
+                name = str(host.get('host_name') or '').strip()
+                if name:
+                    hosts.append({'host_name': name, 'plans': get_plans_for_host(name) or []})
+            if campaign:
+                names = {p['plan_id']: p['plan_name'] for h in hosts for p in h['plans']}
+                campaign['plan_titles'] = [names.get(pid, f'Тариф #{pid}') for pid in campaign['selected_plans']]
+                campaign['missing_plans'] = [pid for pid in campaign['selected_plans'] if pid not in names]
+                campaign['missing_hosts'] = [
+                    name for name in campaign['selected_hosts'] if name not in {h['host_name'] for h in hosts}
+                ]
         return render_template(
-            'analytics/broadcasts.html',
-            active_tab='broadcasts',
-            campaigns=campaigns,
-            broadcast_hosts=hosts,
-            **common_data,
+            'promotion/broadcasts.html', active_tab='broadcasts', campaigns=campaigns, campaign=campaign,
+            broadcast_hosts=hosts, view=view, preview=preview, runs=runs[:20], has_next=len(runs) > 20,
+            page=page, legacy_runs=legacy_runs, broadcast_time=_broadcast_time, **get_common_template_data(),
         )
+
+    def _save_broadcast(campaign_id=None):
+        from shop_bot.broadcast_delivery import html_to_plain
+
+        name = request.form.get('name', '').strip()
+        text = request.form.get('text_html', '').strip()
+        mode = request.form.get('schedule_mode', 'once')
+        try:
+            if not name or not html_to_plain(text):
+                raise ValueError('Заполните название и текст рассылки.')
+            interval = request.form.get('interval_hours', '72')
+            if not interval.isdecimal() or len(interval) > 4 or not 1 <= int(interval) <= 8760:
+                raise ValueError('Интервал должен быть от 1 до 8760 часов.')
+            plans = request.form.getlist('filter_plans')
+            if any(not pid.isdecimal() or len(pid) > 18 or int(pid) < 1 for pid in plans):
+                raise ValueError('Проверьте выбранные тарифы.')
+            params = dict(
+                name=name, text_html=text, interval_hours=int(interval), draft=True, schedule_mode=mode,
+                target_segment=request.form.get('target_segment', 'inactive'),
+                spend_compare=request.form.get('spend_compare', ''), spend_amount=request.form.get('spend_amount'),
+                filter_hosts=request.form.getlist('filter_hosts'), filter_plans=plans,
+                no_repeat=request.form.get('no_repeat') == '1',
+            )
+            if campaign_id is None:
+                campaign_id = create_broadcast_campaign(**params)
+            elif not update_broadcast_campaign(campaign_id, **params):
+                campaign_id = None
+            if not campaign_id:
+                raise ValueError('Не удалось сохранить черновик. Проверьте статус рассылки.')
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('promotion_broadcasts_page', view='edit' if campaign_id else 'new',
+                                    campaign_id=campaign_id))
+        flash('Черновик сохранён. Отправка не запущена.', 'success')
+        return redirect(url_for('promotion_broadcasts_page', view='preview', campaign_id=campaign_id))
 
     @flask_app.route('/analytics/broadcasts/create', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/create', methods=['POST'])
     @login_required
-    def analytics_broadcasts_create():
-        name = (request.form.get('name') or '').strip()
-        text_html = (request.form.get('text_html') or '').strip()
-        interval_hours = request.form.get('interval_hours', '72')
-        if not name or not text_html:
-            flash('Заполните название и текст рассылки.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        try:
-            interval_hours = max(1, int(interval_hours))
-        except (ValueError, TypeError):
-            interval_hours = 72
-        try:
-            targeting = normalize_broadcast_targeting(
-                request.form.get('target_segment', 'inactive'),
-                spend_compare=request.form.get('spend_compare', ''),
-                spend_amount=request.form.get('spend_amount', ''),
-                filter_hosts=request.form.getlist('filter_hosts'),
-                filter_plans=request.form.getlist('filter_plans'),
-                no_repeat=request.form.get('no_repeat') == '1',
-            )
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        cid = create_broadcast_campaign(
-            name,
-            text_html,
-            interval_hours,
-            targeting['target_segment'],
-            spend_compare=targeting['spend_compare'],
-            spend_amount=targeting['spend_amount'],
-            filter_hosts=targeting['filter_hosts'],
-            filter_plans=targeting['filter_plans'],
-            no_repeat=bool(targeting['no_repeat']),
-        )
-        if cid:
-            flash(f'Рассылка «{name}» создана.', 'success')
-        else:
-            flash('Ошибка при создании рассылки.', 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+    def promotion_broadcasts_create():
+        return _save_broadcast()
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/update', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/update', methods=['POST'])
     @login_required
-    def analytics_broadcasts_update(campaign_id):
-        name = (request.form.get('name') or '').strip()
-        text_html = (request.form.get('text_html') or '').strip()
-        interval_hours = request.form.get('interval_hours', '72')
-        if not name or not text_html:
-            flash('Заполните название и текст рассылки.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        try:
-            interval_hours = max(1, int(interval_hours))
-        except (ValueError, TypeError):
-            interval_hours = 72
-        try:
-            targeting = normalize_broadcast_targeting(
-                request.form.get('target_segment', 'inactive'),
-                spend_compare=request.form.get('spend_compare', ''),
-                spend_amount=request.form.get('spend_amount', ''),
-                filter_hosts=request.form.getlist('filter_hosts'),
-                filter_plans=request.form.getlist('filter_plans'),
-                no_repeat=request.form.get('no_repeat') == '1',
-            )
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        ok = update_broadcast_campaign(
-            campaign_id,
-            name=name,
-            text_html=text_html,
-            interval_hours=interval_hours,
-            target_segment=targeting['target_segment'],
-            spend_compare=targeting['spend_compare'],
-            spend_amount=targeting['spend_amount'],
-            filter_hosts=targeting['filter_hosts'],
-            filter_plans=targeting['filter_plans'],
-            no_repeat=bool(targeting['no_repeat']),
-        )
-        flash('Рассылка обновлена.' if ok else 'Ошибка при обновлении.', 'success' if ok else 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+    def promotion_broadcasts_update(campaign_id):
+        return _save_broadcast(campaign_id)
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/toggle', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/toggle', methods=['POST'])
     @login_required
-    def analytics_broadcasts_toggle(campaign_id):
-        new_state = toggle_broadcast_campaign(campaign_id)
-        flash(f"Рассылка {'включена' if new_state else 'выключена'}.", 'success')
-        return redirect(url_for('analytics_broadcasts_page'))
+    def promotion_broadcasts_toggle(campaign_id):
+        try:
+            enable = request.form.get('action') == 'enable'
+            toggle_broadcast_campaign(campaign_id, enable=enable, preview=_broadcast_confirmation() if enable else None)
+            flash('Расписание включено.' if enable else 'Рассылка приостановлена.', 'success')
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+        except sqlite3.Error:
+            flash('Не удалось изменить расписание.', 'danger')
+        return redirect(url_for('promotion_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/delete', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/delete', methods=['POST'])
     @login_required
-    def analytics_broadcasts_delete(campaign_id):
-        c = get_broadcast_campaign(campaign_id)
+    def promotion_broadcasts_delete(campaign_id):
         ok = delete_broadcast_campaign(campaign_id)
-        name = (c or {}).get('name', f'#{campaign_id}')
-        flash(f'Рассылка «{name}» удалена.' if ok else 'Ошибка при удалении.', 'success' if ok else 'danger')
-        return redirect(url_for('analytics_broadcasts_page'))
+        flash('Рассылка удалена.' if ok else 'Не удалось удалить рассылку.', 'success' if ok else 'danger')
+        return redirect(url_for('promotion_broadcasts_page'))
 
     @flask_app.route('/analytics/broadcasts/<int:campaign_id>/send-now', methods=['POST'])
+    @flask_app.route('/promotion/broadcasts/<int:campaign_id>/send-now', methods=['POST'])
     @login_required
-    def analytics_broadcasts_send_now(campaign_id):
-        c = get_broadcast_campaign(campaign_id)
-        if not c:
-            flash('Рассылка не найдена.', 'danger')
-            return redirect(url_for('analytics_broadcasts_page'))
-        if broadcast_campaign_finished(c):
-            flash('Эта разовая рассылка уже завершена и повторно не отправляется.', 'warning')
-            return redirect(url_for('analytics_broadcasts_page'))
-        interval_hours = int(c.get('interval_hours') or 72)
-        recipients = get_pending_broadcast_recipients(campaign_id, interval_hours)
-        mark_broadcast_run(campaign_id)
-        if not recipients:
-            flash('Нет пользователей для отправки: никто не подходит под условия или все уже получили сообщение.', 'warning')
-            return redirect(url_for('analytics_broadcasts_page'))
-        from shop_bot.broadcast_delivery import (
-            can_receive_telegram,
-            html_to_plain,
-            send_broadcast_email,
-            store_broadcast_notification,
-            user_email,
-        )
+    def promotion_broadcasts_send_now(campaign_id):
+        from shop_bot.broadcast_delivery import send_broadcast_email, store_broadcast_notification
+        from shop_bot.data_manager.scheduler import run_broadcast_campaign
 
-        text = c.get('text_html') or ''
-        email_body = html_to_plain(text)
-        email_subject = str(c.get('name') or '').strip() or 'Рассылка'
-        sent_ids = []
-        failed = 0
-        emailed = 0
-        for uid in recipients:
-            user = get_user(int(uid)) or {'telegram_id': int(uid)}
-            bot_ok = False
-            email_ok = False
-            if can_receive_telegram(user):
-                try:
-                    bot_ok = _send_bot_message_now(int(uid), text)
-                except Exception:
-                    bot_ok = False
-            if user_email(user):
-                email_ok = send_broadcast_email(user, email_subject, email_body)
-                if email_ok:
-                    emailed += 1
-            cabinet_ok = store_broadcast_notification(int(uid), email_subject, email_body)
-            if bot_ok or email_ok or cabinet_ok:
-                sent_ids.append(int(uid))
-            else:
-                failed += 1
-        if sent_ids:
-            record_broadcast_sends(campaign_id, sent_ids)
-        flash(
-            f'Отправлено: {len(sent_ids)}, не доставлено: {failed}, на почту: {emailed}.',
-            'success' if sent_ids else 'warning',
-        )
-        return redirect(url_for('analytics_broadcasts_page'))
+        async def telegram_send(uid, text):
+            return await asyncio.to_thread(_send_bot_message_now, uid, text)
+
+        try:
+            asyncio.run(run_broadcast_campaign(
+                campaign_id, source='manual', preview=_broadcast_confirmation(), telegram_send=telegram_send,
+                email_send=send_broadcast_email, notify=store_broadcast_notification,
+            ))
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+            return redirect(url_for('promotion_broadcasts_page'))
+        except Exception:
+            logger.exception('Broadcast %s: ручной запуск прерван', campaign_id)
+            flash('Не удалось завершить рассылку. Проверьте историю запусков.', 'danger')
+        return redirect(url_for('promotion_broadcasts_page', view='history', campaign_id=campaign_id))
+
 
     # ─── Webapp auto-setup ────────────────────────────────────────────────────
 
@@ -2924,6 +3114,19 @@ def create_webhook_app(bot_controller_instance):
             logger.warning(f"Не удалось отправить уведомление о реферальном балансе: {e}")
         return redirect(url_for('users_page'))
 
+    @flask_app.template_filter('key_msk')
+    def key_msk(value):
+        """Отображение дат ключа: SQLite хранит наивные даты в UTC."""
+        if not value:
+            return ''
+        try:
+            dt = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone(timedelta(hours=3))).strftime('%Y-%m-%d %H:%M:%S')
+        except (ValueError, OverflowError):
+            return str(value)
+
     @flask_app.route('/admin/keys')
     @login_required
     def admin_keys_page():
@@ -3097,6 +3300,8 @@ def create_webhook_app(bot_controller_instance):
                 "key_email": key.get('key_email') or key.get('email'),
                 "expire_at": key.get('expire_at') or key.get('expiry_date'),
                 "created_at": key.get('created_at') or key.get('created_date'),
+                "expire_msk": key_msk(key.get('expire_at') or key.get('expiry_date')),
+                "created_msk": key_msk(key.get('created_at') or key.get('created_date')),
                 "comment": (key.get('comment_key') or key.get('comment') or ''),
                 "comment_key": (key.get('comment_key') or ''),
                 "tag": key.get('tag'),
@@ -4580,137 +4785,28 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def settings_page():
         if request.method == 'POST':
-
-            webapp_logo_file = request.files.get('webapp_logo_file')
-            if webapp_logo_file and webapp_logo_file.filename:
-                try:
-                    from werkzeug.utils import secure_filename
-                    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
-                    orig_name = secure_filename(webapp_logo_file.filename)
-                    ext = os.path.splitext(orig_name)[1].lower()
-                    if ext not in allowed_ext:
-                        flash('Недопустимый формат логотипа. Разрешены: png, jpg, jpeg, webp, gif.', 'danger')
-                    else:
-                        uploads_dir = os.path.join(
-                            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            'webapp', 'uploads'
-                        )
-                        os.makedirs(uploads_dir, exist_ok=True)
-                        dest_filename = f"webapp_logo{ext}"
-                        dest_path = os.path.join(uploads_dir, dest_filename)
-                        webapp_logo_file.save(dest_path)
-                        version = int(datetime.now().timestamp())
-                        update_setting('webapp_logo', f"/uploads/{dest_filename}?v={version}")
-                except Exception as e:
-                    logger.error(f"Не удалось сохранить логотип Webapp: {e}", exc_info=True)
-                    flash('Не удалось сохранить загруженный логотип.', 'danger')
-
-            if 'panel_password' in request.form and request.form.get('panel_password'):
-                try:
-                    raw_pass = request.form.get('panel_password') or ''
-                    new_hash = bcrypt.hashpw(raw_pass.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                    update_setting('panel_password', new_hash)
-                except Exception as e:
-                    logger.error(f"Не удалось обновить пароль панели: {e}", exc_info=True)
-
-
-            
-            checkbox_keys = [
-                "enable_referral_days_bonus",
-                "force_subscription",
-                "key_info_show_connect_device",
-                "key_info_show_howto",
-                "payment_email_prompt_enabled",
-                "auto_start_main_bot",
-                "auto_start_support_bot",
-                "monitoring_enabled",
-                "sbp_enabled",
-                "stars_enabled",
-                "trial_enabled",
-                "yoomoney_enabled",
-                "franchise_enabled",
-                "franchise_menu_button_visible",
-                "webapp_enabled",
-                "phone_request_enabled",
-                "auto_renew_globally_enabled",
-                "smtp_use_tls",
-            ]
-            for checkbox_key in checkbox_keys:
-                values = request.form.getlist(checkbox_key) or ['off']
-                raw = values[-1]
-                value = 'true' if str(raw).lower() in ('on','true','1','yes') else 'false'
-                if checkbox_key == "enable_referral_days_bonus":
-                    if checkbox_key in request.form and value != get_setting(checkbox_key):
-                        revision = request.form.get("referral_revision", type=int)
-                        if not referral_tiers.update_legacy({checkbox_key: value}, revision):
-                            flash("Настройка бонуса не сохранена: условия программы изменились.", "warning")
-                    continue
-                update_setting(checkbox_key, value)
-
+            block = request.form.get("settings_block")
             try:
-                _apply_franchise_runtime(franchise_settings())
-            except Exception as e:
-                logger.warning(f"Не удалось применить франшизу после сохранения настроек: {e}")
+                return _save_settings_block(block)
+            except Exception:
+                logger.exception("Не удалось сохранить настройки панели.")
+                message = "Не удалось сохранить настройки. Повторите попытку."
+                if _settings_json_request():
+                    return jsonify(ok=False, message=message), 500
+                flash(message, "danger")
+                return redirect(url_for("settings_page", tab=block or "panel"))
 
-            for key in ALL_SETTINGS_KEYS:
-                if key in checkbox_keys or key == 'panel_password' or key == 'panel_totp_enabled':
-                    continue
-                if key == 'smtp_password' and not (request.form.get(key) or '').strip():
-                    # Пустое поле пароля SMTP при сохранении не должно затирать уже сохранённый пароль.
-                    continue
-                if key == 'remnawave_api_token' and not (request.form.get(key) or '').strip():
-                    continue
-                if key == 'panel_totp_secret':
-                    continue
-                if key in SECRET_SETTING_KEYS and not (request.form.get(key) or '').strip():
-                    continue
-                if key in request.form:
-                    if key == "ticket_auto_close_days":
-                        days, err = validate_ticket_auto_close_days(request.form.get(key))
-                        if err:
-                            flash(err, "warning")
-                            continue
-                        update_setting(key, str(days))
-                        continue
-                    update_setting(key, request.form.get(key))
+        if request.args.get("tab") == "hosts":
+            return _hosts_page()
+        return _settings_page()
 
-            want_totp = False
-            totp_box = request.form.getlist('panel_totp_enabled') or ['off']
-            want_totp = str(totp_box[-1]).lower() in ('on', 'true', '1', 'yes')
-            was_totp = str(get_setting('panel_totp_enabled') or '').lower() in ('1', 'true', 'yes', 'on')
-            totp_secret = decrypt_managed_bot_token(get_setting('panel_totp_secret') or '')
-            if want_totp:
-                if not totp_secret:
-                    totp_secret = pyotp.random_base32()
-                    update_setting('panel_totp_secret', encrypt_managed_bot_token(totp_secret))
-                confirm = (request.form.get('panel_totp_confirm') or '').strip()
-                if was_totp:
-                    update_setting('panel_totp_enabled', 'true')
-                elif totp_secret and pyotp.TOTP(totp_secret).verify(confirm, valid_window=1):
-                    update_setting('panel_totp_enabled', 'true')
-                    flash('TOTP включён. Дальше для входа нужен код из приложения.', 'success')
-                else:
-                    update_setting('panel_totp_enabled', 'false')
-                    flash(
-                        'Отсканируйте QR в приложении на телефоне (или введите секрет вручную) '
-                        'и сохраните настройки с кодом из приложения — тогда TOTP включится.',
-                        'warning',
-                    )
-            else:
-                update_setting('panel_totp_enabled', 'false')
-
-            flash('Настройки сохранены.', 'success')
-            next_hash = (request.form.get('next_hash') or '').strip() or '#panel'
-            next_tab = (next_hash[1:] if next_hash.startswith('#') else next_hash) or 'panel'
-            return redirect(url_for('settings_page', tab=next_tab))
-
-        current_settings = get_all_settings()
+    def _hosts_page():
         try:
             seed_global_remnawave_from_hosts()
-            current_settings = get_all_settings()
         except Exception:
             pass
-        hosts = get_all_hosts()
+        common_data = get_common_template_data()
+        hosts = common_data["hosts"]
         try:
             remnawave_squads = get_remnawave_squads()
         except Exception:
@@ -4783,6 +4879,13 @@ def create_webhook_app(bot_controller_instance):
             except Exception:
                 host['squad_node_overlap'] = []
 
+        return render_template(
+            "hosts.html", settings=get_all_settings(),
+            remnawave_squads=remnawave_squads, **common_data,
+        )
+
+    def _settings_page():
+        current_settings = get_all_settings()
         backups = []
         try:
             from pathlib import Path
@@ -4801,7 +4904,6 @@ def create_webhook_app(bot_controller_instance):
             backups = []
 
         common_data = get_common_template_data()
-        common_data['hosts'] = hosts
         totp_qr_data_uri = ""
         totp_secret_display = ""
         totp_plain = decrypt_managed_bot_token(current_settings.get("panel_totp_secret") or "")
@@ -4826,7 +4928,6 @@ def create_webhook_app(bot_controller_instance):
             settings=current_settings,
             npd=npd_admin_context(),
             backups=backups,
-            remnawave_squads=remnawave_squads,
             totp_qr_data_uri=totp_qr_data_uri,
             totp_secret_display=totp_secret_display,
             **common_data,
@@ -5322,10 +5423,10 @@ def create_webhook_app(bot_controller_instance):
         old_name = (request.form.get('old_host_name') or '').strip()
         new_name = (request.form.get('new_host_name') or '').strip()
         if not old_name or not new_name:
-            flash('Введите старое и новое имя хоста.', 'warning')
+            flash('Введите старое и новое имя пакета.', 'warning')
             return redirect(url_for('settings_page', tab='hosts'))
         ok = update_host_name(old_name, new_name)
-        flash('Имя хоста обновлено.' if ok else 'Не удалось переименовать хост.', 'success' if ok else 'danger')
+        flash('Имя пакета обновлено.' if ok else 'Не удалось переименовать пакет.', 'success' if ok else 'danger')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/start-support-bot', methods=['POST'])
@@ -5616,7 +5717,7 @@ def create_webhook_app(bot_controller_instance):
     def add_host_route():
         name = (request.form.get('host_name') or '').strip()
         if not name:
-            flash('Укажите название хоста.', 'danger')
+            flash('Укажите название пакета.', 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         base_url = (get_setting('remnawave_base_url') or '').strip()
@@ -5637,7 +5738,7 @@ def create_webhook_app(bot_controller_instance):
             )
         except Exception as e:
             logger.error(f"Не удалось создать хост '{name}': {e}")
-            flash(f"Не удалось создать хост '{name}'.", 'danger')
+            flash(f"Не удалось создать пакет '{name}'.", 'danger')
             return redirect(url_for('settings_page', tab='hosts'))
 
         try:
@@ -5649,7 +5750,7 @@ def create_webhook_app(bot_controller_instance):
             )
         except Exception as e:
             logger.error(f"Не удалось сохранить Remnawave-настройки для '{name}': {e}")
-            flash('Хост создан, но Remnawave-настройки сохранить не удалось.', 'warning')
+            flash('Пакет создан, но Remnawave-настройки сохранить не удалось.', 'warning')
             return redirect(url_for('settings_page', tab='hosts'))
 
         # Опционально: сразу отметить выбранные сквады каталога
@@ -5663,14 +5764,14 @@ def create_webhook_app(bot_controller_instance):
         if catalog_ids:
             set_host_squads_from_catalog(name, catalog_ids)
 
-        flash(f"Хост '{name}' успешно добавлен.", 'success')
+        flash(f"Пакет '{name}' успешно добавлен.", 'success')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/delete-host/<host_name>', methods=['POST'])
     @login_required
     def delete_host_route(host_name):
         delete_host(host_name)
-        flash(f"Хост '{host_name}' и все его тарифы были удалены.", 'success')
+        flash(f"Пакет '{host_name}' и все его тарифы были удалены.", 'success')
         return redirect(url_for('settings_page', tab='hosts'))
 
     @flask_app.route('/add-plan', methods=['POST'])
@@ -6120,7 +6221,12 @@ def create_webhook_app(bot_controller_instance):
 
             # refund.*, payout.*, deal.* и т.п. содержат в object.id не id платежа:
             # запрос /v3/payments/{id} по ним всегда даёт 404.
-            if event and not event.startswith('payment.'):
+            if event == 'refund.succeeded':
+                from shop_bot.data_manager.database import is_valid_yookassa_payment_id
+                provider_payment_id = obj.get('payment_id') if isinstance(obj, dict) else None
+                if not is_valid_yookassa_payment_id(provider_payment_id):
+                    return 'OK', 200
+            elif event and not event.startswith('payment.'):
                 logger.info(f"YooKassa webhook: event={event} object_id={provider_payment_id} (ignored)")
                 return 'OK', 200
 
@@ -6161,6 +6267,21 @@ def create_webhook_app(bot_controller_instance):
                 return 'Error', 502
 
             status = (data.get('status') or '').strip().lower()
+            if event == 'refund.succeeded':
+                # This branch never completes or cancels a payment. Verify a
+                # full reversal against the provider's original payment.
+                original = data.get('amount') or {}
+                returned = data.get('refunded_amount') or {}
+                if (status == 'succeeded' and data.get('id') == provider_payment_id
+                        and isinstance(original, dict) and isinstance(returned, dict)
+                        and original.get('currency') == returned.get('currency') == 'RUB'
+                        and isinstance(data.get('metadata'), dict)):
+                    expected = _parse_decimal_amount(original.get('value'), log_prefix='YooKassa payment')
+                    refunded = _parse_decimal_amount(returned.get('value'), log_prefix='YooKassa refund')
+                    if expected and expected.is_finite() and expected > 0 and refunded == expected:
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(data['metadata'].get('payment_id'), 'yookassa_payment_id', provider_payment_id)
+                return 'OK', 200
             if status != 'succeeded':
                 if status == 'canceled':
                     meta = data.get('metadata') or {}
@@ -6430,7 +6551,8 @@ def create_webhook_app(bot_controller_instance):
                     rec = rw_repo.get_pending_record(payment_id)
                 except Exception as e:
                     logger.error(f"Platega webhook: failed to read record for cancel {payment_id}: {e}", exc_info=True)
-                if not rec or (rec.get("status") or "").lower() == "paid":
+                paid = rec and (rec.get("status") or "").lower() == "paid"
+                if not rec or (paid and status_raw != "CHARGEBACKED"):
                     return 'OK', 200
                 if not _pending_method_allowed(rec.get("metadata"), "Platega", "Platega Crypto"):
                     return 'OK', 200
@@ -6449,6 +6571,12 @@ def create_webhook_app(bot_controller_instance):
                         payment_id,
                         remote.get("status"),
                     )
+                    return 'OK', 200
+                if paid:
+                    if (str(remote.get("status")).strip().upper() == "CHARGEBACKED"
+                            and str(remote.get("id") or txid) == txid):
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(payment_id, "platega_transaction_id", txid)
                     return 'OK', 200
                 mark_pending_canceled(payment_id, provider_transaction_id=txid)
                 return 'OK', 200
@@ -6543,7 +6671,8 @@ def create_webhook_app(bot_controller_instance):
                     rec = rw_repo.get_pending_record(cancel_pid)
                 except Exception as e:
                     logger.error(f"RollyPay webhook: failed to read record for cancel {cancel_pid}: {e}", exc_info=True)
-                if not rec or (rec.get("status") or "").lower() == "paid":
+                paid = rec and (rec.get("status") or "").lower() == "paid"
+                if not rec or (paid and event_type in ('payment.canceled', 'payment.expired')):
                     return 'OK', 200
                 if not _pending_method_allowed(rec.get("metadata"), "RollyPay"):
                     return 'OK', 200
@@ -6563,6 +6692,12 @@ def create_webhook_app(bot_controller_instance):
                         cancel_pid,
                         remote.get('order_id'),
                     )
+                    return 'OK', 200
+                if paid:
+                    if (remote_status in {'chargeback', 'refunded'}
+                            and str(remote.get('id') or provider_payment_id) == provider_payment_id):
+                        from shop_bot.contest_payments import provider_refund
+                        provider_refund(cancel_pid, 'rollypay_payment_id', provider_payment_id)
                     return 'OK', 200
                 cancel_pending_transaction(cancel_pid)
                 logger.error(
@@ -7083,6 +7218,13 @@ def create_webhook_app(bot_controller_instance):
         try:
             # Для конструктора кнопок возвращаем ВСЕ кнопки (включая неактивные)
             configs = get_button_configs_admin(menu_type, include_inactive=True)
+            if menu_type == "admin_menu":
+                configs = [cfg for cfg in configs if cfg.get("callback_data") not in ADMIN_MENU_HIDDEN_CALLBACKS]
+            configs = [
+                cfg for cfg in configs
+                if cfg.get("callback_data") != "howto_vless"
+                and not str(cfg.get("callback_data") or "").startswith("howto_")
+            ]
             return jsonify({'success': True, 'data': configs})
         except Exception as e:
             logger.error(f"Error getting button configs for {menu_type}: {e}")
@@ -7144,6 +7286,7 @@ def create_webhook_app(bot_controller_instance):
             
             if success:
                 logger.info(f"Successfully updated button {button_id}")
+                _sync_main_menu_label_setting(get_button_config_by_db_id(button_id))
                 return jsonify({'success': True, 'message': 'Button configuration updated'})
             else:
                 logger.error(f"Failed to update button {button_id}")
@@ -7544,7 +7687,11 @@ def create_webhook_app(bot_controller_instance):
     def button_constructor_page():
         """Button constructor page"""
         template_data = get_common_template_data()
-        return render_template('button_constructor.html', **template_data)
+        return render_template(
+            'button_constructor.html',
+            settings=get_all_settings(),
+            **template_data,
+        )
 
     from shop_bot.webhook_server.npd_admin import register_npd_admin
     from shop_bot.webhook_server.contest_admin import register_contest_admin

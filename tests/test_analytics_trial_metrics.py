@@ -114,6 +114,21 @@ def test_user_paid_only_referral_balance_is_counted(temp_db):
     assert stats["users_with_key_no_real_payment"] == 1
 
 
+def test_key_holders_without_income_match_overview(temp_db):
+    db = temp_db.DB_FILE
+    insert_user(db, telegram_id=7005, username="internal")
+    _insert_key(db, user_id=7005)
+    _insert_tx(db, user_id=7005, payment_method="referral_payout", amount_rub=-100)
+    _insert_tx(db, user_id=7005, payment_method="referral_transfer")
+    _insert_tx(db, user_id=7005, payment_method="Card", amount_rub=0)
+    assert temp_db.get_sales_overview()["all"]["unique_payers"] == 0
+    assert temp_db.get_users_without_real_payment_with_keys()["users_with_key_no_real_payment"] == 1
+
+    _insert_tx(db, user_id=7005, payment_method="Card", status=" Completed ", action="top_up")
+    assert temp_db.get_sales_overview()["all"]["unique_payers"] == 1
+    assert temp_db.get_users_without_real_payment_with_keys()["users_with_key_no_real_payment"] == 0
+
+
 def test_balance_purchase_after_real_topup_not_counted(temp_db):
     """Пополнил картой → купил с Balance: реальная оплата уже была."""
     from shop_bot.data_manager import database

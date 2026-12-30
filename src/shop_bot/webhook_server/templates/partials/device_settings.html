@@ -3,14 +3,14 @@
   <label>Базовый лимит устройств
     <input type="number" min="0" class="form-control pill" name="hwid_device_limit"
            value="{{ plan.raw_hwid_device_limit if plan and plan.raw_hwid_device_limit is not none else '' }}"
-           placeholder="От хоста: {{ host.hwid_default_limit or 'без лимита' }}" />
+           placeholder="От пакета: {{ host.hwid_default_limit or 'без лимита' }}" />
   </label>
-  <small class="text-secondary">Пусто — от хоста, 0 — безлимит.</small>
+  <small class="text-secondary">Пусто — от пакета, 0 — безлимит.</small>
 </div>
 <div>
   <label>Докупка устройств
     <select name="device_package_mode" class="form-select pill">
-      <option value="inherit">Пакеты хоста</option>
+      <option value="inherit">Общие пакеты</option>
       <option value="own" {% if plan and plan.device_package_mode == 'own' %}selected{% endif %}>Свои пакеты</option>
       <option value="disabled" {% if plan and plan.device_package_mode == 'disabled' %}selected{% endif %}>Выключена</option>
     </select>
@@ -20,7 +20,7 @@
   <label>Максимум с докупкой
     <input type="number" min="1" class="form-control pill" name="device_max_total"
            value="{{ plan.device_max_total if plan and plan.device_max_total else '' }}"
-           placeholder="От хоста: {{ host.device_max_total or 'не задан' }}" />
+           placeholder="От пакета: {{ host.device_max_total or 'не задан' }}" />
   </label>
 </div>
 {% endmacro %}
@@ -37,14 +37,14 @@
 
 {% macro packages(host, plan=none) %}
 <div class="hc-block">
-  <h4>Пакеты устройств {{ 'тарифа' if plan else 'хоста' }}</h4>
+  <h4>Пакеты устройств {{ 'тарифа' if plan else 'пакета' }}</h4>
   {% if plan %}
     <p class="hc-hint">
-      {% if not host.device_topup_enabled %}Докупка выключена на хосте.
+      {% if not host.device_topup_enabled %}Докупка выключена в пакете.
       {% elif not plan.hwid_device_limit %}При безлимите докупка недоступна.
       {% elif plan.device_package_mode == 'disabled' %}Докупка выключена на тарифе.
-      {% elif plan.device_package_mode == 'inherit' %}Действуют пакеты хоста. Чтобы использовать пакеты ниже, сохраните режим «Свои пакеты».
-      {% else %}Пакеты тарифа заменяют пакеты хоста.
+      {% elif plan.device_package_mode == 'inherit' %}Действуют общие пакеты. Чтобы использовать пакеты ниже, сохраните режим «Свои пакеты».
+      {% else %}Пакеты тарифа заменяют общие пакеты.
       {% endif %}
     </p>
   {% endif %}
@@ -95,8 +95,8 @@
 {% endmacro %}
 
 {% macro host_settings(host) %}
-    <h4>Устройства хоста</h4>
-    <p class="text-secondary small">Тарифы с пустым лимитом наследуют базовый лимит хоста. Максимум включает базу и все докупленные места. Выключение докупки не отменяет оплаченные места.</p>
+    <h4>Устройства пакета</h4>
+    <p class="text-secondary small">Тарифы с пустым лимитом наследуют базовый лимит пакета. Максимум включает базу и все докупленные места. Выключение докупки не отменяет оплаченные места.</p>
     <form action="{{ url_for('update_host_devices') }}" method="post">
       {{ package_scope(host, none, none) }}
       <div class="hc-fields">

@@ -1,0 +1,72 @@
+{% call setting('phone', 'Запрос телефона', ('Запрашивается' if settings.phone_request_enabled != 'false' else 'Не запрашивается'), 'телефон номер phone') %}
+  <input type="hidden" name="phone_request_enabled" value="off">
+  <div class="form-check form-switch mb-0">
+    <input class="form-check-input" type="checkbox" role="switch" id="phone_request_enabled" name="phone_request_enabled" value="true"
+      {% if settings.phone_request_enabled != 'false' %}checked{% endif %} />
+    <label class="form-check-label" for="phone_request_enabled">Запрашивать номер телефона</label>
+    <div class="form-text text-secondary">Если выключено, бот, конкурс и кабинет не просят телефон. Уже сохранённые номера остаются в карточке пользователя.</div>
+  </div>
+{% endcall %}
+
+{% call setting('trial', 'Пробный период', ('Срок: ' ~ (settings.trial_duration_days or 3) ~ ' дн. · ' ~ (settings.trial_default_host or 'Выбор группы автоматически') if settings.trial_enabled in ['true', '1'] else 'Выключен'), 'trial триал пробный доступ') %}
+  <div class="mb-3">
+    <input type="hidden" name="trial_enabled" value="false" />
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="trial_enabled" name="trial_enabled" value="true" {% if settings.trial_enabled == 'true' %}checked{% endif %}>
+      <label class="form-check-label" for="trial_enabled">Включить пробный период</label>
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="trial_duration_days">Длительность, дней</label>
+    <input class="form-control" type="number" id="trial_duration_days" name="trial_duration_days" value="{{ settings.trial_duration_days or '3' }}" />
+  </div>
+  <div class="settings-fields mb-1">
+    <div>
+      <label class="form-label" for="trial_traffic_limit_gb">Лимит трафика, ГБ</label>
+      <input class="form-control" type="number" step="0.1" id="trial_traffic_limit_gb" name="trial_traffic_limit_gb" value="{{ settings.trial_traffic_limit_gb or '0' }}" />
+    </div>
+    <div>
+      <label class="form-label" for="trial_device_limit">Лимит устройств (HWID)</label>
+      <input class="form-control" type="number" id="trial_device_limit" name="trial_device_limit" value="{{ settings.trial_device_limit or '0' }}" />
+    </div>
+  </div>
+  <p class="form-hint mb-3">0 — без ограничения трафика или числа устройств.</p>
+  <div class="mb-3">
+    <label class="form-label" for="trial_default_host">Группа тарифов</label>
+    <select class="form-select pill" id="trial_default_host" name="trial_default_host">
+      <option value="" {% if not settings.trial_default_host %}selected{% endif %}>Автоматически</option>
+      {% for host in hosts %}
+      <option value="{{ host.host_name }}" {% if settings.trial_default_host == host.host_name %}selected{% endif %}>{{ host.host_name }}</option>
+      {% endfor %}
+    </select>
+    <small class="form-hint">В автоматическом режиме пользователь выбирает группу, если их несколько.</small>
+  </div>
+{% endcall %}
+
+{% call setting('auto-renew', 'Автопродление', ('За ' ~ (settings.auto_renew_hours_before or 24) ~ ' ч до окончания' if settings.auto_renew_globally_enabled in ['true', '1'] else 'Выключено'), 'автоматическое продление списание') %}
+  <div class="mb-3">
+    <div class="form-check">
+      <input type="hidden" name="auto_renew_globally_enabled" value="off">
+      <input class="form-check-input" type="checkbox" id="auto_renew_globally_enabled" name="auto_renew_globally_enabled" value="true"
+        {% if settings.auto_renew_globally_enabled == 'true' or settings.auto_renew_globally_enabled == '1' %}checked{% endif %}>
+      <label class="form-check-label" for="auto_renew_globally_enabled">Включить автопродление глобально</label>
+    </div>
+  </div>
+  <div class="form-text text-secondary mb-4">
+    Когда включено, бот автоматически списывает с баланса пользователя стоимость тарифа и продлевает ключ.
+    Работает только для ключей, у которых пользователь индивидуально включил автопродление в карточке ключа.
+  </div>
+
+  <hr class="my-4">
+
+  <div class="mb-3">
+    <label class="form-label" for="auto_renew_hours_before">Окно срабатывания (часов до окончания)</label>
+    <input class="form-control pill-md" type="number" id="auto_renew_hours_before" name="auto_renew_hours_before"
+      value="{{ settings.auto_renew_hours_before or '24' }}"
+      min="1" max="168" step="1" placeholder="24">
+    <small class="form-text text-secondary">
+      За сколько часов до истечения ключа запускать попытку автопродления. По умолчанию: 24 ч.
+      Допустимо от 1 до 168 часов (7 дней).
+    </small>
+  </div>
+{% endcall %}

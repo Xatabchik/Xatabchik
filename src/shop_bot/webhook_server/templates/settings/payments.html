@@ -1,0 +1,299 @@
+{% call setting('checkout', 'Оформление оплаты', ('Запрашивать email · Оплата с баланса' if settings.payment_email_prompt_enabled in ['true', '1'] else 'Без запроса email · Оплата с баланса'), 'почта email баланс') %}
+  <div class="mb-3">
+    <div class="form-check">
+      <input type="hidden" name="payment_email_prompt_enabled" value="false" />
+      <input class="form-check-input" type="checkbox" id="payment_email_prompt_enabled" name="payment_email_prompt_enabled" value="true" {% if settings.payment_email_prompt_enabled == 'true' %}checked{% endif %}>
+      <label for="payment_email_prompt_enabled">Запрашивать email перед выбором способа оплаты</label>
+    </div>
+    <small class="text-secondary">Если включено — пользователь увидит шаг ввода email (можно пропустить).</small>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_balance">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_balance" name="payment_label_balance" value="{{ settings.payment_label_balance or '' }}" placeholder="💼 Оплатить с баланса" />
+    <div class="form-text text-secondary">Используется при оплате/пополнении с внутреннего баланса.</div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.yookassa_shop_id and settings.yookassa_secret_key %}
+{% call setting('yookassa', 'YooKassa', (('Карты и СБП' if settings.sbp_enabled == 'true' else 'Карты') ~ ' · Реквизиты заполнены' if configured else 'Требуется настройка'), 'юкасса юkassa карта сбп sbp', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_yookassa_card">Название кнопки в боте (карта)</label>
+    <input class="form-control" type="text" id="payment_label_yookassa_card" name="payment_label_yookassa_card" value="{{ settings.payment_label_yookassa_card or '' }}" placeholder="🏦 Банковская карта" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_yookassa_sbp">Название кнопки в боте (если включен СБП)</label>
+    <input class="form-control" type="text" id="payment_label_yookassa_sbp" name="payment_label_yookassa_sbp" value="{{ settings.payment_label_yookassa_sbp or '' }}" placeholder="🏦 СБП / Банковская карта" />
+    <div class="form-text text-secondary">Используется в кнопке выбора способа оплаты.</div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="receipt_email">Почта для чеков</label>
+    <input class="form-control" type="text" id="receipt_email" name="receipt_email" value="{{ settings.receipt_email or '' }}" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="yookassa_shop_id">YooKassa Shop ID</label>
+    <input class="form-control" type="text" id="yookassa_shop_id" name="yookassa_shop_id" value="{{ settings.yookassa_shop_id or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="yookassa_secret_key">YooKassa Secret Key</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="yookassa_secret_key" name="yookassa_secret_key" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● ключ задан — оставьте пустым, чтобы не менять' if settings.yookassa_secret_key else 'Ключ не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="mb-3">
+    <input type="hidden" name="sbp_enabled" value="false" />
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="sbp_enabled" name="sbp_enabled" value="true" {% if settings.sbp_enabled == 'true' %}checked{% endif %}>
+      <label class="form-check-label" for="sbp_enabled">Включить оплату через СБП</label>
+    </div>
+  </div>
+  <a href="#moy-nalog">Настроить авточеки в «Мой налог»</a>
+{% endcall %}
+
+{% set configured = settings.cryptobot_token %}
+{% call setting('cryptobot', 'CryptoBot', ('Реквизиты заполнены' if configured else 'Требуется настройка'), 'криптовалюта', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_cryptobot">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_cryptobot" name="payment_label_cryptobot" value="{{ settings.payment_label_cryptobot or '' }}" placeholder="💎 Криптовалюта" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="cryptobot_token">CryptoBot Token</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="cryptobot_token" name="cryptobot_token" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● токен задан — оставьте пустым, чтобы не менять' if settings.cryptobot_token else 'Токен не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.heleket_merchant_id and settings.heleket_api_key %}
+{% call setting('heleket', 'Heleket', ('Реквизиты заполнены' if configured else 'Требуется настройка'), 'криптовалюта', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_heleket">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_heleket" name="payment_label_heleket" value="{{ settings.payment_label_heleket or '' }}" placeholder="💎 Криптовалюта" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="heleket_merchant_id">Heleket Merchant ID</label>
+    <input class="form-control" type="text" id="heleket_merchant_id" name="heleket_merchant_id" value="{{ settings.heleket_merchant_id or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="heleket_api_key">Heleket API Key</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="heleket_api_key" name="heleket_api_key" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● ключ задан — оставьте пустым, чтобы не менять' if settings.heleket_api_key else 'Ключ не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+
+  <div class="mb-3">
+    <label class="form-label" for="domain">Ваш домен (например, my-shop.com)</label>
+    <input class="form-control" type="text" id="domain" name="domain" value="{{ settings.domain or '' }}" />
+  </div>
+{% endcall %}
+
+{% set configured = settings.platega_merchant_id and settings.platega_secret %}
+{% call setting('platega', 'Platega', ('Реквизиты заполнены' if configured else 'Требуется настройка'), '', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_platega">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_platega" name="payment_label_platega" value="{{ settings.payment_label_platega or '' }}" placeholder="💳 Platega" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="platega_base_url">Platega Base URL</label>
+    <input class="form-control" type="text" id="platega_base_url" name="platega_base_url" value="{{ settings.platega_base_url or 'https://app.platega.io' }}" />
+    <div class="form-text">Обычно: <code>https://app.platega.io</code></div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="platega_merchant_id">Platega Merchant ID</label>
+    <input class="form-control" type="text" id="platega_merchant_id" name="platega_merchant_id" value="{{ settings.platega_merchant_id or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="platega_secret">Platega Secret</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="platega_secret" name="platega_secret" autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.platega_secret else 'Не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="platega_active_methods">Активные методы оплаты (коды)</label>
+    <input class="form-control" type="text" id="platega_active_methods" name="platega_active_methods" value="{{ settings.platega_active_methods or '2,10,11,12,13' }}" />
+    <div class="form-text">Будет использован первый код из списка. Пример: <code>2,10,11,12,13</code></div>
+    <div class="form-text">URL вебхука: <code>{{ request.url_root.rstrip('/') }}/platega-webhook</code></div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.rollypay_api_key and settings.rollypay_signing_secret %}
+{% call setting('rollypay', 'RollyPay', ('Реквизиты заполнены' if configured else 'Требуется настройка'), '', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_rollypay">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_rollypay" name="payment_label_rollypay" value="{{ settings.payment_label_rollypay or '' }}" placeholder="💳 СБП" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="rollypay_terminal_id">Terminal ID (UUID кассы)</label>
+    <input class="form-control" type="text" id="rollypay_terminal_id" name="rollypay_terminal_id" value="{{ settings.rollypay_terminal_id or '' }}" />
+    <div class="form-text">Необязательно, если API-ключ выдан на конкретную кассу.</div>
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="rollypay_api_key">API Key (X-API-Key)</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="rollypay_api_key" name="rollypay_api_key" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● ключ задан — оставьте пустым, чтобы не менять' if settings.rollypay_api_key else 'Ключ не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="rollypay_signing_secret">Signing Secret</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="rollypay_signing_secret" name="rollypay_signing_secret" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● ключ задан — оставьте пустым, чтобы не менять' if settings.rollypay_signing_secret else 'Ключ не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="rollypay_payment_method">Способ оплаты</label>
+    <input class="form-control" type="text" id="rollypay_payment_method" name="rollypay_payment_method" value="{{ settings.rollypay_payment_method or '' }}" />
+    <div class="form-text">Коды: <code>sbp</code>, <code>card</code>, <code>intl_card</code>. Пусто — выбор на форме оплаты.</div>
+    <div class="form-text">URL вебхука: <code>{{ request.url_root.rstrip('/') }}/rollypay-webhook</code></div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.ton_wallet_address and settings.tonapi_key %}
+{% call setting('tonconnect', 'TonConnect', ('Реквизиты заполнены' if configured else 'Требуется настройка'), 'ton кошелёк', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_tonconnect">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_tonconnect" name="payment_label_tonconnect" value="{{ settings.payment_label_tonconnect or '' }}" placeholder="🪙 TON Connect" />
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="ton_wallet_address">Ton Wallet</label>
+    <input class="form-control" type="text" id="ton_wallet_address" name="ton_wallet_address" value="{{ settings.ton_wallet_address or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="tonapi_key">TonAPI Key</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="tonapi_key" name="tonapi_key" value="" autocomplete="new-password"
+        placeholder="{{ '●●●● ключ задан — оставьте пустым, чтобы не менять' if settings.tonapi_key else 'Ключ не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.stars_enabled == 'true' %}
+{% call setting('stars', 'Telegram Stars', ('Включено' if configured else 'Выключено'), 'звёзды', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_stars">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_stars" name="payment_label_stars" value="{{ settings.payment_label_stars or '' }}" placeholder="⭐ Telegram Stars" />
+  </div>
+  <div class="mb-3">
+    <input type="hidden" name="stars_enabled" value="false" />
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="stars_enabled" name="stars_enabled" value="true" {% if settings.stars_enabled == 'true' %}checked{% endif %}>
+      <label class="form-check-label" for="stars_enabled">Включить оплату Telegram Stars</label>
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="stars_per_rub">Коэффициент конвертации (⭐ за 1 RUB)</label>
+    <input class="form-control" type="number" step="0.01" id="stars_per_rub" name="stars_per_rub" value="{{ settings.stars_per_rub or '1' }}" />
+    <div class="form-text">Например, 1.0 означает 1 звезду за 1 RUB; 2.5 — 2.5 звезды за 1 RUB.</div>
+  </div>
+{% endcall %}
+
+{% set configured = settings.yoomoney_enabled == 'true' and settings.yoomoney_wallet and settings.yoomoney_secret %}
+{% call setting('yoomoney', 'YooMoney', ('Реквизиты заполнены' if configured else 'Требуется настройка'), 'юmoney юмани', provider=true, configured=configured) %}
+  <div class="mb-3">
+    <label class="form-label" for="payment_label_yoomoney">Название кнопки в боте</label>
+    <input class="form-control" type="text" id="payment_label_yoomoney" name="payment_label_yoomoney" value="{{ settings.payment_label_yoomoney or '' }}" placeholder="🏦 Банковская карта" />
+  </div>
+  <div class="mb-3">
+    <input type="hidden" name="yoomoney_enabled" value="false" />
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" id="yoomoney_enabled" name="yoomoney_enabled" value="true" {% if settings.yoomoney_enabled == 'true' %}checked{% endif %}>
+      <label class="form-check-label" for="yoomoney_enabled">Включить YooMoney</label>
+    </div>
+  </div>
+
+  <div class="mb-3">
+    <label class="form-label" for="yoomoney_wallet">Номер кошелька YooMoney</label>
+    <input class="form-control" type="text" id="yoomoney_wallet" name="yoomoney_wallet" value="{{ settings.yoomoney_wallet or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="yoomoney_secret">Секрет HTTP-уведомлений</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="yoomoney_secret" name="yoomoney_secret" autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.yoomoney_secret else 'Не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+    <div class="form-text">Укажите этот секрет при настройке HTTP-уведомлений в кабинете YooMoney. URL уведомлений: <code>{{ request.url_root.rstrip('/') }}/yoomoney-webhook</code></div>
+  </div>
+
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="yoomoney_api_token">YooMoney API Token (OAuth access_token)</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="yoomoney_api_token" name="yoomoney_api_token" autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.yoomoney_api_token else 'Не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+    <div class="form-text text-secondary">Используется для проверки `account-info` / `operation-history`. Можно получить через OAuth ниже.</div>
+  </div>
+
+  <div class="mb-3">
+    <label class="form-label" for="yoomoney_client_id">YooMoney client_id (для OAuth)</label>
+    <input class="form-control" type="text" id="yoomoney_client_id" name="yoomoney_client_id" value="{{ settings.yoomoney_client_id or '' }}" />
+  </div>
+  <div class="mb-3 password-wrapper">
+    <label class="form-label" for="yoomoney_client_secret">YooMoney client_secret (если требуется)</label>
+    <div class="d-flex gap-2">
+      <input class="form-control" type="password" id="yoomoney_client_secret" name="yoomoney_client_secret" autocomplete="new-password" placeholder="{{ 'Задан — оставьте пустым, чтобы не менять' if settings.yoomoney_client_secret else 'Не задан' }}" />
+      <button type="button" class="btn btn-outline-secondary toggle-password"><i class="ti ti-eye" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="yoomoney_redirect_uri">Redirect URI (для OAuth)</label>
+    <input class="form-control" type="url" id="yoomoney_redirect_uri" name="yoomoney_redirect_uri" value="{{ settings.yoomoney_redirect_uri or '' }}" placeholder="https://example.com/yoomoney/callback" />
+    <div class="form-text text-secondary">Если не заполнено — будет использован URL панели: {{ request.url_root.rstrip('/') }}/yoomoney/callback</div>
+  </div>
+  <div class="mb-3 d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="{{ url_for('yoomoney_connect_route') }}">Подключить YooMoney (OAuth)</a>
+    <button type="submit" class="btn btn-outline-secondary" formmethod="post" formaction="{{ url_for('yoomoney_check_route') }}">Проверить токен YooMoney</button>
+  </div>
+{% endcall %}
+
+<details id="other-payments" hidden>
+  <summary>Другие способы оплаты <span data-count></span><i class="ti ti-chevron-down"></i></summary>
+</details>
+{% call setting('moy-nalog', 'Мой налог', ('Авточеки включены' if npd and npd.active else 'Авточеки НПД для ЮKassa'), 'фнс инн самозанятый чеки', standalone=true) %}
+  <p class="text-secondary">Авточеки НПД по новым оплатам ЮKassa в боте и Mini App. Старые счета не обрабатываются. Покупателям чеки автоматически не отправляются.</p>
+  {% if not npd or not npd.secure %}
+   <p class="alert alert-warning">Откройте настройки через HTTPS, чтобы вводить данные кабинета ФНС.</p>
+  {% elif npd.unavailable %}
+   <p class="alert alert-warning">Не удалось прочитать состояние подключения ФНС. Попробуйте позже.</p>
+  {% else %}
+   <div class="d-flex flex-wrap gap-2 mb-3">
+    <span class="badge {{ 'text-bg-success' if npd.connected else 'text-bg-secondary' }}">{{ 'Кабинет подключён · ИНН …' ~ npd.inn_suffix if npd.connected else 'Кабинет не подключён' }}</span>
+    <span class="badge {{ 'text-bg-success' if npd.active else 'text-bg-secondary' }}">{{ 'Авточеки включены' if npd.active else 'Авточеки выключены' }}</span>
+   </div>
+   {% if npd.connected %}
+    <p class="text-secondary small">Зарегистрировано: {{ npd.registered }} · В очереди: {{ npd.waiting }} · Нужно сверить в ФНС: {{ npd.review }}</p>
+    <form action="{{ url_for('npd_settings_action') }}" method="post" class="mb-4">
+     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+     {% if npd.active %}
+      <button class="btn btn-outline-secondary align-self-start" type="submit" name="action" value="pause">Приостановить авточеки</button>
+     {% else %}
+      <div class="form-check mb-3">
+       <input class="form-check-input" type="checkbox" id="npd-confirm" name="confirm" required>
+       <label class="form-check-label" for="npd-confirm">ЮKassa принимает оплаты от физлиц. Чеки покупателям передаю самостоятельно.</label>
+      </div>
+      <button class="btn btn-primary align-self-start" type="submit" name="action" value="enable">Включить авточеки</button>
+     {% endif %}
+    </form>
+   {% endif %}
+   {% if not npd.active %}
+    <form action="{{ url_for('npd_settings_action') }}" method="post" autocomplete="off">
+     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+     <div class="row g-3 mb-3">
+      <div class="col-12 col-md-6"><label class="form-label" for="npd-inn">ИНН самозанятого</label><input class="form-control" id="npd-inn" name="inn" inputmode="numeric" minlength="12" maxlength="12" pattern="[0-9]{12}" required></div>
+      <div class="col-12 col-md-6"><label class="form-label" for="npd-password">Пароль кабинета ФНС</label><input class="form-control" id="npd-password" name="password" type="password" maxlength="1024" autocomplete="new-password" required></div>
+     </div>
+     <p class="text-secondary small">Пароль используется только для входа в ФНС и не сохраняется.</p>
+     <button class="btn btn-primary align-self-start" type="submit" name="action" value="login">{{ 'Подключить заново' if npd.connected else 'Подключить кабинет ФНС' }}</button>
+    </form>
+   {% endif %}
+  {% endif %}
+{% endcall %}

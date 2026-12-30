@@ -1,0 +1,54 @@
+{% macro choose(cid) -%}
+  {{ page_url(id=cid, tab=None, new=None, tickets_q=None, tickets_page=None, tickets_status=None) }}
+{%- endmacro %}
+{% macro filters() %}
+  <form class="ct-catalog-search" method="get" action="{{ url_for('contests_page') }}">
+    <input type="search" class="form-control" name="catalog_q" maxlength="100" placeholder="Найти конкурс" aria-label="Название конкурса" value="{{ navigation.catalog_q }}">
+    <select class="form-select" name="catalog_status" aria-label="Статус конкурса">
+      <option value="">Все статусы</option>
+      {% for key, name in catalog.phases.items() %}
+      <option value="{{ key }}"{% if key == navigation.catalog_status %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <div class="ct-row">
+      <button class="btn btn-outline-secondary" type="submit"><i class="ti ti-search" aria-hidden="true"></i>Найти</button>
+      {% if navigation.catalog_q or navigation.catalog_status %}<a href="{{ url_for('contests_page') }}">Сбросить</a>{% endif %}
+    </div>
+  </form>
+{% endmacro %}
+{% if catalog.size %}
+  <aside class="ct-catalog">
+    <div class="ct-bar"><h3>Выбор конкурса</h3><small>{{ catalog.total }}</small></div>
+    {{ filters() }}
+    <nav aria-label="Конкурсы">
+      {% for item in catalog.rows %}
+      <a href="{{ choose(item.id) }}"{% if selected and selected.id == item.id %} aria-current="page"{% endif %}>
+        <strong>{{ item.title }}</strong>
+        {{ status(item.phase, item.phase_label) }}
+        <small>
+          {% if item.phase == 'scheduled' %}С {{ display_time(item.starts_at, '%d.%m · %H:%M') }}
+          {% elif item.phase == 'open' %}До {{ display_time(item.ends_at, '%d.%m · %H:%M') }}
+          {% elif item.drawn_at %}Итоги {{ display_time(item.drawn_at, '%d.%m.%Y') }}
+          {% else %}Эфир {{ display_time(item.draw_at, '%d.%m · %H:%M') }}{% endif %} МСК
+        </small>
+      </a>
+      {% else %}<small>Ничего не найдено</small>{% endfor %}
+    </nav>
+    {{ pager(catalog, 'catalog_page', 'Стр.') }}
+  </aside>
+  <div class="ct-mobile">
+    {% if catalog.rows %}
+      <select id="ct-picker" class="form-select" aria-label="Выбор конкурса">
+        <option value="" disabled{% if not selected or selected.id not in catalog.rows|map(attribute='id') %} selected{% endif %}>Выберите конкурс</option>
+        {% for item in catalog.rows %}
+        <option value="{{ choose(item.id) }}"{% if selected and selected.id == item.id %} selected{% endif %}>{{ item.title }} · {{ item.phase_label }}</option>
+        {% endfor %}
+      </select>
+    {% endif %}
+    <details{% if navigation.catalog_q or navigation.catalog_status or catalog.page > 1 %} open{% endif %}>
+      <summary>Поиск и фильтры · {{ catalog.total }}</summary>
+      {{ filters() }}
+      {{ pager(catalog, 'catalog_page', 'Стр.') }}
+    </details>
+  </div>
+{% endif %}

@@ -40,8 +40,6 @@
               <option value="admin_menu">Админ меню</option>
               <option value="admin_system_menu">Админ: Система</option>
               <option value="admin_settings_menu">Админ: Настройки</option>
-              <option value="profile_menu">Меню профиля</option>
-              <option value="support_menu">Меню поддержки</option>
             </select>
             <div class="soft-select-toggle" id="menu-type-select_toggle">
               Главное меню
@@ -176,6 +174,39 @@
         </div>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="card mt-3" id="button-labels">
+  <div class="card-header">
+    <h3 class="card-title">Кнопки</h3>
+  </div>
+  <div class="card-body">
+    <div class="text-secondary mb-3">Кнопка возврата в меню и кнопка в карточке ключа</div>
+    <form action="{{ url_for('settings_page') }}" method="post" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="settings_block" value="buttons">
+      <input type="hidden" name="next_page" value="button-constructor">
+      <div class="row g-3">
+        <div class="col-12 col-md-6">
+          <label class="form-label" for="btn_back_to_menu_text">Назад в меню</label>
+          <input class="form-control" type="text" id="btn_back_to_menu_text" name="btn_back_to_menu_text"
+                 value="{{ settings.get('btn_back_to_menu_text') or '' }}" placeholder="⬅️ Назад в меню">
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="form-label">Кнопки в карточке ключа</div>
+        <div class="form-check">
+          <input type="hidden" name="key_info_show_connect_device" value="false">
+          <input class="form-check-input" type="checkbox" id="key_info_show_connect_device" name="key_info_show_connect_device" value="true" {% if settings.get('key_info_show_connect_device') == 'true' %}checked{% endif %}>
+          <label class="form-check-label" for="key_info_show_connect_device">Показывать «Подключить устройство»</label>
+        </div>
+        <small class="text-secondary">Кнопка ведёт к ссылке подключения ключа.</small>
+      </div>
+      <div class="mt-3">
+        <button class="btn btn-primary" type="submit">Сохранить кнопки</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -705,6 +736,23 @@ body {
 }
 
 @media (max-width: 768px) {
+  .card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .card-header .card-title {
+    width: 100%;
+  }
+
+  .card-header .card-actions,
+  .card-header .btn-group {
+    width: 100%;
+    margin: 0;
+  }
+
   .button-grid {
     min-height: 260px;
     padding: 12px;
@@ -719,10 +767,18 @@ body {
 
   .button-item .button-text {
     font-size: 0.85rem;
+    word-break: normal;
+    overflow-wrap: break-word;
+    hyphens: manual;
+  }
+
+  .button-item .button-id,
+  .button-item .button-width-indicator {
+    display: none;
   }
 
   .button-item .button-actions {
-    opacity: 1;
+    display: none;
   }
 
   .inactive-buttons-grid .button-item {
@@ -756,7 +812,8 @@ body {
 
   .button-item .button-text {
     font-size: 0.8rem;
-    word-break: break-word;
+    word-break: normal;
+    overflow-wrap: break-word;
   }
 
   .inactive-buttons-grid .button-item {
@@ -1347,8 +1404,10 @@ class ButtonConstructor {
     
     const statusBadge = isInactive ? '<span style="color: #f85149; font-size: 0.7rem;">●</span> ' : '';
     
+    const shownText = (button.text || '').replace(' ({len(user_keys)})', '').replace('({len(user_keys)})', '');
+
     div.innerHTML = `
-      <div class="button-text">${statusBadge}${button.text}</div>
+      <div class="button-text">${statusBadge}${shownText}</div>
       <div class="button-id">${button.button_id}</div>
       <div class="button-width-indicator">${buttonWidth}×</div>
       <div class="button-actions">
@@ -1848,9 +1907,7 @@ class ButtonConstructor {
       'main_menu': { title: '🏠 Главное меню', subtitle: 'Выберите действие:' },
       'admin_menu': { title: '⚙️ Админ панель', subtitle: 'Административные функции:' },
       'admin_system_menu': { title: '🖥 Админ: Система', subtitle: 'Системные функции:' },
-      'admin_settings_menu': { title: '⚙️ Админ: Настройки', subtitle: 'Настройки системы:' },
-      'profile_menu': { title: '👤 Мой профиль', subtitle: 'Управление профилем:' },
-      'support_menu': { title: '🆘 Поддержка', subtitle: 'Система поддержки:' }
+      'admin_settings_menu': { title: '⚙️ Админ: Настройки', subtitle: 'Настройки системы:' }
     };
     
     const menuInfo = menuTitles[this.currentMenuType] || menuTitles['main_menu'];

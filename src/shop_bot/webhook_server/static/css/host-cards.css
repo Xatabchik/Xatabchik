@@ -49,7 +49,16 @@
   border-radius: 7px;
   vertical-align: middle;
 }
-.hc-mobile { display: none; }
+.hc-mobile, .hc-picker-mobile { display: none; }
+.hc-picker-actions { display: grid; gap: 8px; margin: 0 3px 14px; }
+.hc-picker-actions .btn { width: 100%; justify-content: center; }
+.hc-picker-empty {
+  background: var(--surface-0);
+  border: 1px solid var(--border-1);
+  border-radius: 18px;
+  padding: 12px;
+}
+.hc-picker-empty .hc-picker-actions { margin: 0; }
 .hc-search { position: relative; margin: 0 3px 12px; }
 .hc-search .ti { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--hc-muted); }
 #settings #hosts .hc-search input { padding-left: 34px !important; }
@@ -153,6 +162,8 @@
   .hc-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .hc-desktop { display: none; }
   .hc-mobile { display: block; }
+  .hc-picker-mobile { display: block; }
+  .hc-picker-mobile .hc-picker-actions { margin: 0 0 8px; }
 }
 @container editor (max-width: 580px) {
   .hc-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
@@ -167,4 +178,46 @@
   .hc-package .hc-inline { flex-basis: 200px; }
   .hc-package .hc-inline + form { margin-left: auto; }
   #settings #hosts .hc-catalog :is(.form-control,.form-select) { font-size: 16px !important; }
+}
+
+/* Список сквадов Remnawave */
+.squad-list { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.squad-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 0.6rem;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.squad-row-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.squad-row-main .squad-uuid {
+  font-size: 0.78em;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+  cursor: help;
+}
+.squad-row-main .squad-label { white-space: nowrap; }
+.squad-row-main .squad-status { white-space: nowrap; }
+.squad-row-actions { display: flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; margin-left: auto; }
+.squad-row-actions form { display: inline-block; }
+@media (max-width: 460px) {
+  .squad-row-main .squad-uuid { max-width: 140px; }
+  .squad-row-actions { margin-left: 0; width: 100%; }
+  .squad-row-actions form { flex: 1 1 auto; }
+  .squad-row-actions form .btn { width: 100%; }
 }

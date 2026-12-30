@@ -89,6 +89,44 @@ def test_existing_account_receives_key_but_no_relation_or_bonus(invites, telegra
     assert invites.get_referral_balance(101) == 0
 
 
+@pytest.mark.parametrize("captcha", ["math", "button"])
+def test_utm_first_touch_survives_captcha_without_replacing_referral(invites, telegram, captcha):
+    invites.update_setting("captcha_type", captcha)
+    assert invites.create_utm_link("first")
+    assert invites.create_utm_link("next")
+    telegram("utm_unknown", "utm_first", "utm_first", "restart", "ref_101", "utm_next")
+    assert not invites.get_user(201)
+    assert not any(link["registrations"] for link in invites.get_utm_analytics())
+    telegram(None, "solve", "utm_next")
+    user = invites.get_user(201)
+    assert user["utm_slug"] == "first"
+    assert user["referred_by"] == 101
+    assert invites.get_referral_balance(101) == 25
+    links = {link["slug"]: link for link in invites.get_utm_analytics()}
+    assert links["first"]["starts"] == links["next"]["starts"] == 2
+    assert links["first"]["unique_users"] == links["next"]["unique_users"] == 1
+    assert links["first"]["registrations"] == 1
+    assert links["next"]["registrations"] == 0
+    assert invites.create_utm_link("unknown")
+    assert not any(link["starts"] for link in invites.get_utm_analytics() if link["slug"] == "unknown")
+
+
+def test_utm_start_does_not_reassign_existing_account(invites, telegram):
+    assert invites.create_utm_link("later")
+    telegram(None, "solve", "utm_later")
+    assert invites.get_user(201)["utm_slug"] is None
+    link, = invites.get_utm_analytics()
+    assert link["starts"] == 1
+    assert link["registrations"] == 0
+
+
+def test_utm_immediate_signup_no_captcha(invites, telegram):
+    invites.update_setting("captcha_enabled", "false")
+    assert invites.create_utm_link("now")
+    telegram("utm_now")
+    assert invites.get_user(201)["utm_slug"] == "now"
+
+
 def test_expired_intent_cannot_be_restored_from_fsm(invites, telegram):
     telegram("ref_101")
     assert not invites.get_user(201)

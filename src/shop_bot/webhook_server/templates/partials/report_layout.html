@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title -%}
+  {{ section_title }}
+  {%- for group, pages in groups -%}
+    {%- for key, label, icon, keywords in pages if active_tab == key %} — {{ label }}{% endfor -%}
+  {%- endfor -%}
+{%- endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/analytics.css') }}">
+<div id="analytics">
+  <header class="settings-header"><h1 class="page-title">{{ section_title }}</h1></header>
+  <div class="settings-layout">
+    <aside class="settings-nav d-print-none">
+      <div class="settings-nav-head">{{ groups[0][0] if groups|length == 1 else "Разделы" }}</div>
+      <label class="settings-search">
+        <i class="ti ti-search" aria-hidden="true"></i>
+        <input type="search" class="form-control" id="analytics-search" aria-label="Поиск: {{ section_title }}"
+               placeholder="{{ 'Найти инструмент' if groups|length == 1 else 'Найти раздел' }}" autocomplete="off">
+      </label>
+      <nav aria-label="{{ section_title }}">
+        {% for group, pages in groups %}
+          <div class="analytics-group">
+            {% if groups|length > 1 %}<h3>{{ group }}</h3>{% endif %}
+            {% for key, label, icon, keywords in pages %}
+              <a href="{{ url_for(endpoint_prefix ~ key ~ '_page') }}" data-terms="{{ group }} {{ label }} {{ keywords }}"
+                 {% if active_tab == key %}aria-current="page"{% endif %}>
+                <i class="ti ti-{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span>
+                <i class="ti ti-chevron-right" aria-hidden="true"></i>
+              </a>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </nav>
+      <div data-no-matches hidden role="status">{{ 'Инструменты не найдены' if groups|length == 1 else 'Разделы не найдены' }}</div>
+    </aside>
+    <select id="analytics-picker" class="form-select d-print-none" aria-label="Выбрать раздел">
+      {% for group, pages in groups %}
+        <optgroup label="{{ group }}">
+          {% for key, label, icon, keywords in pages %}
+            <option value="{{ url_for(endpoint_prefix ~ key ~ '_page') }}" {% if active_tab == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </optgroup>
+      {% endfor %}
+    </select>
+    <section class="settings-workspace analytics-workspace">
+      {% block analytics_content %}{% endblock %}
+    </section>
+  </div>
+</div>
+<script defer src="{{ url_for('static', filename='js/analytics.js') }}"></script>
+{% endblock %}

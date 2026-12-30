@@ -140,7 +140,6 @@ def create_main_menu_keyboard(
 
     builder.button(text=(get_setting("btn_support_text") or "🆘 Поддержка"), callback_data="show_help")
     builder.button(text=(get_setting("btn_about_text") or "ℹ️ О проекте"), callback_data="show_about")
-    builder.button(text=(get_setting("btn_howto_text") or "❓ Как использовать"), callback_data="howto_vless")
     
 
     if is_admin:
@@ -1166,7 +1165,6 @@ def create_inactive_usage_reminder_keyboard(connection_string: str | None) -> In
     builder = InlineKeyboardBuilder()
 
     show_connect = (get_setting("key_info_show_connect_device") or "true").strip().lower() == "true"
-    show_howto = (get_setting("key_info_show_howto") or "false").strip().lower() == "true"
 
     if show_connect:
         if connection_string:
@@ -1174,9 +1172,6 @@ def create_inactive_usage_reminder_keyboard(connection_string: str | None) -> In
         else:
             # fallback: открыть список ключей
             builder.button(text="🔗 Подключить устройство", callback_data="manage_keys")
-
-    if show_howto:
-        builder.button(text=(get_setting("btn_howto_text") or "❓ Как использовать"), callback_data="howto_vless")
 
     support_url = _get_notifications_support_url()
     if support_url:
@@ -1856,12 +1851,9 @@ def create_gift_info_keyboard(gift_id: int, key_id: int, is_activated: bool = Fa
         builder.button(text="🎁 Отправить ссылку подарка", callback_data=f"send_gift_link_{gift_id}")
     
     show_connect = (get_setting("key_info_show_connect_device") or "true").strip().lower() == "true"
-    show_howto = (get_setting("key_info_show_howto") or "false").strip().lower() == "true"
 
     if show_connect and connection_string:
         builder.button(text="🔗 Подключить устройство", url=connection_string)
-    if show_howto:
-        builder.button(text=(get_setting("btn_howto_text") or "❓ Как использовать"), callback_data=f"howto_vless_{key_id}")
     builder.button(text="📱 Показать QR-код", callback_data=f"show_qr_{key_id}")
     
     # Добавляем кнопки для удаления подключённых устройств
@@ -1922,12 +1914,9 @@ def create_key_info_keyboard(
         builder.button(text="♻️ Сбросить основной", callback_data=f"main_reset_start_{key_id}")
 
     show_connect = (get_setting("key_info_show_connect_device") or "true").strip().lower() == "true"
-    show_howto = (get_setting("key_info_show_howto") or "false").strip().lower() == "true"
 
     if show_connect and connection_string:
         builder.button(text="🔗 Подключить устройство", url=connection_string)
-    if show_howto:
-        builder.button(text=(get_setting("btn_howto_text") or "❓ Как использовать"), callback_data=f"howto_vless_{key_id}")
     builder.button(text="📱 Показать QR-код", callback_data=f"show_qr_{key_id}")
     
     # Добавляем кнопки для удаления подключённых устройств
@@ -1962,26 +1951,6 @@ def create_key_info_keyboard(
     builder.button(text="⬅️ Назад к списку ключей", callback_data="manage_keys")
     builder.adjust(1)
     return builder.as_markup()
-def create_howto_vless_keyboard() -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.button(text="📱 Android", callback_data="howto_android")
-    builder.button(text="📱 iOS", callback_data="howto_ios")
-    builder.button(text="💻 Windows", callback_data="howto_windows")
-    builder.button(text="🐧 Linux", callback_data="howto_linux")
-    builder.button(text=(get_setting("btn_back_to_menu_text") or "⬅️ Назад в меню"), callback_data="back_to_main_menu")
-    builder.adjust(2, 2, 1)
-    return builder.as_markup()
-
-def create_howto_vless_keyboard_key(key_id: int) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.button(text="📱 Android", callback_data=f"howto_android_{key_id}")
-    builder.button(text="📱 iOS", callback_data=f"howto_ios_{key_id}")
-    builder.button(text="💻 Windows", callback_data=f"howto_windows_{key_id}")
-    builder.button(text="🐧 Linux", callback_data=f"howto_linux_{key_id}")
-    builder.button(text="⬅️ Назад к ключу", callback_data=f"show_key_{key_id}")
-    builder.adjust(2, 2, 1)
-    return builder.as_markup()
-
 def create_back_to_menu_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text=(get_setting("btn_back_to_menu_text") or "⬅️ Назад в меню"), callback_data="back_to_main_menu")
@@ -2366,7 +2335,8 @@ def create_dynamic_keyboard(
             ]
             gifts_count = len(gift_keys)
         keys_count = len(regular_keys)
-        buy_text_setting = (get_setting("btn_buy_key_text") or "🛒 Купить ключ")
+        buy_button = next((btn for btn in button_configs if btn.get("button_id") == "buy_key" or btn.get("callback_data") == "buy_new_key"), None)
+        buy_text_setting = ((buy_button or {}).get("text") or "").strip() or (get_setting("btn_buy_key_text") or "🛒 Купить ключ")
         replaced_my_keys_with_buy = False
         has_balance = any(btn.get("callback_data") == "referral_my_balance" for btn in button_configs)
         
@@ -2401,7 +2371,10 @@ def create_dynamic_keyboard(
 
                     continue
 
-                if contests.ui_hidden() and contests.is_contest_callback(callback_data):
+                if contests.is_contest_callback(callback_data) and contests.ui_hidden():
+                    continue
+
+                if callback_data == "howto_vless" or str(callback_data or "").startswith("howto_"):
                     continue
 
                 if callback_data == "show_referral_program" and not _referrals_enabled():

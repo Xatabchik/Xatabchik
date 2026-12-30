@@ -4,6 +4,7 @@
 API по-прежнему предоставляет фасад `shop_bot.data_manager.database`.
 """
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import logging
 import json
@@ -58,6 +59,9 @@ __all__ = (
     "log_transaction",
     "get_paginated_transactions",
     "get_transactions_paginated",
+    "iter_transaction_export",
+    "get_transaction_filter_options",
+    "get_transaction_keys",
     "get_recent_transactions",
     "check_transaction_exists",
     "get_paid_transaction_for_user",
@@ -194,33 +198,37 @@ def cleanup_expired_pending_actions(max_age_hours: int = 72) -> int:
         return 0
 
 
-def get_payment_methods_analytics() -> list[dict]:
-    """Аналитика по методам оплаты (Этап 4.5): число транзакций, выручка, успешность, динамика."""
+def get_payment_methods_analytics(days: int | None = None) -> list[dict]:
+    """Положительные внешние попытки и доля успешных среди записей журнала."""
     result: list[dict] = []
+    today = get_msk_time().date()
+    start = (today - timedelta(days=days - 1)).isoformat() if days else None
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """
-                SELECT COALESCE(payment_method, 'N/A') AS pm,
-                       SUM(CASE WHEN status IN ('paid','success','succeeded') THEN 1 ELSE 0 END) AS success_cnt,
-                       SUM(CASE WHEN status IN ('paid','success','succeeded') THEN amount_rub ELSE 0 END) AS success_sum,
-                       COUNT(*) AS total_cnt
+                f"""
+                SELECT trim(payment_method) AS pm,
+                       COUNT(*) FILTER (WHERE {_ANALYTICS_SUCCESS_SQL}) AS success_cnt,
+                       TOTAL(amount_rub) FILTER (WHERE {_ANALYTICS_SUCCESS_SQL}) AS success_sum,
+                       COUNT(*) AS total_cnt,
+                       COUNT(*) FILTER (WHERE lower(trim(status)) = 'pending') AS pending_cnt
                 FROM transactions
-                WHERE LOWER(COALESCE(payment_method, '')) <> 'balance'
-                GROUP BY pm
-                ORDER BY success_sum DESC
-                """
+                WHERE {_EXTERNAL_TX_SQL}
+                  AND (:start IS NULL OR {_MSK_DAY_SQL} BETWEEN :start AND :today)
+                GROUP BY pm COLLATE NOCASE
+                ORDER BY success_sum DESC, pm
+                """,
+                {"start": start, "today": today.isoformat()},
             )
-            for pm, success_cnt, success_sum, total_cnt in cursor.fetchall() or []:
-                total_cnt = int(total_cnt or 0)
-                success_cnt = int(success_cnt or 0)
+            for pm, success_cnt, success_sum, total_cnt, pending_cnt in cursor:
                 result.append({
                     "payment_method": pm,
                     "success_transactions": success_cnt,
-                    "revenue": float(success_sum or 0.0),
+                    "revenue": success_sum,
                     "total_attempts": total_cnt,
-                    "success_rate_pct": (success_cnt / total_cnt * 100.0) if total_cnt > 0 else 0.0,
+                    "pending": pending_cnt,
+                    "success_rate_pct": success_cnt / total_cnt * 100,
                 })
     except sqlite3.Error as e:
         logging.error(f"Failed to get payment methods analytics: {e}")
@@ -228,13 +236,7 @@ def get_payment_methods_analytics() -> list[dict]:
 
 
 def get_users_without_real_payment_with_keys() -> dict:
-    """Пользователи с хотя бы одним VPN-ключом, у которых нет ни одной успешной
-    транзакции, оплаченной реальными деньгами.
-
-    Реальными деньгами НЕ считаются payment_method из чёрного списка
-    Balance / ReferralBalance (регистр не важен). Проверка идёт по всем успешным
-    транзакциям пользователя (включая пополнения баланса), а не только по покупке ключа.
-    """
+    """Владельцы ключей без внешних поступлений за всё время, включая пополнения."""
     result = {"users_with_key_no_real_payment": 0}
     try:
         with sqlite3.connect(DB_FILE) as conn:
@@ -248,8 +250,7 @@ def get_users_without_real_payment_with_keys() -> dict:
                       SELECT 1
                       FROM transactions t
                       WHERE t.user_id = k.user_id
-                        AND {_SUCCESS_TX_SQL}
-                        AND {_REAL_MONEY_SQL}
+                        AND {_income_sql('t')}
                   )
                 """
             )
@@ -264,31 +265,9 @@ def get_pending_broadcast_recipients(campaign_id: int, interval_hours: int) -> l
     campaign = get_broadcast_campaign(campaign_id)
     if not campaign:
         return []
-    audience = list_broadcast_audience(campaign)
-    if not audience:
-        return []
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            if campaign.get("no_repeat"):
-                cursor.execute(
-                    """
-                    SELECT DISTINCT user_id FROM broadcast_sends
-                    WHERE campaign_id = ?
-                    """,
-                    (int(campaign_id),),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT DISTINCT user_id FROM broadcast_sends
-                    WHERE campaign_id = ?
-                      AND sent_at > datetime('now', '-' || ? || ' hours')
-                    """,
-                    (int(campaign_id), int(interval_hours)),
-                )
-            recently_sent = {row[0] for row in cursor.fetchall()}
-        return [uid for uid in audience if uid not in recently_sent]
+        campaign["interval_hours"] = interval_hours
+        return list(broadcast_preview(campaign)["recipients"])
     except sqlite3.Error as e:
         logging.error("Failed to get pending broadcast recipients: %s", e)
         return []
@@ -714,6 +693,15 @@ def _complete_pending(payment_id: str) -> bool:
         return False
 
 
+def _snapshot_contest_payment(conn, payment_id, metadata):
+    # The payment lock and timestamp must survive even a broken contest module.
+    try:
+        from shop_bot.contest_payments import snapshot_payment
+        snapshot_payment(conn, payment_id, metadata)
+    except Exception:
+        logging.exception("Contest snapshot failed for %s", payment_id)
+
+
 def find_and_complete_pending_transaction(payment_id: str) -> dict | None:
     """Atomically mark pending transaction as paid and return its metadata.
 
@@ -752,13 +740,9 @@ def find_and_complete_pending_transaction(payment_id: str) -> dict | None:
                     pass
                 return None
 
+            meta = _tx_meta_dict(row[0])
+            _snapshot_contest_payment(conn, pid, meta)
             conn.commit()
-
-            raw = row[0] if isinstance(row, (tuple, list)) else row["metadata"]
-            try:
-                meta = json.loads(raw or "{}")
-            except Exception:
-                meta = {}
             meta.setdefault("payment_id", pid)
             return meta
 
@@ -801,7 +785,7 @@ def get_latest_pending_for_user(user_id: int) -> dict | None:
         return None
 
 
-def claim_processed_payment(payment_id: str) -> bool:
+def claim_processed_payment(payment_id: str, *, metadata: dict | None = None) -> bool:
     """Idempotency guard: returns True only once per payment_id."""
     pid = (payment_id or "").strip()
     if not pid:
@@ -811,11 +795,18 @@ def claim_processed_payment(payment_id: str) -> bool:
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_processed_payments_table(cursor)
+            if metadata is not None:
+                # Direct balance purchases have no pending invoice. Take the
+                # same snapshot before any panel/API work in fulfillment.
+                cursor.execute("BEGIN IMMEDIATE")
             cursor.execute(
                 "INSERT OR IGNORE INTO processed_payments (payment_id, processed_at) VALUES (?, CURRENT_TIMESTAMP)",
                 (pid,),
             )
-            return cursor.rowcount == 1
+            claimed = cursor.rowcount == 1
+            if claimed and metadata is not None:
+                _snapshot_contest_payment(conn, pid, metadata)
+            return claimed
 
     try:
         return bool(_retry_sqlite(_work))
@@ -938,6 +929,13 @@ def refund_payment_once(
         pid,
         user_id,
     )
+    # A refund claim alone is not confirmation: credit may fail and release
+    # it. Never undo a successful credit if contest reconciliation fails.
+    try:
+        from shop_bot.contest_payments import record_refund
+        record_refund(pid)
+    except Exception:
+        logging.exception("Contest refund needs reconciliation for %s", pid)
     return True
 
 
@@ -1231,6 +1229,7 @@ def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dic
                     pass
                 return None
 
+            _snapshot_contest_payment(conn, pid, meta)
             conn.commit()
             meta.setdefault('payment_id', pid)
             return meta
@@ -1424,6 +1423,191 @@ def get_paginated_transactions(page: int = 1, per_page: int = 15) -> tuple[list[
 
     return transactions, total
 
+_JOURNAL_PURPOSES = {
+    **_TX_ACTION_LABELS,
+    "referral_transfer": "Перевод на основной баланс",
+    "referral_payout": "Реферальная выплата",
+    "legacy": "Без назначения",
+}
+_JOURNAL_SORT = {
+    "date": "julianday(created_date)",
+    "amount": "amount_rub",
+    "payment_method": "payment_method COLLATE NOCASE",
+    "status": "status COLLATE NOCASE",
+}
+_BALANCE_SQL = "lower(trim(payment_method)) IN ('balance', 'referralbalance', 'referral_balance')"
+_TRANSFER_SQL = "lower(trim(payment_method)) IN ('referraltransfer', 'referral_transfer', 'transfer')"
+_PAYOUT_SQL = "lower(trim(payment_method)) IN ('referralpayout', 'referral_payout', 'payout')"
+_PENDING_METHOD_SQL = "CASE WHEN json_valid(p.metadata) THEN json_extract(p.metadata, '$.payment_method') END"
+
+
+def _comparable_status(column: str) -> str:
+    # Разные написания успешной оплаты/отмены не требуют проверки.
+    status = f"lower(trim(coalesce({column}, '')))"
+    return (
+        f"CASE WHEN {status} IN ('paid','success','succeeded','completed') THEN 'paid' "
+        f"WHEN {status} = 'canceled' THEN 'cancelled' ELSE {status} END"
+    )
+
+
+# Две стороны по payment_id, включая старые SQLite без FULL OUTER JOIN.
+# У операций с внутренним балансом и выплат счёт обычно не создаётся.
+_RECONCILIATION_SQL = f"""
+    SELECT t.transaction_id, t.payment_id, t.username, t.user_id, t.amount_rub,
+           t.status, t.payment_method, t.metadata, t.created_date,
+           p.user_id AS pending_user_id, p.amount_rub AS pending_amount_rub,
+           p.status AS pending_status, p.metadata AS pending_metadata,
+           {_comparable_status('t.status')} <> {_comparable_status('p.status')} AS status_diff,
+           round(t.amount_rub, 2) IS NOT round(p.amount_rub, 2) AS amount_diff,
+           t.user_id <> p.user_id AS user_diff
+    FROM transactions t LEFT JOIN pending_transactions p ON p.payment_id = t.payment_id
+    WHERE p.payment_id IS NOT NULL OR NOT coalesce(({_BALANCE_SQL} OR {_TRANSFER_SQL} OR {_PAYOUT_SQL}), 0)
+    UNION ALL
+    SELECT NULL, p.payment_id, u.username, p.user_id, p.amount_rub, p.status,
+           {_PENDING_METHOD_SQL}, p.metadata, p.created_at,
+           p.user_id, p.amount_rub, p.status, p.metadata, 0, 0, 0
+    FROM pending_transactions p
+    LEFT JOIN users u ON u.telegram_id = p.user_id
+    WHERE NOT EXISTS (SELECT 1 FROM transactions t WHERE t.payment_id = p.payment_id)
+"""
+
+
+def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None,
+                       status=None, method=None, days=None, kind=None, purpose=None, reconcile=False):
+    """Общая выборка журнала, количества строк и выгрузки без LIMIT."""
+    source = "transactions"
+    conditions = []
+    params = []
+    if reconcile:
+        source = f"({_RECONCILIATION_SQL})"
+        conditions.append("(transaction_id IS NULL OR pending_user_id IS NULL OR status_diff OR amount_diff OR user_diff)")
+    if user_id is not None:
+        conditions.append("user_id = ?")
+        params.append(int(user_id))
+    if search and search.strip():
+        columns = ["user_id", "transaction_id", "username", "payment_id", "payment_method", "status", "metadata"]
+        if reconcile:
+            columns.extend(["pending_user_id", "pending_status", "pending_metadata"])
+        conditions.append("(" + " OR ".join(f"instr(lower({col}), lower(?))" for col in columns) + ")")
+        params.extend([search.strip()] * len(columns))
+    for column, value in (("status", status), ("payment_method", method)):
+        if value:
+            conditions.append(f"trim({column}) = ? COLLATE NOCASE")
+            params.append(value.strip())
+    if days in (7, 30, 90):
+        conditions.append(f"{_MSK_DAY_SQL} BETWEEN date({_MSK_TODAY_SQL}, ?) AND {_MSK_TODAY_SQL}")
+        params.append(f"-{days - 1} days")
+    if kind:
+        conditions.append({
+            # Оплаченный счёт без проводки не увеличивает доход журнала.
+            "income": f"transaction_id IS NOT NULL AND {_INCOME_SQL}",
+            "balance": _BALANCE_SQL,
+            "transfer": _TRANSFER_SQL,
+            "payout": _PAYOUT_SQL,
+        }.get(kind, "0"))
+    if purpose:
+        conditions.append("""
+            coalesce(nullif(trim(CASE WHEN json_valid(metadata)
+                THEN json_extract(metadata, '$.action') END), ''), 'legacy') = ? COLLATE NOCASE
+        """)
+        params.append(purpose.strip())
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
+    column = _JOURNAL_SORT.get(sort_by, _JOURNAL_SORT["date"])
+    direction = "ASC" if (sort_dir or "").lower() == "asc" else "DESC"
+    order = f"ORDER BY {column} {direction}"
+    if column != _JOURNAL_SORT["date"]:
+        order += ", julianday(created_date) DESC"
+    order += ", transaction_id DESC, payment_id DESC"
+    return f"FROM {source}{where}", params, order
+
+
+def _journal_row(row, key_cursor=None):
+    tx = dict(row)
+    meta = _tx_meta_dict(tx.get("metadata"))
+    if not isinstance(meta.get("action"), str):
+        meta.pop("action", None)
+    else:
+        meta["action"] = meta["action"].strip().lower() or None
+    tx.update(_describe_transaction_action(meta))
+    tx["host_name"] = meta.get("host_name", "N/A")
+    tx["plan_name"] = meta.get("plan_name", "N/A")
+    action = tx["action"]
+    if action in _JOURNAL_PURPOSES:
+        tx["action_label"] = _JOURNAL_PURPOSES[action]
+    package = []
+    if meta.get("package_id"):
+        package.append(f"№{meta['package_id']}")
+    if meta.get("size_gb"):
+        package.append(f"{meta['size_gb']} ГБ")
+    if meta.get("devices"):
+        package.append(f"{meta['devices']} устр.")
+    tx["package"] = " · ".join(package)
+    if "pending_status" in tx:
+        tx["ledger_status"] = tx["status"] if tx["transaction_id"] is not None else None
+        pending = _tx_meta_dict(tx.pop("pending_metadata"))
+        tx["pending_provider_id"] = _provider_transaction_id_from_meta(pending)
+        if tx["transaction_id"] is None:
+            tx["issue"] = "Нет записи в журнале"
+        elif tx["pending_user_id"] is None:
+            tx["issue"] = "Нет счёта"
+        else:
+            tx["issue"] = "Не совпадают: " + ", ".join(
+                label for field, label in (("status_diff", "статус"), ("amount_diff", "сумма"), ("user_diff", "пользователь"))
+                if tx[field]
+            )
+    # Только на экране: для старых записей без key_id показываем гипотезу.
+    if key_cursor and not tx["key_id"] and action in (None, "new", "extend", "gift") and tx["transaction_id"] is not None:
+        guessed = _find_nearest_key_id(key_cursor, tx["user_id"], meta.get("host_name"), tx["created_date"])
+        if guessed:
+            tx.update(key_id=guessed, key_id_guessed=True)
+    return tx
+
+
+def get_transaction_filter_options(reconcile=False):
+    source = "SELECT trim(payment_method), lower(trim(status)) FROM transactions"
+    if reconcile:
+        source += f" UNION ALL SELECT trim({_PENDING_METHOD_SQL}), lower(trim(status)) FROM pending_transactions p"
+    with closing(sqlite3.connect(DB_FILE)) as conn:
+        rows = conn.execute(f"SELECT DISTINCT * FROM ({source})")
+        methods, statuses = {}, set()
+        for method, status in rows:
+            if method:
+                methods[method.lower()] = method
+            if status:
+                statuses.add(status)
+    return {
+        "methods": {method: method for method in sorted(methods.values(), key=str.lower)},
+        "statuses": {status: status for status in sorted(statuses)},
+        "purposes": _JOURNAL_PURPOSES,
+    }
+
+
+def get_transaction_keys(transactions: list[dict]) -> dict:
+    """Карточки одной страницы: только локальные данные, без ссылок доступа."""
+    ids = {t["key_id"] for t in transactions if t.get("key_id") and 0 < t["key_id"] < 2**63}
+    if not ids:
+        return {}
+    with closing(sqlite3.connect(DB_FILE)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(f"""
+            SELECT k.key_id, k.user_id, u.username, k.host_name, coalesce(k.key_email, k.email) AS email,
+                   datetime(k.created_at, '+3 hours') AS created_msk, datetime(k.expire_at, '+3 hours') AS expire_msk
+            FROM vpn_keys k LEFT JOIN users u ON u.telegram_id = k.user_id
+            WHERE k.key_id IN ({','.join('?' for _ in ids)})
+        """, tuple(ids))
+        return {row["key_id"]: dict(row) for row in rows}
+
+
+def iter_transaction_export(**filters):
+    """Один снимок SQLite, без постраничных сдвигов и лимита на число строк."""
+    source, params, order = _transaction_query(**filters)
+    with closing(sqlite3.connect(DB_FILE)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(f"SELECT *, datetime(created_date, '+3 hours') AS created_msk {source} {order}", params)
+        for row in rows:
+            yield _journal_row(row)
+
+
 def get_transactions_paginated(
     page: int = 1,
     per_page: int = 10,
@@ -1431,6 +1615,13 @@ def get_transactions_paginated(
     search: str | None = None,
     sort_by: str | None = None,
     sort_dir: str | None = None,
+    *,
+    status: str | None = None,
+    method: str | None = None,
+    days: int | None = None,
+    kind: str | None = None,
+    purpose: str | None = None,
+    reconcile: bool = False,
 ) -> tuple[list[dict], int]:
     """Универсальная выборка транзакций с фильтром по пользователю, поиском и сортировкой."""
     try:
@@ -1441,87 +1632,29 @@ def get_transactions_paginated(
         per_i = max(1, int(per_page))
     except Exception:
         per_i = 10
-    offset = (page_i - 1) * per_i
-
-    conditions: list = []
-    params: list = []
-    if user_id is not None:
-        conditions.append("user_id = ?")
-        params.append(int(user_id))
-    search_q = (search or "").strip()
-    if search_q:
-        like = f"%{search_q}%"
-        conditions.append(
-            "(CAST(user_id AS TEXT) LIKE ? OR CAST(transaction_id AS TEXT) LIKE ? OR username LIKE ? OR payment_id LIKE ? OR "
-            "payment_method LIKE ? OR status LIKE ? OR metadata LIKE ?)"
-        )
-        params.extend([like, like, like, like, like, like, like])
-    where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-
-    sort_columns = {
-        "date": "created_date",
-        "amount": "amount_rub",
-        "payment_method": "payment_method",
-        "status": "status",
-    }
-    sort_col = sort_columns.get((sort_by or "").strip(), sort_columns["date"])
-    sort_direction = "ASC" if (sort_dir or "").strip().lower() == "asc" else "DESC"
-    order_sql = f"ORDER BY {sort_col} {sort_direction}"
-    if sort_col != sort_columns["date"]:
-        order_sql += ", created_date DESC"
-
-    transactions: list = []
-    total = 0
+    source, params, order = _transaction_query(
+        user_id=user_id, search=search, sort_by=sort_by, sort_dir=sort_dir,
+        status=status, method=method, days=days, kind=kind, purpose=purpose, reconcile=reconcile,
+    )
     try:
-        with sqlite3.connect(DB_FILE) as conn:
+        with closing(sqlite3.connect(DB_FILE)) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-
-            cursor.execute(f"SELECT COUNT(*) FROM transactions{where_sql}", params)
-            total = cursor.fetchone()[0] or 0
-
-            cursor.execute(
-                f"""
-                SELECT * FROM transactions
-                {where_sql}
-                {order_sql}
-                LIMIT ? OFFSET ?
-                """,
-                (*params, per_i, offset),
+            conn.execute("BEGIN")
+            total = conn.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
+            offset = (page_i - 1) * per_i
+            if offset >= total:
+                return [], total
+            rows = conn.execute(
+                f"SELECT *, datetime(created_date, '+3 hours') AS created_msk {source} {order} LIMIT ? OFFSET ?",
+                (*params, min(per_i, total), offset),
             )
-
-            for row in cursor.fetchall():
-                transaction_dict = dict(row)
-                metadata_str = transaction_dict.get('metadata')
-                if metadata_str:
-                    try:
-                        metadata = json.loads(metadata_str)
-                        transaction_dict['host_name'] = metadata.get('host_name', 'N/A')
-                        transaction_dict['plan_name'] = metadata.get('plan_name', 'N/A')
-                        transaction_dict.update(_describe_transaction_action(metadata))
-                    except json.JSONDecodeError:
-                        transaction_dict['host_name'] = 'Error'
-                        transaction_dict['plan_name'] = 'Error'
-                else:
-                    transaction_dict['host_name'] = 'N/A'
-                    transaction_dict['plan_name'] = 'N/A'
-                    transaction_dict.update(_describe_transaction_action({}))
-
-                # Legacy-транзакции (до появления action/key_id в metadata): пытаемся подобрать
-                # ключ пользователя, максимально близкий по времени создания к транзакции.
-                if not transaction_dict.get('key_id') and transaction_dict.get('action') in (None, 'new', 'extend', 'gift'):
-                    host_hint = transaction_dict.get('host_name')
-                    host_hint = host_hint if host_hint not in ('N/A', 'Error', None) else None
-                    guessed = _find_nearest_key_id(cursor, transaction_dict.get('user_id'), host_hint, transaction_dict.get('created_date'))
-                    if guessed:
-                        transaction_dict['key_id'] = guessed
-                        transaction_dict['key_id_guessed'] = True
-
-                transactions.append(transaction_dict)
-    except sqlite3.Error as e:
-        logging.error(f"Failed to get filtered transactions: {e}")
-
-    return transactions, int(total)
+            key_cursor = conn.cursor()
+            return [_journal_row(row, key_cursor) for row in rows], total
+    except sqlite3.Error:
+        if user_id is None:
+            raise  # В отчёте ошибка запроса не должна выглядеть как пустой журнал.
+        logging.exception("Failed to get user transactions")
+        return [], 0
 
 
 def get_recent_transactions(limit: int = 15) -> list[dict]:

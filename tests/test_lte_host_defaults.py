@@ -504,13 +504,13 @@ def test_settings_page_shows_host_block_source_labels_and_squad_warning(temp_db)
     client = _web_client(database)
 
     body = client.get("/settings?tab=hosts").get_data(as_text=True)
-    assert "LTE хоста" in body
+    assert "LTE пакета" in body
     assert "нет активного сквада класса LTE" in body
     assert "500.0 ГБ — 3267.0 RUB" in body
-    assert "наследуется от хоста: 100.0 ГБ" in body
-    assert "Используются пакеты хоста (1 шт.)" in body
-    assert "Пакеты тарифа (переопределяют хост)" in body
-    assert "Первый собственный пакет полностью заменит список хоста" in body
+    assert "наследуется от пакета: 100.0 ГБ" in body
+    assert "Используются общие пакеты (1 шт.)" in body
+    assert "Пакеты тарифа (переопределяют общий список)" in body
+    assert "Первый собственный пакет полностью заменит общий список" in body
     assert "Взять пакеты из тарифа" in body
     # Лимит унаследован — блок «Сначала задайте…» не показывается.
     assert "Сначала задайте «LTE, ГБ" not in body

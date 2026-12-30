@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Пакеты и тарифы{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/host-cards.css') }}">
+<div id="settings">
+  <section id="hosts">
+    {% include 'partials/host_cards.html' %}
+  </section>
+</div>
+<script defer src="{{ url_for('static', filename='js/host-cards.js') }}"></script>
+{% endblock %}

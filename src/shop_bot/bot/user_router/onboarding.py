@@ -27,10 +27,6 @@ from shop_bot.data_manager.captcha_utils import (
     mark_user_passed_captcha,
 )
 from shop_bot.data_manager import attribution, database
-from shop_bot.data_manager.database import (
-    log_utm_visit,
-    set_user_utm_slug_if_absent,
-)
 
 # Имя нужно уже на этапе импорта (декоратор применяется при
 # определении функции), поэтому импортируется явно, а не через
@@ -115,15 +111,9 @@ def register_onboarding(user_router: Router) -> None:
             except (IndexError, ValueError):
                 logger.warning(f"Получен неверный реферальный код: {command.args}")
 
-        # Обрабатываем UTM-метку (best-effort, не должно ломать регистрацию/капчу)
+        # Старт сохраняется до капчи. Привязка — только при создании аккаунта.
         if command.args and command.args.startswith('utm_'):
-            try:
-                utm_slug = command.args[4:].strip()
-                if utm_slug:
-                    log_utm_visit(utm_slug, user_id, 'start')
-                    set_user_utm_slug_if_absent(user_id, utm_slug)
-            except Exception:
-                logger.warning(f"Не удалось обработать UTM-метку: {command.args}", exc_info=True)
+            database.log_utm_visit(command.args[4:], user_id, 'start')
 
         gift_code = attribution.remember_bot_visit(user_id, referrer_id, gift_code)
         if (get_setting("captcha_enabled") == "true" and (gift_code or not get_user(user_id))

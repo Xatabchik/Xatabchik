@@ -1,0 +1,57 @@
+<a class="settings-link" href="{{ url_for('referral_program_settings_page') }}" data-search="рефералы рефералка выплаты вывод проценты бонус">
+  <span>Реферальная программа<small>Условия программы, начисления и вывод средств</small></span>
+  <i class="ti ti-arrow-up-right" aria-hidden="true"></i>
+</a>
+{% if (settings.referral_mode or 'legacy') == 'legacy' %}
+{% call setting('referrals', 'Бонус за приглашение', ('Классический режим · +1 день' if settings.enable_referral_days_bonus in ['true', '1'] else 'Выключено'), 'рефералы рефералка') %}
+  <input type="hidden" name="referral_revision" value="{{ settings.get('referral_revision', '0') }}" />
+  <input type="hidden" name="enable_referral_days_bonus" value="off" />
+  <div class="form-check form-switch">
+    <input class="form-check-input" type="checkbox" id="enable_referral_days_bonus" name="enable_referral_days_bonus" {{ 'checked' if settings.get('enable_referral_days_bonus', 'true') == 'true' else '' }}>
+    <label class="form-check-label" for="enable_referral_days_bonus">Бонус +1 день к ключу пригласившему</label>
+  </div>
+{% endcall %}
+
+{% endif %}
+{% call setting('franchise', 'Франшиза', ('Комиссия ' ~ (settings.franchise_commission_percent or 35) ~ '%' if settings.franchise_enabled in ['true', '1'] else 'Выключено'), 'клоны ботов') %}
+  <div class="mb-3">
+    <div class="form-check">
+      <input type="hidden" name="franchise_enabled" value="off">
+      <input class="form-check-input" type="checkbox" id="franchise_enabled" name="franchise_enabled" value="true" {% if settings.franchise_enabled == 'true' or settings.franchise_enabled == '1' %}checked{% endif %}>
+      <label class="form-check-label" for="franchise_enabled">Включить создание клонов ботов пользователями</label>
+    </div>
+  </div>
+  <div class="form-text text-secondary mb-4">
+    Когда франшиза включена, пользователи видят кнопку «🤖 Создать бота» и могут создавать свои клоны этого бота.
+    Когда отключена, кнопка скрывается от всех пользователей.
+  </div>
+
+  <div class="mb-3">
+    <div class="form-check">
+      <input type="hidden" name="franchise_menu_button_visible" value="off">
+      <input class="form-check-input" type="checkbox" id="franchise_menu_button_visible" name="franchise_menu_button_visible" value="true" {% if settings.franchise_menu_button_visible == 'true' or settings.franchise_menu_button_visible == '1' %}checked{% endif %}>
+      <label class="form-check-label" for="franchise_menu_button_visible">Показывать раздел «Франшиза» в меню админки даже при выключенной франшизе</label>
+    </div>
+  </div>
+  <div class="form-text text-secondary mb-4">
+    Отдельная настройка видимости пункта меню. Сами страницы `/franchise*` доступны при входе в панель независимо от этого флага.
+  </div>
+
+  <hr class="my-4">
+
+  <div class="mb-3">
+    <label class="form-label" for="franchise_commission_percent">Процент комиссии (%) для франшизников</label>
+    <input class="form-control pill-md" type="number" id="franchise_commission_percent" name="franchise_commission_percent"
+      value="{{ settings.franchise_commission_percent or '35.0' }}"
+      min="0" max="100" step="0.1" placeholder="35.0">
+    <small class="form-text text-secondary">Какой процент от каждого платежа клиента получит владелец клона. По умолчанию: 35%</small>
+  </div>
+
+  <div class="mb-3">
+    <label class="form-label" for="franchise_min_withdraw_rub">Минимум для вывода денег (₽)</label>
+    <input class="form-control pill-md" type="number" id="franchise_min_withdraw_rub" name="franchise_min_withdraw_rub"
+      value="{{ settings.franchise_min_withdraw_rub or '1500.0' }}"
+      min="1" step="0.01" placeholder="1500.0">
+    <small class="form-text text-secondary">Минимальная сумма, которую франшизник может вывести. По умолчанию: 1500 ₽</small>
+  </div>
+{% endcall %}

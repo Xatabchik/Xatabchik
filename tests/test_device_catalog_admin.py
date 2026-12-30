@@ -61,9 +61,9 @@ def test_settings_edit_base_and_package_sources_independently(admin, temp_db):
     admin.post(route, data={**package, "plan_id": pid})
     item = catalog.offers(plan)[1][0]
     html = admin.get("/settings?tab=hosts").get_data(as_text=True)
-    assert "Устройства хоста" in html and "3 устр. (хост)" in html
+    assert "Устройства пакета" in html and "3 устр. (пакет)" in html
     assert 'value="own" selected' in html and "₽ за 30 дней" in html
-    assert 'name="hwid_device_limit" value="" placeholder="От хоста: 3"' in " ".join(html.split())
+    assert 'name="hwid_device_limit" value="" placeholder="От пакета: 3"' in " ".join(html.split())
 
     update = dict(action="update", package_id=item["package_id"], devices="1", price="10")
     admin.post(route, data={**update, "host_name": "Хост A"})

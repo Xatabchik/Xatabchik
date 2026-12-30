@@ -1,0 +1,218 @@
+{% extends "promotion/_layout.html" %}
+{% block analytics_content %}
+{% set statuses = {
+  'active': ('Активен', 'green'),
+  'scheduled': ('Запланирован', 'blue'),
+  'disabled': ('Выключен', 'secondary'),
+  'expired': ('Истёк', 'red'),
+  'exhausted': ('Лимит исчерпан', 'yellow')
+} %}
+<h2>Промокоды</h2>
+<form method="get" class="analytics-tools">
+  <label>Поиск
+    <input type="search" name="q" class="form-control" value="{{ request.args.get('q', '') }}" placeholder="Код или описание">
+  </label>
+  <label>Статус
+    <select name="status" class="form-select">
+      <option value="">Все статусы</option>
+      {% for value, status in statuses.items() %}
+      <option value="{{ value }}" {% if request.args.get('status') == value %}selected{% endif %}>{{ status[0] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button class="btn btn-outline-primary" type="submit">Применить</button>
+  {% if request.args.get('status') or request.args.get('q') %}<a class="btn" href="{{ url_for('promotion_coupons_page') }}">Сбросить</a>{% endif %}
+</form>
+<div class="card mb-3">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr>
+          <th>Промокод</th><th>Статус</th><th>Скидка</th><th>Применения</th><th>Сумма скидок</th><th>Поступления</th><th>Действия</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in coupons %}
+        <tr>
+          <td><div>
+            <button type="button" class="btn btn-sm coupon-copy-code" data-code="{{ c.code }}" title="Скопировать код">
+              <i class="ti ti-copy" aria-hidden="true"></i>{{ c.code }}
+            </button>
+            {% if c.description %}<div class="text-secondary small">{{ c.description }}</div>{% endif %}
+          </div></td>
+          <td><div>
+            <span class="badge bg-{{ statuses[c.status][1] }}-lt">{{ statuses[c.status][0] }}</span>
+            <div class="text-secondary small">
+              {% if c.from_msk %}<div>с {{ c.from_msk[:16] }}</div>{% endif %}
+              {% if c.until_msk %}<div>до {{ c.until_msk[:16] }}</div>{% endif %}
+              {% if not c.from_msk and not c.until_msk %}Бессрочно{% endif %}
+              {% if c.days_left is not none %}Осталось: {{ c.days_left }} дн.{% endif %}
+            </div>
+          </div></td>
+          <td><div>
+            {% if c.discount_percent %}{{ "%g"|format(c.discount_percent) }}%{% else %}{{ "%.2f"|format(c.discount_amount or 0) }} ₽{% endif %}
+            <div class="text-secondary small">{{ c.targeting_plans_label }}</div>
+            {% if c.targeting_segment_label != 'без сегмента' %}<div class="text-secondary small">{{ c.targeting_segment_label }}</div>{% endif %}
+            {% if c.usage_limit_per_user %}<div class="text-secondary small">На человека: {{ c.usage_limit_per_user }}</div>{% endif %}
+          </div></td>
+          <td><div>
+            {{ c.uses }}{% if c.usage_limit_total %} / {{ c.usage_limit_total }}{% endif %}
+            {% if c.limit_used_pct is not none %}<div class="text-secondary small">{{ "%.1f"|format(c.limit_used_pct) }}% лимита</div>{% endif %}
+            {% if c.reserved %}<div class="text-secondary small">В резерве: {{ c.reserved }}</div>{% endif %}
+            <div class="text-secondary small">Пользователей: {{ c.unique_users }}</div>
+          </div></td>
+          <td>{{ "%.2f"|format(c.discount_sum) }} ₽</td>
+          <td><div>
+            {% if c.revenue is none %}<span class="text-secondary">Нет данных</span>
+            {% else %}{{ "%.2f"|format(c.revenue) }} ₽{% endif %}
+            {% if c.unmatched_uses %}<div class="text-warning small">Без подтверждения: {{ c.unmatched_uses }} из {{ c.uses }}</div>{% endif %}
+          </div></td>
+          <td><div class="d-flex flex-wrap gap-1">
+            <form method="post" action="{{ url_for('promotion_coupons_toggle_route', code=c.code) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="is_active" value="{{ '0' if c.is_active else '1' }}">
+              <button type="submit" class="btn btn-sm {{ 'btn-outline-secondary' if c.is_active else 'btn-outline-success' }}">
+                {{ 'Выключить' if c.is_active else 'Включить' }}
+              </button>
+            </form>
+            <form method="post" action="{{ url_for('promotion_coupons_delete_route', code=c.code) }}" onsubmit="return confirm('Удалить промокод? Это действие необратимо.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+            </form>
+          </div></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">
+          {{ 'Промокоды не найдены' if request.args.get('q') or request.args.get('status') else 'Промокодов пока нет' }}
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-secondary small">
+    Время указано по Москве (МСК). В поступления входят только успешные внешние оплаты с точным совпадением заказа и пользователя.
+    Применения без подтверждённого платежа учитываются в скидках, но не в поступлениях.
+  </div>
+</div>
+
+<details class="card">
+  <summary class="card-body fw-semibold" role="button">Создать промокод</summary>
+  <form method="post" action="{{ url_for('promotion_coupons_create_route') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div class="card-body">
+      <div class="row g-2">
+        <div class="col-md-3">
+          <label class="form-label">Код</label>
+          <input type="text" name="code" class="form-control text-uppercase" placeholder="SALE2026" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">Скидка, %</label>
+          <input type="number" step="0.01" min="0.01" max="100" name="discount_percent" class="form-control" placeholder="напр. 10">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">Скидка, ₽</label>
+          <input type="number" step="0.01" min="0.01" name="discount_amount" class="form-control" placeholder="напр. 100">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">Лимит всего</label>
+          <input type="number" min="1" name="usage_limit_total" class="form-control" placeholder="без лимита">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label">Лимит на пользователя</label>
+          <input type="number" min="1" name="usage_limit_per_user" class="form-control" placeholder="без лимита">
+        </div>
+      </div>
+      <div class="row g-2 mt-1">
+        <div class="col-md-3">
+          <label class="form-label">Действует с (МСК)</label>
+          <input type="datetime-local" name="valid_from" class="form-control">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label">Действует до (МСК)</label>
+          <input type="datetime-local" name="valid_until" class="form-control">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Описание</label>
+          <input type="text" name="description" class="form-control" placeholder="комментарий, необязательно">
+        </div>
+      </div>
+      <div class="row g-2 mt-1">
+        <div class="col-md-6">
+          <label class="form-label">Тарифы</label>
+          <select name="applicable_plan_ids" class="form-select" multiple size="6">
+            {% for p in plans %}
+            <option value="{{ p.plan_id }}">{{ p.host_name }} — {{ p.plan_name }} ({{ p.plan_id }})</option>
+            {% endfor %}
+          </select>
+          <div class="form-text">Можно выбрать несколько. Если ничего не выбрано, действуют все тарифы.</div>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label">Сегмент</label>
+          <select name="segment_type" id="coupon-segment-type" class="form-select">
+            <option value="">Обычный (без ограничения)</option>
+            <option value="no_active_subscription">Нет активной подписки</option>
+            <option value="min_total_spent">Мин. сумма покупок</option>
+          </select>
+        </div>
+        <div class="col-md-3" id="coupon-segment-value-wrap" style="display:none;">
+          <label class="form-label">Мин. сумма, ₽</label>
+          <input type="number" step="0.01" min="0.01" name="segment_value" id="coupon-segment-value" class="form-control" placeholder="например 1000">
+        </div>
+      </div>
+      <div class="form-text mt-2">Укажите скидку в процентах или в рублях. Остальные ограничения необязательны.</div>
+    </div>
+    <div class="card-footer text-end">
+      <button type="submit" class="btn btn-primary">Создать промокод</button>
+    </div>
+  </form>
+</details>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { return document.execCommand('copy'); } finally { ta.remove(); }
+      } catch (__) {
+        return false;
+      }
+    }
+  }
+
+  document.querySelectorAll('.coupon-copy-code').forEach(function (el) {
+    const handler = async function () {
+      const code = el.getAttribute('data-code') || '';
+      if (!code) return;
+      const ok = await copyText(code);
+      try { window.showToast(ok ? 'success' : 'danger', ok ? 'Код скопирован' : 'Не удалось скопировать код'); } catch (_) {}
+    };
+    el.addEventListener('click', handler);
+  });
+
+  const segmentType = document.getElementById('coupon-segment-type');
+  const segmentValueWrap = document.getElementById('coupon-segment-value-wrap');
+  function syncSegmentValueVisibility() {
+    if (!segmentType || !segmentValueWrap) return;
+    const required = segmentType.value === 'min_total_spent';
+    segmentValueWrap.style.display = required ? '' : 'none';
+    const input = document.getElementById('coupon-segment-value');
+    input.disabled = !required;
+    input.required = required;
+  }
+  if (segmentType) {
+    segmentType.addEventListener('change', syncSegmentValueVisibility);
+    syncSegmentValueVisibility();
+  }
+});
+</script>
+{% endblock %}
+

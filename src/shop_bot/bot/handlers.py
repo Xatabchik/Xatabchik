@@ -129,7 +129,6 @@ from shop_bot.data_manager.database import get_latest_pending_for_user, get_user
 from shop_bot.data_manager.database import delete_key_by_id
 from shop_bot.data_manager.database import _get_pending_metadata
 from shop_bot.data_manager.database import get_franchise_min_withdraw, get_franchise_percent_default
-from shop_bot.data_manager.database import log_utm_visit, set_user_utm_slug_if_absent
 
 from shop_bot.bot import user_router as _pkg
 from shop_bot.bot.user_router.router import get_user_router  # noqa: F401

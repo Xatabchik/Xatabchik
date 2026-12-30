@@ -142,6 +142,10 @@ def test_admin_broadcast_form_shows_targeting(temp_db):
             session["logged_in"] = True
         page = client.get("/analytics/broadcasts")
         assert page.status_code == 200
+        assert "Создать рассылку".encode() in page.data
+        assert b'name="text_html"' not in page.data
+        page = client.get("/analytics/broadcasts?view=new")
+        assert page.status_code == 200
         assert "Всем пользователям".encode() in page.data
         assert "Без повторов".encode() in page.data
         assert "Потратили больше".encode() in page.data

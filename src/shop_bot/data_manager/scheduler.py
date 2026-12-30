@@ -1764,65 +1764,69 @@ async def check_auto_renewals(bot: Bot):
             logger.error(f"Auto-renew: ошибка обработки ключа {key.get('key_id')}: {exc}", exc_info=True)
 
 
-async def check_broadcast_campaigns(bot: Bot):
-    """Send queued broadcast campaigns to users who match each campaign."""
-    campaigns = rw_repo.get_broadcast_campaigns()
-    now = datetime.now()
-    for c in campaigns:
-        if not c.get("is_active") or rw_repo.broadcast_campaign_finished(c):
-            continue
-        interval_hours = int(c.get("interval_hours") or 72)
-        last_run_raw = c.get("last_run_at")
-        if last_run_raw:
-            last_run = _parse_dt_safe(str(last_run_raw))
-            if last_run and (now - last_run).total_seconds() < interval_hours * 3600:
-                continue
-        campaign_id = int(c["id"])
-        recipients = rw_repo.get_pending_broadcast_recipients(campaign_id, interval_hours)
-        rw_repo.mark_broadcast_run(campaign_id)
-        if not recipients:
-            logger.debug(f"Broadcast {campaign_id}: нет получателей.")
-            continue
-        text = c.get("text_html") or ""
-        email_body = html_to_plain(text)
-        email_subject = str(c.get("name") or "").strip() or "Рассылка"
-        sent_ids: list[int] = []
-        failed = 0
-        unreachable = 0
-        emailed = 0
-        for uid in recipients:
-            user = await asyncio.to_thread(database.get_user, int(uid)) or {"telegram_id": int(uid)}
-            bot_ok = False
-            email_ok = False
-            if can_receive_telegram(user):
+async def run_broadcast_campaign(campaign_id, *, source, telegram_send, email_send, notify, preview=None):
+    """Одинаковые правила доставки и учёта для планировщика и ручного запуска."""
+    run = await asyncio.to_thread(database.start_broadcast_run, campaign_id, source=source, preview=preview)
+    if run is None:
+        return None
+    run_id, campaign, recipients = run
+    interrupted = True
+    try:
+        text = campaign["text_html"]
+        body = html_to_plain(text)
+        subject = campaign["name"] or "Рассылка"
+        for uid, (telegram_allowed, address) in recipients.items():
+            user = await asyncio.to_thread(database.get_user, uid)
+            await asyncio.to_thread(database.reserve_broadcast_delivery, run_id, uid)
+            telegram = email = cabinet = None
+            # Не добавляем новые каналы после проверки и пропускаем удалённые/забаненные аккаунты.
+            if user and not user.get("is_banned"):
+                if telegram_allowed and can_receive_telegram(user):
+                    try:
+                        telegram = bool(await telegram_send(uid, text))
+                    except Exception as exc:
+                        telegram = False
+                        if not telegram_reachability.handle_send_exception(uid, exc):
+                            logger.warning("Broadcast %s: ошибка Telegram для %s", campaign_id, uid)
+                    await asyncio.sleep(0.05)
+                if address and address == user_email(user):
+                    try:
+                        email = bool(await asyncio.to_thread(email_send, user, subject, body))
+                    except Exception:
+                        email = False
+                        logger.warning("Broadcast %s: ошибка почты для %s", campaign_id, uid)
                 try:
-                    await bot.send_message(int(uid), text, parse_mode="HTML")
-                    bot_ok = True
-                except Exception as e:
-                    if telegram_reachability.handle_send_exception(int(uid), e):
-                        unreachable += 1
-                    else:
-                        logger.warning(f"Broadcast {campaign_id}: не удалось отправить пользователю {uid}: {e}")
-                await asyncio.sleep(0.05)  # stay within Telegram rate limits
-            if user_email(user):
-                email_ok = await asyncio.to_thread(
-                    send_broadcast_email, user, email_subject, email_body
-                )
-                if email_ok:
-                    emailed += 1
-            cabinet_ok = await asyncio.to_thread(
-                store_broadcast_notification, int(uid), email_subject, email_body
+                    cabinet = bool(await asyncio.to_thread(notify, uid, subject, body))
+                except Exception:
+                    cabinet = False
+                    logger.warning("Broadcast %s: ошибка уведомления для %s", campaign_id, uid)
+            await asyncio.to_thread(
+                database.record_broadcast_delivery, run_id, uid, telegram=telegram, email=email, cabinet=cabinet
             )
-            if bot_ok or email_ok or cabinet_ok:
-                sent_ids.append(uid)
-            else:
-                failed += 1
-        if sent_ids:
-            rw_repo.record_broadcast_sends(campaign_id, sent_ids)
-        logger.info(
-            f"Broadcast {campaign_id} «{c.get('name')}»: отправлено {len(sent_ids)}, не доставлено {failed} "
-            f"(из них недоступны боту {unreachable}, писем {emailed})."
-        )
+        interrupted = False
+    finally:
+        await asyncio.to_thread(database.finish_broadcast_run, run_id, interrupted=interrupted)
+    return run_id
+
+
+async def check_broadcast_campaigns(bot: Bot):
+    async def telegram_send(uid, text):
+        await bot.send_message(uid, text, parse_mode="HTML")
+        return True
+
+    await asyncio.to_thread(database.recover_broadcast_runs)
+    for campaign in await asyncio.to_thread(rw_repo.get_broadcast_campaigns):
+        if database.broadcast_campaign_state(campaign) != "active":
+            continue
+        try:
+            await run_broadcast_campaign(
+                campaign["id"], source="scheduled", telegram_send=telegram_send,
+                email_send=send_broadcast_email, notify=store_broadcast_notification,
+            )
+        except ValueError as exc:
+            logger.info("Broadcast %s: %s", campaign["id"], exc)
+        except Exception:
+            logger.exception("Broadcast %s: запуск прерван", campaign["id"])
 
 
 _last_ticket_media_purge_at: datetime | None = None

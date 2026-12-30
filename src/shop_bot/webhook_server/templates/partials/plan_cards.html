@@ -22,9 +22,9 @@
           <span>за {{ (plan.duration_days ~ ' дн.') if plan.duration_days else (plan.months ~ ' мес.') }}</span>
         </div>
         <dl class="hc-limits">
-          <div><dt><i class="ti ti-devices"></i> Устройства</dt><dd>{{ plan.hwid_device_limit or '∞' }} устр.{{ ' (хост)' if plan.inherit_hwid_limit else '' }}</dd></div>
+          <div><dt><i class="ti ti-devices"></i> Устройства</dt><dd>{{ plan.hwid_device_limit or '∞' }} устр.{{ ' (пакет)' if plan.inherit_hwid_limit else '' }}</dd></div>
           <div><dt><i class="ti ti-arrows-transfer-down"></i> Трафик</dt><dd>{{ '%g'|format(plan.traffic_limit_bytes / 1073741824) ~ ' ГБ' if plan.traffic_limit_bytes else 'Безлимит' }}</dd></div>
-          <div><dt><i class="ti ti-bolt"></i> {{ label }}</dt><dd>{{ '%g'|format(lte) ~ ' ГБ' if lte else 'Нет' }}{{ ' (хост)' if lte and not plan.lte_limit_bytes else '' }}</dd></div>
+          <div><dt><i class="ti ti-bolt"></i> {{ label }}</dt><dd>{{ '%g'|format(lte) ~ ' ГБ' if lte else 'Нет' }}{{ ' (пакет)' if lte and not plan.lte_limit_bytes else '' }}</dd></div>
           {% if plan.main_reset_price_rub %}
             <div><dt><i class="ti ti-refresh"></i> Сброс</dt><dd>{{ plan.main_reset_price_rub }} ₽</dd></div>
           {% endif %}
@@ -94,14 +94,14 @@
           <label>{{ label }}, ГБ
             <input type="number" min="0" step="any" class="form-control" name="lte_limit_gb"
                    value="{{ plan.lte_limit_bytes / 1073741824 if plan and plan.lte_limit_bytes else '' }}"
-                   placeholder="{{ 'наследуется от хоста: ' ~ host_gb|round(2) ~ ' ГБ' if host_gb else 'Не задан' }}">
+                   placeholder="{{ 'наследуется от пакета: ' ~ host_gb|round(2) ~ ' ГБ' if host_gb else 'Не задан' }}">
           </label>
           <label>Цена сброса, ₽
             <input type="number" min="0" step="0.01" class="form-control" name="main_reset_price_rub"
                    value="{{ plan.main_reset_price_rub if plan and plan.main_reset_price_rub else '' }}" placeholder="0 = выключен">
           </label>
         </div>
-        <p class="hc-hint">Пустое поле «{{ label }}» или 0 — лимит хоста: {{ '%g'|format(host_gb) ~ ' ГБ' if host_gb else 'не задан' }}.</p>
+        <p class="hc-hint">Пустое поле «{{ label }}» или 0 — лимит пакета: {{ '%g'|format(host_gb) ~ ' ГБ' if host_gb else 'не задан' }}.</p>
       </div>
       <div class="hc-buttons hc-save">
         <button type="submit" class="btn btn-primary">{{ 'Сохранить тариф' if plan else 'Создать тариф' }}</button>
@@ -130,14 +130,14 @@
         <h4>Трафик · {{ 'LTE-пул' if label == 'LTE' else label }}</h4>
         {% if plan.effective_lte_limit_bytes %}
           {% if plan.lte_packages_source == 'host' %}
-            <p class="hc-hint">Используются пакеты хоста ({{ plan.effective_lte_packages|length }} шт.).
-              Первый собственный пакет полностью заменит список хоста для этого тарифа.</p>
+            <p class="hc-hint">Используются общие пакеты ({{ plan.effective_lte_packages|length }} шт.).
+              Первый собственный пакет полностью заменит общий список для этого тарифа.</p>
           {% elif plan.lte_packages_source == 'plan' %}
-            <p class="hc-hint">Пакеты тарифа (переопределяют хост).</p>
+            <p class="hc-hint">Пакеты тарифа (переопределяют общий список).</p>
           {% endif %}
           {{ devices.package_rows(host, plan, plan.lte_traffic_packages, 'lte') }}
         {% else %}
-          <p class="hc-hint">Сначала задайте «{{ label }}, ГБ» в условиях тарифа или на хосте.</p>
+          <p class="hc-hint">Сначала задайте «{{ label }}, ГБ» в условиях тарифа или в пакете.</p>
         {% endif %}
       </div>
       <div class="hc-block">

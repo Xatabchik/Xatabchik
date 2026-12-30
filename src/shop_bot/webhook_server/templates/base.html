@@ -47,14 +47,6 @@
 
 				<nav class="navigation sidebar-navigation nav-scroll">
 					<div class="nav-section">
-						<div class="nav-section-title">Обзор</div>
-						<a href="{{ url_for('statistics_page') }}" class="nav-link {% if request.endpoint == 'statistics_page' %}active{% endif %}">
-							<i class="ti ti-chart-line"></i>
-							<span>Статистика</span>
-						</a>
-					</div>
-
-					<div class="nav-section">
 						<div class="nav-section-title">Управление</div>
 						<a href="{{ url_for('dashboard_page') }}" class="nav-link {% if request.endpoint == 'dashboard_page' %}active{% endif %}">
 							<i class="ti ti-home"></i>
@@ -63,6 +55,10 @@
 						<a href="{{ url_for('analytics_overview_page') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('analytics_') %}active{% endif %}">
 							<i class="ti ti-report-analytics"></i>
 							<span>Продажи и аналитика</span>
+						</a>
+						<a href="{{ url_for('promotion_broadcasts_page') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('promotion_') %}active{% endif %}">
+							<i class="ti ti-speakerphone"></i>
+							<span>Продвижение</span>
 						</a>
 						<a href="{{ url_for('users_page') }}" class="nav-link {% if request.endpoint == 'users_page' %}active{% endif %}">
 							<i class="ti ti-users"></i>
@@ -92,7 +88,12 @@
 							<i class="ti ti-ticket"></i>
 							<span>Конкурсы</span>
 						</a>
-						<a href="{{ url_for('settings_page') }}" class="nav-link {% if request.endpoint == 'settings_page' %}active{% endif %}">
+						{% set hosts_active = request.endpoint == 'settings_page' and request.args.get('tab') == 'hosts' %}
+						<a href="{{ url_for('settings_page', tab='hosts') }}" class="nav-link {% if hosts_active %}active{% endif %}">
+							<i class="ti ti-server"></i>
+							<span>Пакеты и тарифы</span>
+						</a>
+						<a href="{{ url_for('settings_page') }}" class="nav-link {% if request.endpoint == 'settings_page' and not hosts_active %}active{% endif %}">
 							<i class="ti ti-settings"></i>
 							<span>Настройки</span>
 						</a>
@@ -215,7 +216,7 @@
 								<li class="burger-menu-section-title">Основное</li>
 								<li><a href="{{ url_for('dashboard_page') }}"><i class="ti ti-home"></i> Главная</a></li>
 								<li><a href="{{ url_for('analytics_overview_page') }}"><i class="ti ti-report-analytics"></i> Продажи и аналитика</a></li>
-								<li><a href="{{ url_for('statistics_page') }}"><i class="ti ti-chart-line"></i> Статистика</a></li>
+								<li><a href="{{ url_for('promotion_broadcasts_page') }}"><i class="ti ti-speakerphone"></i> Продвижение</a></li>
 								
 								<li class="burger-menu-section-title">Управление</li>
 								<li><a href="{{ url_for('users_page') }}"><i class="ti ti-users"></i> Пользователи</a></li>
@@ -224,6 +225,7 @@
 								
 								<li class="burger-menu-section-title">Настройки</li>
 								<li><a href="{{ url_for('contests_page') }}"><i class="ti ti-ticket"></i> Конкурсы</a></li>
+								<li><a href="{{ url_for('settings_page', tab='hosts') }}"><i class="ti ti-server"></i> Пакеты и тарифы</a></li>
 								<li><a href="{{ url_for('settings_page') }}"><i class="ti ti-settings"></i> Настройки</a></li>
 								<li><a href="{{ url_for('modules_page') }}"><i class="ti ti-puzzle"></i> Модули</a></li>
 								<li><a href="{{ url_for('button_constructor_page') }}"><i class="ti ti-tools"></i> Конструктор кнопок</a></li>
@@ -348,7 +350,7 @@
 				{% endif %}
 			{% endwith %}
 
-				<main class="page-content">{% block content %}{% endblock %}</main>
+				<main class="page-content{% if request.endpoint == 'settings_page' or (request.endpoint and request.endpoint.startswith(('analytics_', 'promotion_'))) %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
 			</div>
 		</div>
 
