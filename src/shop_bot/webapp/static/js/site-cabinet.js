@@ -311,6 +311,21 @@
     }
 
     function contestIcon(name) {
+        // The cabinet's bundled Material subset does not include a trophy.
+        if (name === 'cup') {
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            const path = document.createElementNS(ns, 'path');
+            path.setAttribute('d', 'M7 3h10v6a5 5 0 0 1-10 0z M7 5H3v1a5 5 0 0 0 4 5m10-6h4v1a5 5 0 0 1-4 5m-5 3v7m-5 0h10');
+            path.setAttribute('stroke', 'currentColor');
+            path.setAttribute('stroke-width', '2');
+            path.setAttribute('stroke-linejoin', 'round');
+            path.setAttribute('fill', 'none');
+            svg.append(path);
+            return svg;
+        }
         const icon = document.createElement('span');
         icon.className = 'material-symbols-rounded';
         icon.setAttribute('aria-hidden', 'true');
@@ -370,8 +385,8 @@
         const selected = id === (isFilter ? route.view : route.tab || 'contest');
         const button = contestButton(label, () => {
             if (selected) return;
-            if (isFilter) openContest(id);
-            else openContest('contest', { ...route, tab: id });
+            if (isFilter) openContest(id, {}, true);
+            else openContest('contest', { ...route, tab: id }, true);
         }, selected ? 'is-active' : '');
         button.setAttribute('aria-pressed', String(selected));
         return button;
@@ -492,7 +507,7 @@
         const pager = document.createElement('div');
         pager.className = 'site-contest-pager';
         const route = contestRoute();
-        const move = (offset) => openContest(route.view || 'contest', { ...route, page: page + offset });
+        const move = (offset) => openContest(route.view || 'contest', { ...route, page: page + offset }, true);
         const prev = contestButton('', () => move(-1));
         prev.setAttribute('aria-label', 'Предыдущие ' + noun);
         prev.append(contestIcon('chevron_left'));
@@ -512,8 +527,8 @@
         const options = [
             ['list', 'Выбрать другой розыгрыш', 'confirmation_number'],
             ['tickets', 'Все мои номера без повторов', 'key'],
-            ['wins', 'Призы и статус выдачи', 'emoji_events'],
-            ['archive', 'История участия', 'calendar_month'],
+            ['wins', 'Призы и статус выдачи', 'cup'],
+            ['archive', 'История участия', 'calendar_today'],
         ];
         options.forEach(([name, subtitle, icon]) => {
             if (contestTitles[view] === contestTitles[name]) return;
@@ -529,7 +544,7 @@
         }
         data.contests.forEach((item) => {
             card.append(contestRow(item.title, `${item.status_text} · ${item.draw_at} · Ваши билеты: ${item.ticket_count}`,
-                archive ? 'emoji_events' : 'confirmation_number', () => openContest('contest', { contest_id: item.id })));
+                archive ? 'cup' : 'confirmation_number', () => openContest('contest', { contest_id: item.id })));
         });
         contestPager(card, data, 'конкурсы');
         return card;
@@ -543,7 +558,7 @@
         data.wins.forEach((win) => {
             const status = win.issued ? 'Приз выдан' : 'Ожидает выдачи';
             card.append(contestRow(win.prize, `${win.title} · #${win.label} · ${win.place} место · ${status}`,
-                'emoji_events', () => openContest('ticket', { ticket_id: win.ticket_id })));
+                'cup', () => openContest('ticket', { ticket_id: win.ticket_id })));
         });
         if (!detail) contestPager(card, data, 'выигрыши');
         return card;

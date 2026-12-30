@@ -2593,6 +2593,17 @@ body.website-cabinet #contest-page :is(button, input):focus-visible {
     outline-offset: -3px;
 }
 
+body.website-cabinet #contest-page h1[tabindex="-1"]:focus {
+    outline: none;
+}
+
+body.website-cabinet .site-contest-row > svg {
+    width: 21px;
+    height: 21px;
+    flex-shrink: 0;
+    color: #10b981;
+}
+
 body.website-cabinet .site-contest-row,
 body.website-cabinet .site-contest-choose {
     display: flex;
