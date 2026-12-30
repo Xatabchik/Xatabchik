@@ -1,0 +1,115 @@
+{% set results_url = url_for('contests_results', **navigation) %}
+{% set preview_url = url_for('contests_preview', id=selected.id) %}
+{% set can_record = contests_enabled and accepting_results and not locked %}
+{% set published = selected.drawn_at %}
+{% macro number_input(name) %}
+  <label>{{ name }}
+    <input class="form-control" name="label" type="text" inputmode="numeric" pattern="[0-9]{1,19}" maxlength="19"
+           placeholder="Введите номер без №" autocomplete="off" required>
+  </label>
+{% endmacro %}
+{% if tab == 'draw' %}
+  <div class="ct-bar"><h3>Розыгрыш в эфире</h3>{{ export() }}</div>
+  <p class="ct-muted">Выгрузите номера в Excel и проведите розыгрыш вне системы. Каждый билет может выиграть один раз. Разные билеты одного человека могут занять несколько мест.</p>
+  {% if locked or published or winners|length == places|length %}
+    <div class="ct-group ct-bar">
+      <strong>{{ phase_label if locked or published else 'Все места заняты' }}</strong>
+      <a href="{{ page_url(id=selected.id, tab='results') }}">Перейти к итогам →</a>
+    </div>
+  {% elif not selected.enabled %}
+    <p class="ct-note">Конкурс не запущен. Проверьте условия и включите расписание.</p>
+  {% elif not accepting_results %}
+    <p class="ct-note">Записать результат можно после окончания приёма: {{ display_time(selected.ends_at) }} МСК.</p>
+  {% else %}
+    <form method="post" action="{{ results_url }}" data-preview="{{ preview_url }}" data-contest="{{ selected.title }}" data-editor autocomplete="off">
+      {{ contest_fields() }}<input type="hidden" name="action" value="record">
+      <fieldset class="ct-group ct-stack"{% if not can_record %} disabled{% endif %}>
+        <strong>Записать результат эфира</strong>
+        <div class="ct-fields">
+          <label>Свободное место и приз
+            <select name="place" class="form-select" required>
+              {% for place, prize, winner in places if not winner %}
+              <option value="{{ place }}">{{ place }} место · {{ prize }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          {{ number_input('Выигравший билет') }}
+        </div>
+        {{ save_bar('Записать выигрыш') }}
+      </fieldset>
+    </form>
+  {% endif %}
+  {% if winners %}
+    <div class="ct-bar ct-subhead"><strong>Уже записаны</strong><a href="{{ page_url(id=selected.id, tab='results') }}">Все итоги →</a></div>
+    {% for winner in winners %}
+      <div class="ct-bar ct-result-line">
+        <span>{{ winner.place }} место · {{ winner.prize }}</span><strong>№{{ winner.ticket }}</strong>
+      </div>
+    {% endfor %}
+  {% endif %}
+{% else %}
+  <div class="ct-bar">
+    <h3>Итоги и выдача</h3>
+    {% if published %}{{ status('drawn', 'Итоги опубликованы') }}
+    {% elif not locked %}
+      <form method="post" action="{{ results_url }}" data-ask="Опубликовать итоги «{{ selected.title }}»? Записано мест: {{ winners|length }} из {{ places|length }}. Результаты станут доступны участникам, уведомления встанут в очередь.">
+        {{ contest_fields() }}<input type="hidden" name="action" value="publish">
+        <button type="submit" class="btn btn-primary"{% if not can_record %} disabled{% endif %}>Опубликовать итоги</button>
+      </form>
+    {% endif %}
+  </div>
+  <p class="ct-muted">Призов: {{ winners|length }} · Получателей: {{ winners|map(attribute='user_id')|unique|list|length }}.
+    {% if not published and not locked %}До публикации участники не увидят результаты.{% endif %}
+  </p>
+  <div class="ct-stack">
+    {% for place, prize, winner in places %}
+      <article class="ct-group ct-stack">
+        <div class="ct-bar">
+          <strong>{{ place }} место · {{ prize }}</strong>
+          {% if winner %}
+            <span class="ct-number">№{{ winner.ticket }}</span>
+          {% elif can_record %}
+            <a href="{{ page_url(id=selected.id, tab='draw') }}">Место свободно →</a>
+          {% else %}<small>Место свободно</small>{% endif %}
+        </div>
+        {% if winner %}
+          <div class="ct-bar">
+            {{ owner(winner) }}
+            {% if winner.issued_at %}
+              {{ status('won', 'Выдан ' ~ display_time(winner.issued_at) ~ ' МСК') }}
+            {% elif published and not locked %}
+              <form method="post" action="{{ results_url }}" data-ask="Подтвердить выдачу приза «{{ prize }}» владельцу билета №{{ winner.ticket }} (ID {{ winner.user_id }})? Остальные призы участника не изменятся.">
+                {{ contest_fields() }}<input type="hidden" name="action" value="issue">
+                <input type="hidden" name="place" value="{{ place }}">
+                <input type="hidden" name="ticket_id" value="{{ winner.ticket_id }}">
+                <button class="btn btn-outline-success" type="submit"{% if not contests_enabled %} disabled{% endif %}>Отметить выдачу</button>
+              </form>
+            {% else %}<small>Не выдан</small>{% endif %}
+          </div>
+          <div class="ct-meta">
+            <span>{{ 'Опубликовано' if published else 'Не опубликовано' }}</span>
+            {% if published %}
+              <span>Бот: {{ 'обработано' if winner.bot_done else 'в очереди' }}</span>
+              <span>Почта: {{ 'обработано' if winner.email_done else 'в очереди' }}</span>
+            {% else %}<span>Уведомление не отправлялось</span>{% endif %}
+          </div>
+          {% if not locked and (published or accepting_results) and not winner.issued_at %}
+            <details class="ct-links">
+              <summary>Исправить результат</summary>
+              <form method="post" action="{{ results_url }}" data-editor data-preview="{{ preview_url }}" data-contest="{{ selected.title }}" data-place="{{ place }} место · {{ prize }}" data-previous="{{ winner.ticket }}" autocomplete="off">
+                {{ contest_fields() }}
+                <input type="hidden" name="action" value="correct"><input type="hidden" name="place" value="{{ place }}">
+                <fieldset class="ct-stack"{% if not contests_enabled %} disabled{% endif %}>
+                  {{ number_input('Новый номер билета') }}
+                  <label>Причина исправления<textarea class="form-control" rows="2" name="reason" maxlength="500" required></textarea></label>
+                  <small>Прежний результат сохранится в истории. Выигравший номер не вернётся в розыгрыши.</small>
+                  {{ save_bar('Исправить итог') }}
+                </fieldset>
+              </form>
+            </details>
+          {% endif %}
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+{% endif %}

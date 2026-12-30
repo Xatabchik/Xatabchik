@@ -1,0 +1,36 @@
+<h2>История · {{ history.total }}</h2>
+<p class="ct-muted">Действия администраторов и начисления. Сначала последние события, время московское.</p>
+<form class="ct-filter" method="get" action="{{ url_for('contests_page') }}">
+  {{ keep(['history_q','history_page']) }}
+  <input class="form-control" name="history_q" type="search" value="{{ navigation.history_q }}" maxlength="160"
+         placeholder="Номер билета, событие или администратор" aria-label="Поиск по истории">
+  <button class="btn btn-outline-primary" type="submit">Найти</button>
+  {% if navigation.history_q %}<a href="{{ page_url(history_q=none, history_page=none) }}">Сбросить</a>{% endif %}
+</form>
+{% for item in history.rows %}
+  <article class="ct-history">
+    <div><span>{{ display_time(item.created_at) }} МСК</span><small>{{ item.actor }}</small></div>
+    <div>
+      <div class="ct-row">
+        <strong>{{ item.action }}</strong>
+        {% if item.contest_id %}<a href="{{ url_for('contests_page', id=item.contest_id) }}">Конкурс #{{ item.contest_id }}</a>{% endif %}
+        {% if item.label %}<span>Билет №{{ item.label }}</span>{% endif %}
+      </div>
+      {% set fields = changes(item) %}
+      {% if fields %}
+        <details class="ct-links">
+          <summary>Изменения · {{ fields|length }}</summary>
+          {% for name, old, new in fields %}
+            <div class="ct-change"><b>{{ name }}</b><span>{{ old }}</span><span>→ {{ new }}</span></div>
+          {% endfor %}
+        </details>
+      {% elif item.details %}<small>{{ item.details }}</small>{% endif %}
+    </div>
+  </article>
+{% else %}
+  <div class="ct-empty">
+    {% if navigation.history_q %}<strong>Событий не найдено</strong><a href="{{ page_url(history_q=none, history_page=none) }}">Сбросить поиск</a>
+    {% else %}<strong>Событий пока нет</strong>{% endif %}
+  </div>
+{% endfor %}
+{{ pager(history, 'history_page', 'История') }}
