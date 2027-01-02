@@ -134,9 +134,38 @@ class SupportDraft {
         return select;
     }
 
+    regionSearch() {
+        const input = this.element('input');
+        input.type = 'search';
+        input.name = 'region_search';
+        input.maxLength = 100;
+        input.placeholder = 'Например, моск или татар';
+        input.setAttribute('aria-label', 'Поиск региона');
+        const results = this.element('div', '', 'support-region-results');
+        const fold = text => text.trim().replace(/\s+/g, ' ').toLowerCase().replace(/ё/g, 'е');
+        const choose = region => {
+            this.data.region = region;
+            this.back();
+        };
+        input.addEventListener('input', () => {
+            results.replaceChildren();
+            const query = fold(input.value);
+            if (!query) return;
+            const matches = this.options.catalogs.region.filter(name => fold(name).includes(query));
+            for (const name of matches) {
+                results.append(this.button(name, () => choose(name)));
+            }
+            if (!matches.length) {
+                results.append(this.element('p', 'Регион не найден. Измените запрос или укажите свой вариант.'),
+                    this.button(`Свой вариант: ${input.value.trim()}`, () => choose(input.value.trim())));
+            }
+        });
+        this.fields.append(this.element('p', 'Введите название региона или его часть и выберите результат.'), input, results);
+        input.focus();
+    }
+
     connection() {
         const fields = { region: 'Регион', operator: 'Оператор', program: 'Программа' };
-        const previousProgram = this.data.program;
         const saved = Object.keys(fields).every(name => this.data[name]);
         if (saved) this.fields.append(this.element('p', 'Проверьте данные подключения. Изменить можно любое поле.'));
         for (const [name, title] of Object.entries(fields)) {
@@ -160,16 +189,20 @@ class SupportDraft {
             input.value = custom ? this.data[name] || '' : '';
             input.hidden = !custom;
             this.fields.append(input);
+            if (name === 'region' && choices.length) {
+                this.fields.append(this.button('Найти регион', () => this.next(this.regionSearch)));
+            }
         }
         this.fields.append(this.button(saved ? 'Всё верно' : 'Далее', () => {
             if (Object.keys(fields).some(name => !this.data[name]?.trim())) {
                 this.showError('Укажите регион, оператора и программу.');
                 return;
             }
-            if (this.data.program !== previousProgram) {
+            if (this.data.program !== this.previousProgram) {
                 delete this.data.skip_ping;
                 delete this.files.ping;
                 delete this.files.settings;
+                this.previousProgram = this.data.program;
             }
             this.next(this.finish);
         }, true));

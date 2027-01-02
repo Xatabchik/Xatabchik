@@ -307,9 +307,11 @@ def get_support_router() -> Router:
                 draft.use_file(draft.step, media=_media, caption=(message.caption or "").strip())
             elif draft.step == "custom":
                 draft.set_field(draft.history[-1][0], text)
-            elif draft.step in FIELDS:
+            elif draft.step in FIELDS or draft.step == "region_search":
                 if not text or len(text) > 100 or text.startswith("/"):
                     raise ValueError("Выберите вариант или напишите часть названия до 100 символов.")
+                if draft.step == "region_search":
+                    draft.back()
                 draft.search, draft.offset = " ".join(text.split()), 0
             elif draft.step in ("idea", "review"):
                 if not text or len(text) > 3500 or text.startswith("/"):

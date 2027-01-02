@@ -2866,6 +2866,7 @@ body.website-cabinet .site-contest-pager button:disabled {
 #support-page .support-panel:not(.hidden),
 #support-fields,
 #support-fields label,
+#support-fields .support-region-results,
 #support-fields .support-detail,
 #support-categories:not(.hidden),
 #support-page .support-choices {

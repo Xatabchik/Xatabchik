@@ -128,12 +128,16 @@ def screen(draft: Draft) -> tuple[str, types.InlineKeyboardMarkup]:
             add("Всё верно", "go", "ping")
         for name, title in FIELDS.items():
             add(f"Изменить: {title}", "go", name)
+    elif step == "region_search":
+        lines.append("Напишите название региона или его часть. Например, «моск» или «татар».")
     elif step in FIELDS:
         values = smart_support.options(draft.user_id)["catalogs"][step]
         lines.append(f"{FIELDS[step]}: выберите из списка или укажите свой вариант.")
+        if step == "region" and values:
+            add("Найти регион", "go", "region_search")
         if draft.search:
-            query = draft.search.casefold()
-            values = [item for item in values if query in item.casefold()]
+            query = draft.search.casefold().replace("ё", "е")
+            values = [item for item in values if query in item.casefold().replace("ё", "е")]
             lines.append(f"Поиск: {escape(draft.search)}" if values else "Ничего не найдено. Попробуйте другое название.")
         elif len(values) > PAGE:
             lines.append("Для поиска напишите часть названия.")

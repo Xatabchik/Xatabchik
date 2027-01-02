@@ -108,7 +108,23 @@ async function start(category, existing) {
 
     draft = await start('connection');
     assert.equal(field('operator').value, 'custom');
-    field('region').change('1');
+    opts.catalogs.region.push('Москва', 'Московская область', 'Орёл');
+    click('Найти регион');
+    const query = field('region_search');
+    const results = fields.nodes.find(n=>n.className==='support-region-results');
+    query.value='  мОск '; query.events.input();
+    assert.deepEqual(results.children.map(n=>n.textContent), ['Москва','Московская область']);
+    assert.equal(draft.data.region, 'А');
+    query.value='орел'; query.events.input();
+    assert.equal(results.children[0].textContent, 'Орёл');
+    query.value='Новый край'; query.events.input();
+    click('Свой вариант: Новый край');
+    assert.equal(field('region').value, 'custom');
+    assert.equal(draft.data.region, 'Новый край');
+    click('Найти регион');
+    field('region_search').value='script'; field('region_search').events.input();
+    click('<script>');
+    assert.equal(field('region').value, '1');
     click('Всё верно');
     assert.ok(fields.nodes.some(n => n.textContent?.includes('Универсальная инструкция')));
     field('ping').file(img);

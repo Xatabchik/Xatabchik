@@ -191,7 +191,7 @@ def test_connection_catalog_paging(bot):
     bot.send(callback="support_new_ticket")
     bot.click("Проблема с подключением")
     assert "Алтайский край" in bot.buttons
-    for _ in range(11):
+    for _ in range(10):
         bot.click("Далее →")
     assert "Далее →" not in bot.buttons
     bot.click("Ярославская область")
@@ -203,6 +203,14 @@ def test_connection_catalog_paging(bot):
 def test_connection_search_requires_explicit_choice(bot):
     bot.send(callback="support_new_ticket")
     bot.click("Проблема с подключением")
+    bot.click("Найти регион")
+    assert bot.draft()["step"] == "region_search"
+    bot.click("Назад")
+    assert "Алтайский край" in bot.buttons
+    bot.click("Найти регион")
+    bot.send("абвгд")
+    assert "Свой вариант" in bot.buttons and "region" not in bot.draft()["data"]
+    bot.click("Найти регион")
     bot.send("татар")
     assert "Республика Татарстан" in bot.buttons and "Москва" not in bot.buttons
     assert "region" not in bot.draft()["data"]
