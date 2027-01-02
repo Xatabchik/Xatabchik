@@ -202,7 +202,7 @@ def test_catalog_defaults_and_replay(temp_db):
     assert {"Москва", "Московская область", "Санкт-Петербург", "Чеченская Республика",
             "Республика Дагестан", "Республика Саха (Якутия)", "Ямало-Ненецкий автономный округ"} <= set(regions)
     assert {"МТС", "МегаФон", "Билайн", "T2 (Tele2)", "Yota", "Ростелеком", "Дом.ру"} <= set(catalogs["operator"])
-    assert not catalogs["program"]
+    assert catalogs["program"] == ["UXWay", "DoDo APP", "INCY", "Happ"]
 
     first, second, third = queue.catalog("region")[:3]
     queue.edit_catalog("region", "delete", first["id"])
@@ -228,7 +228,24 @@ def test_catalog_upgrade_preserves_custom_order_and_disabled_names(temp_db):
     assert [(row["name"], row["enabled"]) for row in operators[:2]] == [("Своя сеть", 1), ("мтс", 0)]
     assert not any(row["name"] == "МТС" for row in operators)
     assert len(queue.catalog("region")) == 89
-    assert [r["name"] for r in queue.catalog("program")] == ["Клиент"]
+    assert [r["name"] for r in queue.catalog("program")] == ["Клиент", "UXWay", "DoDo APP", "INCY", "Happ"]
+
+
+def test_program_upgrade_from_v1_preserves_admin_changes(temp_db):
+    from shop_bot.smart_support import options
+
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute("DELETE FROM support_catalog_migrations WHERE version=2")
+        conn.execute("DELETE FROM support_catalog WHERE kind='program' OR name='Москва'")
+        conn.execute("INSERT INTO support_catalog(kind,name,position,enabled) VALUES('program','dodo   app',7,0)")
+    temp_db.run_migration()
+    assert "Москва" not in options(100)["catalogs"]["region"]
+    assert options(100)["catalogs"]["program"] == ["UXWay", "INCY", "Happ"]
+    programs = queue.catalog("program")
+    assert [r["name"] for r in programs] == ["dodo   app", "UXWay", "INCY", "Happ"]
+    queue.edit_catalog("program", "delete", programs[-1]["id"])
+    temp_db.run_migration()
+    assert options(100)["catalogs"]["program"] == ["UXWay", "INCY"]
 
 
 def test_catalog_order_normalization_and_history(temp_db):

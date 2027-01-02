@@ -122,23 +122,31 @@ OPERATORS = (
     "Сибирские сети",
 )
 
+PROGRAMS = ("UXWay", "DoDo APP", "INCY", "Happ")
+
+
+def _add_missing(cursor: sqlite3.Cursor, kind: str, names: tuple[str, ...]) -> None:
+    rows = cursor.execute(
+        "SELECT name, position FROM support_catalog WHERE kind = ?", (kind,)
+    ).fetchall()
+    existing = {" ".join(name.split()).casefold() for name, _ in rows}
+    position = max((pos for _, pos in rows), default=0)
+    missing = (name for name in names if name.casefold() not in existing)
+    cursor.executemany(
+        "INSERT INTO support_catalog(kind, name, position) VALUES (?, ?, ?)",
+        ((kind, name, pos) for pos, name in enumerate(missing, position + 1)),
+    )
+
 
 def seed_catalog(cursor: sqlite3.Cursor) -> None:
     # Отметка и записи сохраняются одной транзакцией. Пустой справочник
     # после удаления администратором не означает новую установку.
     cursor.execute("CREATE TABLE IF NOT EXISTS support_catalog_migrations (version INTEGER PRIMARY KEY)")
     cursor.execute("INSERT OR IGNORE INTO support_catalog_migrations(version) VALUES (1)")
-    if not cursor.rowcount:
-        return
+    if cursor.rowcount:
+        _add_missing(cursor, "region", REGIONS)
+        _add_missing(cursor, "operator", OPERATORS)
 
-    for kind, names in (("region", REGIONS), ("operator", OPERATORS)):
-        rows = cursor.execute(
-            "SELECT name, position FROM support_catalog WHERE kind = ?", (kind,)
-        ).fetchall()
-        existing = {" ".join(name.split()).casefold() for name, _ in rows}
-        position = max((pos for _, pos in rows), default=0)
-        missing = (name for name in names if name.casefold() not in existing)
-        cursor.executemany(
-            "INSERT INTO support_catalog(kind, name, position) VALUES (?, ?, ?)",
-            ((kind, name, pos) for pos, name in enumerate(missing, position + 1)),
-        )
+    cursor.execute("INSERT OR IGNORE INTO support_catalog_migrations(version) VALUES (2)")
+    if cursor.rowcount:
+        _add_missing(cursor, "program", PROGRAMS)
