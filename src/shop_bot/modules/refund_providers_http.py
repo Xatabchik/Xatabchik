@@ -53,7 +53,9 @@ class Client:
             self.host = "api.yookassa.ru"
             self.merchant = _setting("yookassa_shop_id")
             require(re.fullmatch(r"[0-9]+", self.merchant) is not None)
-            token = self.merchant + ":" + _setting("yookassa_secret_key")
+            key = _setting("yookassa_secret_key")
+            self.test_shop = key.startswith("test_")
+            token = self.merchant + ":" + key
             self._auth = {"Authorization": "Basic " + base64.b64encode(token.encode()).decode()}
         else:
             require(provider == "platega")

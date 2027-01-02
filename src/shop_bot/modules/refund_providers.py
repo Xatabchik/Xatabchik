@@ -54,9 +54,11 @@ class _Operation:
     operation_id: str
     refund_id: str | None = None
     merchant: str | None = None
+    sandbox: bool = False
 
     def __post_init__(self):
         require(self.provider in ("yookassa", "platega"))
+        require(type(self.sandbox) is bool and (not self.sandbox or self.provider == "yookassa"))
         require(re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", self.payment_id) is not None)
         uuid_id(self.provider_id)
         uuid_id(self.operation_id)
@@ -68,6 +70,8 @@ class _Operation:
     def client(self):
         client = Client(self.provider)
         require(self.merchant is None or self.merchant == client.merchant)
+        if self.provider == "yookassa":
+            require(client.test_shop is self.sandbox)
         return client
 
 
@@ -93,7 +97,7 @@ def _yoo_payment(client, op):
     payment = client.request("GET", f"/v3/payments/{op.provider_id}")
     require(payment["id"] == op.provider_id and payment["metadata"]["payment_id"] == op.payment_id)
     require(payment["recipient"]["account_id"] == client.merchant)
-    require(payment["status"] == "succeeded" and payment["paid"] is True and payment["test"] is False)
+    require(payment["status"] == "succeeded" and payment["paid"] is True and payment["test"] is op.sandbox)
     require(_yoo_amount(payment["amount"]) == op.total)
     refunded = _yoo_amount(payment["refunded_amount"]) if "refunded_amount" in payment else Decimal(0)
     require(refunded <= op.total)

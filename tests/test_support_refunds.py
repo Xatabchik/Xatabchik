@@ -505,6 +505,48 @@ def test_unknown_legacy_payment_can_only_be_reviewed(shop):
     assert refunds.details(tid)["decision"]["choice"] == "review"
 
 
+def test_sandbox_cannot_approve_live_or_manual_or_reuse_a_decision(shop, monkeypatch):
+    tid = _ticket(shop)
+    live = _approve(tid)
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "yookassa_test")
+    with pytest.raises(RefundError, match="тестовый магазин"):
+        _approve(tid, mode="yookassa_test")
+    shop.update_setting("yookassa_secret_key", "test_example")
+    assert not refunds.details(tid)["ready"]
+    with pytest.raises(RefundError):
+        refunds.execute(live, LOGIN)
+    test_quote = _approve(tid, mode="yookassa_test")
+    for mode in ("api", "manual"):
+        with pytest.raises(RefundError):
+            refunds.preview(tid, LOGIN, mode, test_quote["decision_id"])
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "1")
+    shop.update_setting("yookassa_secret_key", "live_example")
+    assert not refunds.details(tid)["ready"]
+    with pytest.raises(RefundError):
+        refunds.execute(test_quote, LOGIN)
+    refund_providers.issue.assert_not_called()
+
+
+def test_sandbox_reconciles_in_original_mode_without_affecting_contests(shop, monkeypatch):
+    from shop_bot import support_queue
+
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "yookassa_test")
+    shop.update_setting("yookassa_secret_key", "test_example")
+    tid = _ticket(shop)
+    quote = _approve(tid, mode="yookassa_test")
+    assert refunds.execute(quote, LOGIN) == "pending"
+    assert refund_providers.issue.call_args.kwargs["sandbox"] is True
+    monkeypatch.delenv("SUPPORT_REFUNDS_ENABLED")
+    assert refunds.reconcile_provider("yookassa", PROVIDER_ID) == "succeeded"
+    assert refund_providers.reconcile.call_args.kwargs["sandbox"] is True
+    case = refunds.details(tid)
+    assert case["operations"][0]["contest_due"] == 0
+    assert case["status"] == "Тест · Возвращено полностью"
+    assert support_queue.page({"category": "refund"})[0][0]["refund_status"] == case["status"]
+    assert "Реальные деньги не переводились" in shop.get_ticket_messages(tid)[-1]["content"]
+    refund_providers.issue.assert_called_once()
+
+
 def test_panel_privileges_csrf_confirmation_and_tampering(shop, monkeypatch):
     from shop_bot.webhook_server import app, support_refund_admin
 

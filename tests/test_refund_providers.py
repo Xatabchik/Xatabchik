@@ -286,6 +286,21 @@ def test_yoo_issue_wire_and_result(api, status, expected):
     }
 
 
+def test_sandbox_requires_both_test_key_and_test_payment_before_post(api):
+    assert refunds.issue(**YOO, sandbox=True)["state"] == "unavailable"
+    assert refunds.issue(**PLATEGA, sandbox=True)["state"] == "unavailable"
+    api.settings["yookassa_secret_key"] = "test_" + SECRET
+    assert refunds.issue(**YOO)["state"] == "unavailable"
+    assert not api.calls
+    api.replies.extend([payment(), payment(test=1), payment(test=True), EMPTY, refund()])
+    for _ in range(2):
+        assert refunds.issue(**YOO, sandbox=True)["state"] == "unavailable"
+    assert all(call.method == "GET" for call in api.calls)
+    assert refunds.issue(**YOO, sandbox=True)["state"] == "succeeded"
+    assert [(c.method, c.path) for c in api.calls if c.method == "POST"] == [("POST", "/v3/refunds")]
+    assert api.calls[-1].headers["Idempotence-Key"] == OP
+
+
 def test_yoo_full_refund_can_reuse_registered_receipt(api):
     api.replies.extend([payment(receipt_registration="succeeded"), EMPTY])
     assert refunds.preview(**dict(YOO, amount=YOO["total"]))["state"] == "ready"

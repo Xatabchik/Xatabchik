@@ -22,6 +22,7 @@ from shop_bot.support_refund_payment import API, INTERNAL, check_reference, exis
 from shop_bot.support_refund_policy import VERSION, RefundError, money, validate_decision
 
 logger = logging.getLogger(__name__)
+SANDBOX = "yookassa_test"
 STATES = {
     "pending": "В обработке",
     "unknown": "Нужна сверка",
@@ -92,6 +93,16 @@ def enabled():
     return os.getenv("SUPPORT_REFUNDS_ENABLED") == "1"
 
 
+def sandbox():
+    return os.getenv("SUPPORT_REFUNDS_ENABLED") == SANDBOX
+
+
+def mode_allowed(mode):
+    if sandbox():
+        return mode == SANDBOX
+    return mode == "manual" or (mode == "api" and enabled())
+
+
 def authorized(actor):
     admins = {name.strip() for name in os.getenv("SUPPORT_REFUND_ADMINS", "").split(",")}
     return bool(actor and actor in admins and actor == database.get_setting("panel_login"))
@@ -103,6 +114,19 @@ def _json(value):
 
 def _case(db, ticket_id):
     case = payment_case(db, ticket_id)
+    # Включаем режим в снимок решения: одобрение в тестовом магазине нельзя
+    # использовать для реального перевода или ручного подтверждения и наоборот.
+    test_shop = case.get("provider") == "yookassa" and (
+        database.get_setting("yookassa_secret_key") or ""
+    ).startswith("test_")
+    if sandbox():
+        case["sandbox"] = True
+        if case.get("provider") != "yookassa":
+            case["api_block"] = "В тестовом режиме доступна только ЮKassa."
+        elif not test_shop:
+            case["api_block"] = "Требуется тестовый магазин ЮKassa."
+    elif test_shop:
+        case["api_block"] = "Для тестового магазина нужен режим SUPPORT_REFUNDS_ENABLED=yookassa_test."
     rows = db.execute(
         "SELECT * FROM support_refund_operations WHERE payment_id=? ORDER BY id DESC",
         (case["payment_id"],),
@@ -127,6 +151,8 @@ def _case(db, ticket_id):
         )
     ):
         case["blocked"] = "Привязка платежа изменилась. Необходима сверка."
+    if any((op["mode"] == SANDBOX) != sandbox() for op in ops):
+        case["blocked"] = "По этому платежу уже есть операции в другом режиме. Проверьте журнал."
     decisions = [
         dict(row)
         for row in db.execute(
@@ -149,6 +175,9 @@ def _case(db, ticket_id):
         ready=ready and not case["blocked"],
         snapshot=snapshot,
     )
+    if (case.get("sandbox") or test_shop) and case["api_block"]:
+        case["blocked"] = case["blocked"] or case["api_block"]
+        case["ready"] = False
     if reserved:
         case["status"] = STATES[next(o["state"] for o in ops if o["state"] in ("pending", "unknown"))]
     elif case["ready"]:
@@ -159,6 +188,8 @@ def _case(db, ticket_id):
         case["status"] = "Возвращено полностью" if returned == case["total"] else "Возвращено частично"
     else:
         case["status"] = "Нет выплат"
+    if ops and ops[0]["mode"] == SANDBOX:
+        case["status"] = "Тест · " + case["status"]
     return case
 
 
@@ -171,7 +202,9 @@ def details(ticket_id, *, offset=0):
             case["choices"], case["more"] = support_payments.choices(db, case["user_id"], offset)
             case["offset"] = offset
         for decision in case["decisions"]:
-            decision["currency"] = json.loads(decision["snapshot"])["currency"]
+            snapshot = json.loads(decision["snapshot"])
+            decision["currency"] = snapshot["currency"]
+            decision["sandbox"] = snapshot.get("sandbox", False)
         for op in case["operations"]:
             op["events"] = [
                 dict(row)
@@ -250,11 +283,12 @@ def _params(op):
         operation_id=op["operation_id"],
         refund_id=op["refund_id"],
         merchant=op["merchant"],
+        sandbox=op["mode"] == SANDBOX,
     )
 
 
 def _proposal(case, actor, mode, operation_id, revision):
-    if not authorized(actor) or mode not in ("api", "manual"):
+    if not authorized(actor) or not mode_allowed(mode):
         raise RefundError("Нет права распоряжаться средствами.")
     if not case["ready"] or str(case["revision"]) != str(revision):
         raise RefundError(case["blocked"] or "Требуется актуальное решение об одобрении.")
@@ -280,8 +314,8 @@ def _proposal(case, actor, mode, operation_id, revision):
         amount=case["decision"]["amount"],
         refund_id=None,
     )
-    if mode == "api":
-        if not enabled() or op["provider"] not in API or case["api_block"]:
+    if mode != "manual":
+        if op["provider"] not in API or case["api_block"]:
             raise RefundError(case["api_block"] or "Отправка через API выключена.")
         if op["provider"] == "yookassa":
             rest = case["available"] - op["amount"]
@@ -294,7 +328,7 @@ def preview(ticket_id, actor, mode, revision, *, operation_id=None):
     with _db() as db:
         op = _proposal(_case(db, ticket_id), actor, mode, operation_id or str(uuid.uuid4()), revision)
     op["fee"] = None
-    if mode == "api":
+    if mode != "manual":
         from shop_bot.modules import refund_providers
 
         try:
@@ -318,7 +352,7 @@ def _event(db, op, state, message, actor):
 
 
 def _confirmed(db, op):
-    if op["returned"] + op["amount"] == op["total"]:
+    if op["mode"] != SANDBOX and op["returned"] + op["amount"] == op["total"]:
         db.execute(
             "UPDATE support_refund_operations SET contest_due=1 WHERE operation_id=?", (op["operation_id"],)
         )
@@ -326,6 +360,8 @@ def _confirmed(db, op):
         f"Возврат подтверждён: {money(op['amount'], op['currency'])}, способ: {op['provider']}. "
         "Срок зачисления зависит от платёжной системы."
     )
+    if op["mode"] == SANDBOX:
+        text = f"ЮKassa подтвердила тестовый возврат: {money(op['amount'], op['currency'])}. Реальные деньги не переводились."
     # В той же транзакции, что и переход в конечное состояние. Не восстанавливаем
     # удалённую переписку и не переоткрываем закрытые обращения.
     db.execute(
@@ -465,8 +501,8 @@ def reconcile_provider(provider, provider_id, *, platega_callback=None):
     with _db() as db:
         rows = db.execute(
             """SELECT * FROM support_refund_operations WHERE
-            provider=? AND provider_id=? AND state IN ('unknown','pending') AND mode='api'""",
-            (provider, provider_id),
+            provider=? AND provider_id=? AND state IN ('unknown','pending') AND mode IN ('api',?)""",
+            (provider, provider_id, SANDBOX),
         ).fetchall()
     if len(rows) != 1:
         return None
@@ -495,7 +531,7 @@ def reconcile(operation_id, *, ticket_id=None, actor="system", platega_callback=
             raise RefundError("Операция не принадлежит этому обращению.")
         if row["state"] in ("failed", "succeeded"):
             return row["state"]
-        if row["mode"] != "api" or row["provider"] not in API:
+        if row["mode"] not in ("api", SANDBOX) or row["provider"] not in API:
             raise RefundError("Проверьте ручную операцию по документу.")
     from shop_bot.modules import refund_providers
 

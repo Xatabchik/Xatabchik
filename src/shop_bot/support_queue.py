@@ -65,7 +65,8 @@ _REFUND = "(category = 'refund' OR refund_requested_at IS NOT NULL)"
 # журнала, не проверка права на исполнение или доступности API.
 _REFUND_STATUS = f"""
 CASE WHEN {_REFUND} THEN (
-    SELECT CASE
+    SELECT CASE WHEN count(*) FILTER (WHERE o.mode='yookassa_test') THEN 'Тест · ' ELSE '' END ||
+    CASE
         WHEN count(*) FILTER (WHERE o.state = 'unknown') THEN 'Нужна сверка'
         WHEN count(*) FILTER (WHERE o.state = 'pending') THEN 'В обработке'
         WHEN sum(o.amount) FILTER (WHERE o.state = 'succeeded') = max(o.total)
