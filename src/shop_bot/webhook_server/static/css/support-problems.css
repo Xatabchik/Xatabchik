@@ -93,8 +93,8 @@
 }
 @container settings (max-width: 515px) {
   #issues-dates { width: 100%; gap: 8px; }
-  #issues-dates label { flex: 1; min-width: 0; }
-  #issues-dates input { width: 100%; min-width: 0; }
+  #issues-dates label { flex: 1; min-width: 0; white-space: nowrap; }
+  #issues-dates input { flex: 1; width: 0; min-width: 0; padding: 5px; }
   #issues-dates button { width: 100%; }
   .issues-zoom { display: flex; position: static; justify-content: center; }
   .issues-zoom button:not(.btn) { padding: 8px 14px; }
