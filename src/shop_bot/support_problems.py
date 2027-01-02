@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
 
 from shop_bot.data_manager import database
-from shop_bot.data_manager.db.support_catalog import OPERATORS, PROGRAMS, REGIONS
+from shop_bot.data_manager.db.support_catalog import LEGACY_REGIONS, OPERATORS, PROGRAMS, REGIONS
 
 
 MSK = timezone(timedelta(hours=3))
@@ -14,6 +14,31 @@ WINDOW = 30
 
 def _fold(value):
     return value.casefold().replace("ё", "е")
+
+
+# Код контура — прежняя подпись на схеме. На самой карте показываем
+# название из активного справочника, в том числе при добавлении под синонимом.
+_OPTIONAL = {_fold(name): name for name in LEGACY_REGIONS}
+_OPTIONAL.update({
+    "донецкая область": "Донецкая Народная Республика", "днр": "Донецкая Народная Республика",
+    "луганская область": "Луганская Народная Республика", "лнр": "Луганская Народная Республика",
+    "крым": "Республика Крым", "автономная республика крым": "Республика Крым", "ар крым": "Республика Крым",
+})
+
+
+def optional_regions(conn=None):
+    if conn is None:
+        with closing(sqlite3.connect(database.DB_FILE)) as db:
+            return optional_regions(db)
+    result = {}
+    for (name,) in conn.execute("""
+        SELECT name FROM support_catalog WHERE kind='region' AND enabled=1 ORDER BY position, id
+    """):
+        label = " ".join(name.split())
+        contour = _OPTIONAL.get(_fold(label))
+        if contour:
+            result.setdefault(contour, label)
+    return result
 
 
 def report(start=None, end=None, *, days=7, now=None):
@@ -47,6 +72,12 @@ def report(start=None, end=None, *, days=7, now=None):
 
     counts, opened = Counter(), Counter()
     with closing(sqlite3.connect(database.DB_FILE)) as conn:
+        conn.execute("BEGIN")
+        optional = optional_regions(conn)
+        # Не теряем жалобы из истории, но не возвращаем выключенные регионы
+        # на карту или в её список через введённое пользователем название.
+        for alias, contour in _OPTIONAL.items():
+            names["region"][alias] = optional.get(contour, "Другие регионы")
         # При переводе диагностики в возврат исходные поля и дата сохраняются.
         # Закрытие или новые сообщения не создают дополнительных жалоб.
         rows = conn.execute("""

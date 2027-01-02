@@ -264,7 +264,8 @@ def register_routes(app, login_required, get_common_template_data, controller, r
     @app.get("/support/problems")
     @login_required
     def support_problems_page():
-        return render_template("support_problems.html", **get_common_template_data())
+        return render_template("support_problems.html", optional_regions=support_problems.optional_regions(),
+                               **get_common_template_data())
 
     @app.get("/support/problems/data")
     @login_required

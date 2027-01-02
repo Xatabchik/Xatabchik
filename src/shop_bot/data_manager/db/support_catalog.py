@@ -14,10 +14,8 @@ REGIONS = (
     "Волгоградская область",
     "Вологодская область",
     "Воронежская область",
-    "Донецкая Народная Республика",
     "Еврейская автономная область",
     "Забайкальский край",
-    "Запорожская область",
     "Ивановская область",
     "Иркутская область",
     "Кабардино-Балкарская Республика",
@@ -34,7 +32,6 @@ REGIONS = (
     "Курская область",
     "Ленинградская область",
     "Липецкая область",
-    "Луганская Народная Республика",
     "Магаданская область",
     "Москва",
     "Московская область",
@@ -59,7 +56,6 @@ REGIONS = (
     "Республика Калмыкия",
     "Республика Карелия",
     "Республика Коми",
-    "Республика Крым",
     "Республика Марий Эл",
     "Республика Мордовия",
     "Республика Саха (Якутия)",
@@ -74,7 +70,6 @@ REGIONS = (
     "Саратовская область",
     "Сахалинская область",
     "Свердловская область",
-    "Севастополь",
     "Смоленская область",
     "Ставропольский край",
     "Тамбовская область",
@@ -86,7 +81,6 @@ REGIONS = (
     "Ульяновская область",
     "Хабаровский край",
     "Ханты-Мансийский автономный округ — Югра",
-    "Херсонская область",
     "Челябинская область",
     "Чеченская Республика",
     "Чувашская Республика",
@@ -124,6 +118,13 @@ OPERATORS = (
 
 PROGRAMS = ("UXWay", "DoDo APP", "INCY", "Happ")
 
+# Только прежние названия из начального набора. Не удаляем пользовательские
+# варианты названий и не меняем сохранённые данные профилей и обращений.
+LEGACY_REGIONS = (
+    "Донецкая Народная Республика", "Запорожская область", "Луганская Народная Республика",
+    "Республика Крым", "Севастополь", "Херсонская область",
+)
+
 
 def _add_missing(cursor: sqlite3.Cursor, kind: str, names: tuple[str, ...]) -> None:
     rows = cursor.execute(
@@ -143,10 +144,18 @@ def seed_catalog(cursor: sqlite3.Cursor) -> None:
     # после удаления администратором не означает новую установку.
     cursor.execute("CREATE TABLE IF NOT EXISTS support_catalog_migrations (version INTEGER PRIMARY KEY)")
     cursor.execute("INSERT OR IGNORE INTO support_catalog_migrations(version) VALUES (1)")
-    if cursor.rowcount:
+    new_catalog = bool(cursor.rowcount)
+    if new_catalog:
         _add_missing(cursor, "region", REGIONS)
         _add_missing(cursor, "operator", OPERATORS)
 
     cursor.execute("INSERT OR IGNORE INTO support_catalog_migrations(version) VALUES (2)")
     if cursor.rowcount:
         _add_missing(cursor, "program", PROGRAMS)
+
+    cursor.execute("INSERT OR IGNORE INTO support_catalog_migrations(version) VALUES (3)")
+    if cursor.rowcount and not new_catalog:
+        cursor.executemany(
+            "DELETE FROM support_catalog WHERE kind='region' AND name=?",
+            ((name,) for name in LEGACY_REGIONS),
+        )

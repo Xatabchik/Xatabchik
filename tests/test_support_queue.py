@@ -197,7 +197,7 @@ def test_catalog_defaults_and_replay(temp_db):
 
     catalogs = options(100)["catalogs"]
     regions = catalogs["region"]
-    assert len(regions) == len(set(regions)) == 89
+    assert len(regions) == len(set(regions)) == 83
     assert regions == sorted(regions, key=str.casefold)
     assert {"Москва", "Московская область", "Санкт-Петербург", "Чеченская Республика",
             "Республика Дагестан", "Республика Саха (Якутия)", "Ямало-Ненецкий автономный округ"} <= set(regions)
@@ -227,8 +227,28 @@ def test_catalog_upgrade_preserves_custom_order_and_disabled_names(temp_db):
     operators = queue.catalog("operator")
     assert [(row["name"], row["enabled"]) for row in operators[:2]] == [("Своя сеть", 1), ("мтс", 0)]
     assert not any(row["name"] == "МТС" for row in operators)
-    assert len(queue.catalog("region")) == 89
+    assert len(queue.catalog("region")) == 83
     assert [r["name"] for r in queue.catalog("program")] == ["Клиент", "UXWay", "DoDo APP", "INCY", "Happ"]
+
+
+def test_region_upgrade_removes_only_previous_defaults_once(temp_db):
+    from shop_bot.data_manager.db.support_catalog import LEGACY_REGIONS
+    from shop_bot.smart_support import options
+
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute("DELETE FROM support_catalog_migrations WHERE version=3")
+        conn.executemany("INSERT INTO support_catalog(kind,name,position) VALUES('region',?,100)",
+                         [(name,) for name in LEGACY_REGIONS])
+        conn.execute("INSERT INTO support_catalog(kind,name,position) VALUES('region','Свой регион',105)")
+        conn.execute("INSERT INTO support_profiles(user_id,region,operator,program) VALUES(801,'Севастополь','МТС','Happ')")
+        conn.execute("INSERT INTO support_tickets(user_id,region) VALUES(801,'Севастополь')")
+    temp_db.run_migration()
+    assert not set(LEGACY_REGIONS).intersection(row["name"] for row in queue.catalog("region"))
+    assert "Свой регион" in options(801)["catalogs"]["region"]
+    assert queue.profile(801)["region"] == temp_db.get_user_tickets(801)[0]["region"] == "Севастополь"
+    queue.edit_catalog("region", "add", name="Севастополь")
+    temp_db.run_migration()
+    assert options(801)["catalogs"]["region"].count("Севастополь") == 1
 
 
 def test_program_upgrade_from_v1_preserves_admin_changes(temp_db):

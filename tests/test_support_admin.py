@@ -99,6 +99,29 @@ def test_problem_map_and_private_aggregates(client, temp_db):
     assert client.get(endpoint, query_string={"start": data["today"], "end": data["earliest"]}).status_code == 400
 
 
+def test_optional_map_regions_only_follow_manual_catalog_entries(client, temp_db):
+    from shop_bot import support_queue, smart_support
+    from shop_bot.data_manager.db.support_catalog import LEGACY_REGIONS
+
+    path = "/support/problems"
+    catalog = "/support/catalog/region"
+    token = _csrf(client, catalog)
+    _ticket(temp_db, 7363, "connection", region="ДНР", operator="МТС", program="Happ")
+    assert client.get(path + "/data").json["rows"][0]["region"] == "Другие регионы"
+    assert "ДНР" not in smart_support.options(7363)["catalogs"]["region"]
+    for original, label in zip(LEGACY_REGIONS, ("Донецкая область", "Запорожская область", "Луганская область",
+                                               "Крым", "Севастополь", "Херсонская область")):
+        assert client.post(catalog, data=dict(csrf_token=token, action="add", name=label)).status_code == 302
+        regions = re.findall('data-region="([^"]+)"', client.get(path).text)
+        assert len(regions) == 84 and label in regions, original
+        assert label in smart_support.options(7363)["catalogs"]["region"]
+        if label == "Донецкая область":
+            assert client.get(path + "/data").json["rows"][0]["region"] == label
+        entry = next(r for r in support_queue.catalog("region") if r["name"] == label)
+        support_queue.edit_catalog("region", "toggle", entry["id"])
+        assert f'data-region="{label}"' not in client.get(path).text
+
+
 def test_problem_window_moscow_midnight_and_converted_tickets(temp_db):
     from shop_bot.support_problems import report
 
