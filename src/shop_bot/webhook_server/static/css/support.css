@@ -163,7 +163,7 @@
 @container settings (max-width: 540px) {
   .sp-panel .settings-header { flex-wrap: wrap; gap: 10px; }
   .sp-header-actions { width: 100%; }
-  .sp-header-actions .btn { flex: 1 1 0; min-width: 0; }
+  .sp-header-actions .btn { flex: 1 1 0; min-width: 0; padding-inline: 4px; }
   .sp-head .page-title { font-size: 18px; }
   .sp-ticket .sp-line { gap: 6px 8px; }
   .sp-ticket .sp-meta .ms-auto { margin-left: 0 !important; }
