@@ -20,6 +20,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/support.css') }}">
 {% set is_open = ticket.status == 'open' %}
+{% set has_refund = ticket.category == 'refund' or ticket.refund_requested_at %}
 {% set payment = ticket_payment %}
 <div id="ticket-root" class="sp-panel" data-ticket-id="{{ ticket.ticket_id }}">
   <header class="sp-head">
@@ -35,9 +36,14 @@
         <div class="mt-2">{{ ticket.subject or 'Без темы' }}</div>
       {% endif %}
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', _anchor='ticket-' ~ ticket.ticket_id, **queue_args) }}">
-      <i class="ti ti-arrow-left me-1"></i>К списку
-    </a>
+    <div class="sp-line">
+      {% if has_refund %}
+        <a class="btn btn-primary" href="#refund"><i class="ti ti-receipt-refund me-1"></i>Возврат средств</a>
+      {% endif %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', _anchor='ticket-' ~ ticket.ticket_id, **queue_args) }}">
+        <i class="ti ti-arrow-left me-1"></i>К списку
+      </a>
+    </div>
   </header>
   <div class="sp-columns">
     <div class="sp-stack">
@@ -72,7 +78,7 @@
             {{ field('Внутренний ID операции', payment.payment_id) }}
             {% if payment.key_id %}{{ field('Ключ', '#' ~ payment.key_id) }}{% endif %}
             {% if payment.internal %}{{ field('Списание', 'Подтверждено записью' if payment.verified_debit else 'Требует проверки') }}{% endif %}
-            {% if ticket.category == 'refund' or ticket.refund_requested_at %}
+            {% if has_refund %}
               {{ field('Причина возврата', reasons.get(ticket.refund_reason, ticket.refund_reason)) }}
               {{ field('Запрос на возврат', ticket.refund_requested_at|support_msk) }}
             {% endif %}
@@ -88,7 +94,7 @@
           </div>
         </section>
       {% endif %}
-      {% if ticket.category == 'refund' %}
+      {% if has_refund %}
         {% include 'partials/support_refund.html' %}
       {% endif %}
       <section class="sp-card">

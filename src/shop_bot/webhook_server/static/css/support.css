@@ -118,6 +118,17 @@
 .sp-card .chat-message.from-note .meta { color: var(--warning); }
 .sp-note { margin-top: 16px; border-top: 1px solid var(--border-1); padding-top: 14px; }
 .sp-note summary { color: var(--text-1); }
+#refund { scroll-margin-top: 90px; }
+.sp-refund-guide, .sp-refund-notice {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--surface-1);
+  border-radius: var(--radius-sm);
+}
+.sp-refund-guide span { font-size: 14px; color: var(--text-1); }
+.sp-refund-notice { background: var(--warning-bg); color: var(--warning); }
 
 @container settings (max-width: 820px) {
   .sp-panel .settings-nav { display: none; }

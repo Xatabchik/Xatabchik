@@ -3,10 +3,14 @@
 import base64
 import io
 import json
+import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import bcrypt
 import pytest
 
 from shop_bot.modules import refund_providers as refunds
@@ -299,6 +303,71 @@ def test_sandbox_requires_both_test_key_and_test_payment_before_post(api):
     assert refunds.issue(**YOO, sandbox=True)["state"] == "succeeded"
     assert [(c.method, c.path) for c in api.calls if c.method == "POST"] == [("POST", "/v3/refunds")]
     assert api.calls[-1].headers["Idempotence-Key"] == OP
+
+
+def test_panel_test_shop_from_review_to_provider_confirmation(api, temp_db, monkeypatch):
+    from shop_bot import support_refunds
+    from shop_bot.webhook_server import app
+
+    monkeypatch.delenv("SUPPORT_REFUND_ADMINS", raising=False)
+    monkeypatch.delenv("SUPPORT_REFUNDS_ENABLED", raising=False)
+    monkeypatch.setattr("shop_bot.npd_worker.npd_admin_status", lambda: {"connected": False})
+    api.settings["yookassa_secret_key"] = "test_example"
+    for key in ("yookassa_shop_id", "yookassa_secret_key"):
+        temp_db.update_setting(key, api.settings[key])
+    temp_db.update_setting("panel_login", "finance")
+    temp_db.update_setting("panel_password", bcrypt.hashpw(b"demo", bcrypt.gensalt(4)).decode())
+    temp_db.update_setting("receipt_email", "")
+    meta = json.dumps(dict(action="extend", payment_method="YooKassa", yookassa_payment_id=TX, yookassa_shop_id="12345"))
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        db.execute("""INSERT INTO transactions(payment_id,user_id,status,amount_rub,payment_method,metadata)
+                      VALUES (?,7,'paid',100,'YooKassa',?)""", (ORDER, meta))
+        db.execute("""INSERT INTO pending_transactions(payment_id,user_id,status,amount_rub,metadata)
+                      VALUES (?,7,'paid',100,?)""", (ORDER, meta))
+        db.execute("""INSERT INTO support_periods(payment_id,user_id,starts_at,auto)
+                      VALUES (?,7,CURRENT_TIMESTAMP,0)""", (ORDER,))
+        tid = db.execute("""INSERT INTO support_tickets(category,user_id,payment_id,refund_requested_at)
+                            VALUES ('renewal',7,?,CURRENT_TIMESTAMP)""", (ORDER,)).lastrowid
+        db.execute("""INSERT INTO support_messages(ticket_id,sender,content,media,attachment_kind)
+                      VALUES (?,'user','Чек','test.jpg','receipt')""", (tid,))
+    panel = app.create_webhook_app(Mock(get_status=lambda: {"is_running": False}))
+    panel.config.update(TESTING=True, WTF_CSRF_ENABLED=True)
+    client = panel.test_client()
+    with client.session_transaction() as session:
+        session.update(logged_in=True, username="finance")
+    card = f"/support/{tid}"
+    url = card + "/refund/"
+    page = client.get(card).text
+    assert 'href="#refund"' in page and "SUPPORT_REFUND_ADMINS" in page
+    assert "SUPPORT_REFUNDS_ENABLED=yookassa_test" in page and 'value="approve"' not in page
+    csrf = re.search('name="csrf_token" value="([^"]+)"', page).group(1)
+    form = dict(csrf_token=csrf, revision="0", choice="review", ground="4.2", reason="На проверке")
+    assert client.post(url + "decision", data=form).status_code == 303
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "yookassa_test")
+    form.update(choice="approve", ground="4.3", access="provided", amount="30.01", proof="yes",
+                legal_checked="yes", period_checked="yes", revision=str(support_refunds.details(tid)["revision"]))
+    assert client.post(url + "decision", data=form).status_code == 403
+    monkeypatch.setenv("SUPPORT_REFUND_ADMINS", "finance")
+    page = client.post(url + "decision", data=form, follow_redirects=True).text
+    assert "Шаг 2 из 3" in page and 'value="yookassa_test"' in page
+    assert 'value="manual"' not in page and 'value="api"' not in page
+    assert not api.calls
+    api.replies.extend([payment(test=True), EMPTY])
+    args = dict(csrf_token=csrf, revision=support_refunds.details(tid)["revision"], mode="yookassa_test")
+    page = client.post(url + "preview", data=args, follow_redirects=True).text
+    assert "Шаг 3 из 3" in page and "Тестовый возврат 30.01 RUB" in page
+    assert all(c.method == "GET" for c in api.calls)
+    with client.session_transaction() as session:
+        operation_id = session["support_refund_quote"]["quote"]["operation_id"]
+    nonce = re.search('name="nonce" value="([^"]+)"', page).group(1)
+    confirm = dict(csrf_token=csrf, password="demo", confirm="yes", nonce=nonce)
+    api.replies.extend([payment(test=True), EMPTY, payment(test=True), EMPTY, refund(metadata={"operation_id": operation_id})])
+    page = client.post(url + "execute", data=confirm, follow_redirects=True).text
+    assert "Тест · Возвращено частично" in page and "Реальные деньги не переводились" in page
+    assert client.post(url + "execute", data=confirm).status_code == 403
+    post, = [call for call in api.calls if call.method == "POST"]
+    assert post.path == "/v3/refunds" and post.headers["Idempotence-Key"] == operation_id
+    assert json.loads(post.body)["payment_id"] == TX
 
 
 def test_yoo_full_refund_can_reuse_registered_receipt(api):

@@ -64,7 +64,7 @@ def _confirmation(ticket_id, actor):
         and quote.get("ticket_id") == ticket_id
         and quote.get("actor") == actor
         and refunds.authorized(actor)
-        and (quote.get("mode") == "manual" or refunds.enabled())
+        and refunds.mode_allowed(quote.get("mode"))
     ):
         return data
     return None
@@ -87,6 +87,8 @@ def context(ticket: dict) -> dict:
         version=VERSION,
         allowed=refunds.authorized(actor),
         enabled=refunds.enabled(),
+        sandbox=refunds.sandbox(),
+        needs_login=not actor or actor != database.get_setting("panel_login"),
         totp=_totp_enabled(),
         confirmation=confirmation,
     )
@@ -148,7 +150,8 @@ def register(app, login_required):
                     original=form.get("original", ""),
                     original_confirmed=form.get("confirm_original") == "yes",
                 )
-                flash(refunds.STATES[state], "success" if state == "succeeded" else "warning")
+                prefix = "Тест ЮKassa · " if data["quote"]["mode"] == refunds.SANDBOX else ""
+                flash(prefix + refunds.STATES[state], "success" if state == "succeeded" else "warning")
             elif action == "reconcile":
                 state = refunds.reconcile(form.get("operation_id"), ticket_id=ticket_id, actor=name)
                 flash(refunds.STATES[state], "info")

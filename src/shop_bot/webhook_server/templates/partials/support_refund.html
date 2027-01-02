@@ -24,6 +24,41 @@
   {% else %}
     {% set r = refund %}
     {% set p = r.period %}
+    {% set can_approve = r.allowed and not r.blocked and r.paid and r.document and r.available %}
+    {% if r.sandbox %}
+      <p class="sp-refund-notice"><strong>Тестовый магазин ЮKassa.</strong> Возврат будет зарегистрирован у провайдера без перевода реальных денег. Другие способы отключены.</p>
+    {% endif %}
+    {% if not r.reserved and (not r.paid or r.available) %}
+      <div class="sp-refund-guide">
+        {% if r.confirmation %}
+          <strong>Шаг 3 из 3 · Подтвердите операцию</strong>
+          <span>Сверьте сумму и получателя. Подтверждение действует 5 минут.</span>
+        {% elif r.ready %}
+          <strong>Шаг 2 из 3 · Проверьте возврат</strong>
+          <span>Решение одобрено. Деньги ещё не отправлены.</span>
+        {% else %}
+          <strong>Шаг 1 из 3 · Примите решение</strong>
+          <span>Для возврата выберите «Одобрить», укажите основание и сумму. После сохранения проверьте операцию и отдельно подтвердите её.</span>
+        {% endif %}
+        {% if not r.allowed %}
+          <span class="text-warning">
+            {% if r.needs_login %}
+              Для одобрения и исполнения войдите заново под действующим логином панели.
+            {% else %}
+              Нет права одобрять и исполнять возвраты. Логин панели должен быть указан в <code>SUPPORT_REFUND_ADMINS</code>.
+            {% endif %}
+          </span>
+        {% endif %}
+        {% if r.paid and not r.document %}
+          <span class="text-warning">Для одобрения нужно подтверждение прямой оплаты.</span>
+        {% endif %}
+        {% if r.api_block and r.api_block != r.blocked %}
+          <span class="text-warning">{{ r.api_block }}</span>
+        {% elif not r.api_block and not r.enabled and not r.sandbox %}
+          <span class="text-warning">Отправка через API выключена. Вручную можно записать только уже выполненный возврат.</span>
+        {% endif %}
+      </div>
+    {% endif %}
     <dl class="sp-fields">
       {{ refund_field('Решение', r.choices_labels.get(r.decision.choice, 'Не принято')) }}
       {{ refund_field('Первый запрос', r.submitted|refund_msk) }}
@@ -90,6 +125,7 @@
           {% set manual = q.mode == 'manual' %}
           <h3>{{ 'Подтвердите выполненную операцию' if manual else 'Проверьте перед отправкой' }}</h3>
           <dl class="sp-fields mb-3">
+            {{ refund_field('Сумма возврата', q.amount|refund_money(q.currency)) }}
             {{ refund_field('Плательщик', q.user_id) }}
             {{ refund_field('Способ', r.method) }}
             {{ refund_field('ID платежа', q.provider_id or 'Сверить вручную') }}
@@ -126,25 +162,25 @@
               <input class="form-check-input" type="checkbox" required name="confirm" value="yes">
               <span class="form-check-label">Я проверил плательщика, магазин, сумму, комиссию и отсутствие дублирующих компенсаций.</span>
             </label>
-            <button class="btn btn-danger">{{ 'Записать возврат' if manual else 'Вернуть' }} {{ q.amount|refund_money(q.currency) }} · {{ r.method }}</button>
+            <button class="btn btn-danger">{{ 'Записать возврат' if manual else ('Тестовый возврат' if r.sandbox else 'Вернуть') }} {{ q.amount|refund_money(q.currency) }} · {{ r.method }}</button>
           {% endcall %}
           {% call refund_form('cancel', 'mt-2') %}
             <button class="btn btn-outline-secondary">Отменить подтверждение</button>
           {% endcall %}
         {% elif r.allowed %}
-          {% if r.api_block or not r.enabled %}
-            <p class="text-secondary">{{ r.api_block or 'Отправка через API выключена.' }}</p>
-          {% endif %}
           {% call refund_form('preview', 'sp-line') %}
-            {% if not r.api_block and r.enabled %}
+            {% if r.sandbox %}
+              <button name="mode" value="yookassa_test" class="btn btn-primary">Проверить тестовый возврат в ЮKassa</button>
+            {% elif not r.api_block and r.enabled %}
               <button name="mode" value="api" class="btn btn-primary">Проверить условия у провайдера</button>
             {% endif %}
-            <button name="mode" value="manual" class="btn btn-outline-secondary">Зафиксировать выполненный возврат</button>
+            {% if not r.sandbox %}
+              <button name="mode" value="manual" class="btn btn-outline-secondary">Зафиксировать выполненный возврат</button>
+            {% endif %}
           {% endcall %}
         {% endif %}
       </div>
     {% endif %}
-    {% if not r.allowed %}<div class="text-secondary mt-2">Нет права одобрять и исполнять возвраты.</div>{% endif %}
     <details class="mt-3">
       <summary>Правила {{ r.version }} · 24 часа только для исключений</summary>
       <div class="text-secondary mt-2">
@@ -155,7 +191,7 @@
       </div>
     </details>
     {% if not r.reserved and not r.confirmation and (not r.paid or r.available) %}
-      <details class="mt-3" {% if not r.decision %}open{% endif %}>
+      <details class="mt-3" {% if not r.decision or r.decision.choice in ('review', 'request') or r.changed %}open{% endif %}>
         <summary>{{ 'Изменить решение' if r.decision else 'Рассмотреть запрос' }}</summary>
         {% call refund_form('decision', 'sp-stack mt-3') %}
           <div class="sp-fields">
@@ -163,7 +199,11 @@
               <select class="form-select" name="choice" required>
                 <option value="">Выберите</option>
                 {% for code, label in r.choices_labels.items() %}
-                  {% if code != 'approve' or (r.allowed and not r.blocked) %}<option value="{{ code }}">{{ label }}</option>{% endif %}
+                  {% if code == 'approve' and not can_approve %}
+                    <option disabled>Одобрить · недоступно</option>
+                  {% else %}
+                    <option value="{{ code }}">{{ label }}</option>
+                  {% endif %}
                 {% endfor %}
               </select>
             </label>
@@ -179,7 +219,7 @@
                 <option value="absent">Не предоставлен</option><option value="disputed">Есть спор</option>
               </select>
             </label>
-            {% if r.allowed and not r.blocked %}
+            {% if can_approve %}
               <label>К возврату, {{ r.currency }} (при одобрении)
                 <input class="form-control" name="amount" inputmode="decimal" maxlength="37" placeholder="{{ (r.available|refund_money(r.currency)).split()[0] }}">
               </label>
@@ -210,7 +250,7 @@
         {% for op in r.operations %}
           <div class="border-top mt-2 pt-2">
             <strong>{{ r.states[op.state] }} · {{ op.amount|refund_money(op.currency) }} · {{ op.provider }}</strong>
-            <div class="sp-meta">{{ op.actor }} · {{ op.created_at|refund_msk }} · {{ 'Вручную' if op.mode == 'manual' else 'API' }}</div>
+            <div class="sp-meta">{{ op.actor }} · {{ op.created_at|refund_msk }} · {{ 'Вручную' if op.mode == 'manual' else ('Тест ЮKassa' if op.mode == 'yookassa_test' else 'API') }}</div>
             <div>Операция: {{ op.operation_id }} · ID возврата: {{ op.refund_id or 'Не установлен' }}</div>
             {% if op.manual_original %}<div>ID исходной оплаты по выписке: {{ op.manual_original }}</div>{% endif %}
             {% if op.evidence %}<div>{{ op.evidence }}</div>{% endif %}
@@ -228,7 +268,7 @@
         {% for d in r.decisions %}
           <div class="border-top mt-2 pt-2">
             <strong>{{ r.choices_labels[d.choice] }} · {{ r.grounds[d.ground] }}{% if d.amount %} · {{ d.amount|refund_money(d.currency) }}{% endif %}</strong>
-            <div class="sp-meta">{{ d.actor }} · {{ d.created_at|refund_msk }} · {{ d.version }}</div>
+            <div class="sp-meta">{{ d.actor }} · {{ d.created_at|refund_msk }} · {{ d.version }}{% if d.sandbox %} · Тест ЮKassa{% endif %}</div>
             <p class="mb-0">{{ d.reason }}</p>
           </div>
         {% endfor %}

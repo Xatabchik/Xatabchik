@@ -293,7 +293,7 @@ def register_routes(app, login_required, get_common_template_data, controller, r
         history = [t for t in db.get_user_tickets(user_id) if t["ticket_id"] != ticket_id]
         messages = _messages(ticket_id)
         extra = {}
-        if ticket.get("category") == "refund" and refund_context:
+        if (ticket.get("category") == "refund" or ticket.get("refund_requested_at")) and refund_context:
             extra = refund_context(ticket)
         return render_template(
             "ticket.html", ticket=ticket, messages=messages, categories=CATEGORIES, reasons=REASONS,

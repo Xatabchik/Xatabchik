@@ -13,7 +13,8 @@
       <span>{% if t.username %}@{{ t.username }} · {% endif %}{{ t.user_id }}</span>
       {% if t.category == 'connection' %}
         <span><i class="ti ti-map-pin"></i> {{ t.region or '—' }} · {{ t.operator or '—' }}</span>
-      {% elif t.category == 'refund' %}
+      {% endif %}
+      {% if t.category == 'refund' or t.refund_requested_at %}
         <span>Деньги: {{ t.refund_status or 'На проверке' }}</span>
       {% endif %}
       <span class="ms-auto">{{ t.updated_at|support_msk }}</span>
