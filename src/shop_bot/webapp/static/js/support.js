@@ -275,7 +275,7 @@ class SupportDraft {
         hint.setAttribute('aria-live', 'polite');
         input.type = 'file';
         input.name = name;
-        input.accept = 'image/jpeg,image/png,image/webp' + (allowPdf ? ',application/pdf' : '');
+        input.accept = 'image/jpeg,image/png' + (allowPdf ? ',application/pdf' : '');
         input.addEventListener('change', () => {
             const file = input.files[0];
             if (!file) return;
@@ -295,7 +295,7 @@ class SupportDraft {
         this.requiredFiles = [];
         this.keySelect = null;
         if (category === 'connection') {
-            this.fields.append(this.element('p', 'Нужны два новых скриншота. JPEG, PNG или WebP до 10 МБ каждый.'));
+            this.fields.append(this.element('p', 'Нужны два новых скриншота. JPEG или PNG до 10 МБ каждый.'));
             this.file('ping', 'Скриншот пинга');
             this.file('settings', 'Скриншот настроек программы');
         } else if (category !== 'idea') {
@@ -307,10 +307,10 @@ class SupportDraft {
             } else if (this.data.existing_ticket_id && this.data.payment_id && this.payment?.receipt_on_file) {
                 this.fields.append(this.element('p', 'Чек уже приложен к этому обращению. Повторная загрузка не нужна.'));
             } else if (this.payment?.internal || this.data.internal) {
-                this.file('receipt', 'Скриншот истории операций (JPEG, PNG или WebP до 10 МБ)');
+                this.file('receipt', 'Скриншот истории операций (JPEG или PNG до 10 МБ)');
             } else {
                 this.file('receipt', (category === 'refund' ? 'Чек или иной документ об оплате' : 'Чек')
-                    + ' (JPEG, PNG, WebP или PDF до 10 МБ)', true);
+                    + ' (JPEG, PNG или PDF до 10 МБ)', true);
             }
         }
         const label = this.element('label', category === 'idea' ? 'Ваша идея' : 'Комментарий (необязательно)');

@@ -407,7 +407,7 @@ def get_support_router() -> Router:
     async def _reply(bot, message, state, ticket_id, *, media, explicit=False):
         content = message.text or message.caption or ""
         if not content.strip() and not media:
-            await message.answer("Пришлите текст, изображение или PDF до 10 МБ.")
+            await message.answer("Пришлите текст или файл JPG, PNG или PDF до 10 МБ.")
             return
         # За время загрузки файла тикет мог быть закрыт в другом канале.
         ticket = _owned(message.from_user.id, ticket_id, opened=True)
@@ -450,6 +450,9 @@ def get_support_router() -> Router:
             user_id = int(ticket["user_id"])
             content = (message.text or message.caption or "").strip()
             _media = await _save_ticket_media(bot, message, int(ticket['ticket_id']))
+            if not _media and (message.photo or message.document):
+                await message.answer("Ответ не отправлен. Прикрепите JPG, PNG или PDF до 10 МБ.")
+                return
             if content or _media:
                 if not add_support_message(
                     ticket_id=int(ticket['ticket_id']),

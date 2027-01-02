@@ -178,15 +178,15 @@ def screen(draft: Draft) -> tuple[str, types.InlineKeyboardMarkup]:
             if draft.key_label:
                 lines.append("Подписка: " + escape(draft.key_label))
             if draft.image_only:
-                lines.append("Пришлите скриншот истории операций со списанием с баланса.")
+                lines.append("Пришлите скриншот истории операций со списанием с баланса (JPG или PNG).")
             elif draft.category == "refund":
-                lines.append("Пришлите чек или другой документ о платеже сервису (изображение или PDF).")
+                lines.append("Пришлите чек или другой документ о платеже сервису (JPG, PNG или PDF).")
             else:
-                lines.append("Пришлите чек об оплате (изображение или PDF).")
+                lines.append("Пришлите чек об оплате (JPG, PNG или PDF).")
         else:
             prompt = "результата проверки пинга" if step == "ping" else "настроек программы"
-            lines.append(f"Пришлите скриншот {prompt} (JPG, PNG или WebP).")
-        lines.append("До 10 МБ. Можно добавить комментарий в подпись. Скрывайте пароли и данные карты.")
+            lines.append(f"Пришлите скриншот {prompt} (JPG или PNG).")
+        lines.append("До 10 МБ. Можно добавить комментарий в подпись.")
         if step in draft.files:
             add("Оставить прежний файл", "keep")
     elif step == "review":

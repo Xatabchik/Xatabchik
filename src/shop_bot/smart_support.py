@@ -90,8 +90,8 @@ def _validate_files(files, required, image_only):
             raise ValueError("Вложение пустое или больше 10 МБ.")
         kind = media.detect_image_kind_bytes(content[:16])
         if not kind or (image_only and kind[0] == ".pdf"):
-            raise ValueError("Пришлите изображение JPEG, PNG или WebP." if image_only
-                             else "Пришлите изображение JPEG, PNG, WebP или PDF.")
+            raise ValueError("Пришлите изображение JPEG или PNG." if image_only
+                             else "Пришлите файл в формате JPEG, PNG или PDF.")
 
 
 def _existing_receipt(conn, uid, ticket_id, payment_id=None):

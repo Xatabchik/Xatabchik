@@ -198,6 +198,10 @@ def test_connection_attachments_retry_replace_and_profile(bot, temp_db):
     bot.send("Программа")
     assert "&lt;Москва&gt;" in bot.last.text
     bot.click("Всё верно")
+    assert "JPG или PNG" in bot.last.text and "Скрывайте пароли" not in bot.last.text
+    bot.files["webp"] = b"RIFF\x10\x00\x00\x00WEBPxxxx"
+    bot.send(attachment="webp")
+    assert not bot.draft()["files"] and bot.draft()["step"] == "ping"
     bot.send(attachment="ping")
     bot.click("⬅️ Назад")
     bot.click("Оставить прежний файл")

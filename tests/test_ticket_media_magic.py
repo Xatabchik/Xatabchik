@@ -12,6 +12,7 @@ from shop_bot.support_bot.ticket_media import (
     detect_image_kind_bytes,
     public_support_message,
     save_ticket_media,
+    save_ticket_media_bytes,
 )
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF"
@@ -61,7 +62,7 @@ class _PanelBot:
 def test_detect_known_image_signatures():
     assert detect_image_kind_bytes(JPEG) == (".jpg", "image/jpeg")
     assert detect_image_kind_bytes(PNG) == (".png", "image/png")
-    assert detect_image_kind_bytes(WEBP) == (".webp", "image/webp")
+    assert detect_image_kind_bytes(WEBP) is None
     assert detect_image_kind_bytes(PDF) == (".pdf", "application/pdf")
     assert detect_image_kind_bytes(GIF) is None
 
@@ -178,7 +179,12 @@ def test_ticket_file_html_on_disk_is_not_served(temp_db, tmp_path, monkeypatch):
     assert b"<html>" not in resp.data
 
 
-def test_detect_image_kind_reads_file(tmp_path):
+def test_webp_is_readable_only_in_history(temp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(temp_db, "get_ticket_media_root", lambda: str(tmp_path / "media"))
+    assert save_ticket_media_bytes(WEBP, 21) is None
+    msg = _doc_message(mime="image/png", name="screen.png", payload_size=len(WEBP))
+    assert asyncio.run(save_ticket_media(_DownloadBot(WEBP), msg, 21)) is None
+    assert not (tmp_path / "media" / "21").exists()
     p = tmp_path / "a.webp"
     p.write_bytes(WEBP)
     assert detect_image_kind(str(p)) == (".webp", "image/webp")

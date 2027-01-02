@@ -27,7 +27,7 @@ async def read_attachment(bot: Bot, file_id: str, *, image_only: bool) -> bytes:
         payload = buf.getvalue()
         kind = detect_image_kind_bytes(payload[:16])
         if buf.overflow or not kind or (image_only and kind[0] == ".pdf"):
-            formats = "JPG, PNG или WebP" if image_only else "JPG, PNG, WebP или PDF"
+            formats = "JPG или PNG" if image_only else "JPG, PNG или PDF"
             raise ValueError(f"Пришлите файл в формате {formats} до 10 МБ.")
         return payload
 

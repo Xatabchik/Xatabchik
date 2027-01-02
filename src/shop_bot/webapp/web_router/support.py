@@ -559,7 +559,7 @@ async def api_support_upload(
             return {"ok": False, "error": str(e)}
         rel = save_ticket_media_bytes(payload, int(ticket_id))
         if not rel:
-            return {"ok": False, "error": "Можно прикрепить jpeg, png, webp или PDF до 10 МБ"}
+            return {"ok": False, "error": "Можно прикрепить JPEG, PNG или PDF до 10 МБ"}
         text = _clip_support_text(caption, SUPPORT_CAPTION_MAX_LEN)
         if not add_support_message(int(ticket_id), sender="user", content=text, media=rel):
             from shop_bot.data_manager.database import get_ticket_media_root
