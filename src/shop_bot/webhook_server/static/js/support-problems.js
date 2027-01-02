@@ -37,6 +37,8 @@
         else selected.set(kind, value);
         resetSearch();
         render();
+        const summary = root.querySelector('.issues-selection');
+        if (summary.getBoundingClientRect().top < 80) summary.scrollIntoView({block: 'start'});
     }
 
     function resetSearch() {
@@ -58,6 +60,27 @@
             box.append(chip);
         }
         el('clear').hidden = !selected.size;
+    }
+
+    function breakdown() {
+        const box = el('breakdown');
+        box.replaceChildren();
+        if (!selected.size) return;
+        for (const [kind, {list, items}] of lists) {
+            if (selected.has(kind) || !items.length) continue;
+            const row = document.createElement('div');
+            row.className = 'sp-line';
+            row.textContent = list.getAttribute('aria-label') + ': ';
+            for (const [name, count] of items.slice(0, 3)) {
+                const button = document.createElement('button');
+                const number = document.createElement('strong');
+                number.textContent = count;
+                button.append(name, number);
+                button.onclick = () => choose(kind, name);
+                row.append(button);
+            }
+            box.append(row);
+        }
     }
     el('clear').onclick = () => {
         selected.clear();
@@ -157,11 +180,12 @@
         }
         // Collision-free labels for the busiest regions; zoom reveals smaller neighbours.
         const placed = [];
+        const unit = 1 / svg.getScreenCTM().a;
         for (const [name, count] of mapped) {
             const path = paths.get(name);
             const x = Number(path.dataset.x), y = Number(path.dataset.y);
-            const radius = (13 + String(count).length * 5) / zoom;
-            if (placed.some(p => Math.hypot(x - p.x, y - p.y) < radius + p.radius + 3 / zoom)) continue;
+            const radius = (8 + String(count).length * 3) * unit;
+            if (placed.some(p => Math.hypot(x - p.x, y - p.y) < radius + p.radius + 2 * unit)) continue;
             placed.push({x, y, radius});
             const circle = document.createElementNS(svg.namespaceURI, 'circle');
             circle.dataset.region = name;
@@ -174,11 +198,12 @@
             text.setAttribute('y', y);
             text.setAttribute('text-anchor', 'middle');
             text.setAttribute('dominant-baseline', 'central');
-            text.style.fontSize = `${19 / zoom}px`;
+            text.style.fontSize = `${11 * unit}px`;
             text.textContent = count;
             pins.append(circle, text);
         }
     }
+    new ResizeObserver(() => { if (data) drawMap(); }).observe(svg);
 
     function trend({total, open, regions}) {
         const sum = values => values.reduce((a, b) => a + b, 0);
@@ -231,6 +256,7 @@
             block.items = [...block.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'));
             ranking(kind);
         }
+        breakdown();
         drawMap();
         trend(result);
     }
@@ -246,15 +272,17 @@
             const result = await res.json();
             if (request !== pending) return;
             if (!res.ok) {
+                if (background && res.status === 400 && next.start) return load({days: 30});
                 el('error').textContent = result.error || 'Не удалось загрузить статистику.';
                 return;
             }
+            const rollover = data && data.today !== result.today;
             data = result;
             period = next;
             for (const field of dates.querySelectorAll('input')) {
                 field.min = data.earliest;
                 field.max = data.today;
-                if (!background) field.value = data[field.name];
+                if (!background || rollover) field.value = data[field.name];
             }
             for (const button of root.querySelectorAll('[data-days]')) {
                 button.setAttribute('aria-pressed', Number(button.dataset.days) === period.days);

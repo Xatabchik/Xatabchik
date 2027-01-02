@@ -31,7 +31,17 @@
   border: 1px solid var(--border-1);
   background: var(--surface-0);
 }
-.issues-selection { margin: 12px 0; font-size: 13px; color: var(--text-1); }
+.issues-selection { margin: 12px 0; scroll-margin-top: 82px; font-size: 13px; color: var(--text-1); }
+#issues-breakdown:not(:empty) {
+  margin: 0 0 14px;
+  border-left: 2px solid var(--signal);
+  padding: 4px 12px;
+  color: var(--text-1);
+  font-size: 13px;
+}
+#issues-breakdown .sp-line { gap: 4px; }
+#issues-breakdown button { padding: 5px 8px; text-align: left; }
+#issues-breakdown strong { color: var(--signal); margin-left: 5px; }
 #issues-filters button { background: #ff86651c; color: #ffae96; text-align: left; overflow-wrap: anywhere; }
 #issues-error:not(:empty) { margin-top: 10px; }
 .issues-overview, .issues-rankings { display: grid; gap: 14px; }
