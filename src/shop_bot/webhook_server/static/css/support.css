@@ -12,6 +12,8 @@
 }
 .sp-panel .form-select { appearance: auto; padding: 8px 12px !important; color-scheme: dark; }
 .sp-panel .btn { white-space: normal; max-width: 100%; }
+.sp-header-actions { display: flex; gap: 8px; margin-left: auto; }
+.sp-header-actions .btn { min-height: 36px; }
 .sp-panel :is(a, button, summary):focus-visible { outline: 2px solid var(--text-0); outline-offset: 2px; }
 .sp-panel .settings-nav nav + .settings-nav-head { margin-top: 24px; }
 .sp-count { color: var(--text-1); margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -159,6 +161,9 @@
   .sp-panel .btn { min-height: 42px; }
 }
 @container settings (max-width: 540px) {
+  .sp-panel .settings-header { flex-wrap: wrap; gap: 10px; }
+  .sp-header-actions { width: 100%; }
+  .sp-header-actions .btn { flex: 1 1 0; min-width: 0; }
   .sp-head .page-title { font-size: 18px; }
   .sp-ticket .sp-line { gap: 6px 8px; }
   .sp-ticket .sp-meta .ms-auto { margin-left: 0 !important; }
