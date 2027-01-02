@@ -181,7 +181,13 @@
           <h2><i class="ti ti-receipt me-1"></i>Последние транзакции</h2>
           {% for tx in activity.transactions %}
             <div class="sp-operation">
-              <div class="sp-line"><strong>{{ tx.amount }}</strong><span class="sp-state">{{ tx.status }}</span></div>
+              {% set color = 'green' if tx.status_code in ('paid', 'success', 'succeeded', 'completed')
+                  else 'blue' if tx.status_code in ('refunded', 'partially_refunded')
+                  else 'yellow' if tx.status_code in ('pending', 'processing') else 'secondary' %}
+              <div class="sp-line">
+                <strong>{{ tx.amount }}</strong>
+                <span class="badge bg-{{ color }}-lt ms-auto text-wrap">{{ tx.status }}</span>
+              </div>
               <div>{{ tx.action }} · {{ tx.method }}</div>
               <div class="sp-meta">#{{ tx.id }} · {{ tx.date }}</div>
             </div>

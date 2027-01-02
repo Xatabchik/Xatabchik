@@ -3,7 +3,6 @@ import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from textwrap import shorten
 
 from shop_bot import support_payments
 from shop_bot.data_manager import database
@@ -16,7 +15,8 @@ def _date(value):
 
 
 def _label(value):
-    return shorten(str(value or "").strip(), width=48, placeholder="…")
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= 48 else text[:47] + "…"
 
 
 def _latest_key(user_id):
@@ -46,12 +46,16 @@ def _latest_key(user_id):
 
 def recent(user_id: int):
     """Тот же порядок и статусы возврата, что в журнале. Не передаём метаданные и ссылки."""
+    # None в журнале означает «все пользователи», а не пустую выборку.
+    if type(user_id) is not int:
+        return None
     try:
         rows, _ = database.get_transactions_paginated(user_id=user_id, per_page=3)
         transactions = [{
             "id": row["transaction_id"],
             "amount": f"{float(row['amount_rub'] or 0):.2f} ₽",
             "status": support_payments.display_status(str(row["status"]).strip().lower()),
+            "status_code": str(row["status"]).strip().lower(),
             "date": _date(row["created_date"]),
             "method": support_payments.display_method(_label(row["payment_method"]) or "Не указан"),
             "action": _label(row["action_label"]) or "Платёж",
