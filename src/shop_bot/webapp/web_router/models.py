@@ -28,6 +28,7 @@ class SupportTicketCreateRequest(SupportStatusRequest):
     region: str | None = Field(None, max_length=100)
     operator: str | None = Field(None, max_length=100)
     program: str | None = Field(None, max_length=100)
+    skip_ping: bool = False
     reason: str | None = Field(None, max_length=24)
     text: str | None = Field(None, max_length=2000)
     internal: bool = False

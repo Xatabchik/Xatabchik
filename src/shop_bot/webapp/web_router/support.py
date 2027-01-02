@@ -357,11 +357,14 @@ async def api_support_create(request: Request):
 
         try:
             ticket = get_ticket(ticket_id) or {"ticket_id": ticket_id}
+            body = req.text or smart_support.CATEGORIES[req.category]
+            if req.skip_ping:
+                body = f"{smart_support.PING_SKIPPED}\n{body}"
             await _notify_webapp_support(
                 user_id,
                 ticket,
                 title="📨 <b>Запрос возврата (WebApp)</b>" if existing else "🆕 <b>Новое обращение (WebApp)!</b>",
-                body=req.text or smart_support.CATEGORIES[req.category],
+                body=body,
             )
         except Exception as e:
             logger.warning("WebApp support notify failed: %s", e)

@@ -135,6 +135,7 @@ class SupportDraft {
 
     connection() {
         const fields = { region: 'Регион', operator: 'Оператор', program: 'Программа' };
+        const previousProgram = this.data.program;
         const saved = Object.keys(fields).every(name => this.data[name]);
         if (saved) this.fields.append(this.element('p', 'Проверьте данные подключения. Изменить можно любое поле.'));
         for (const [name, title] of Object.entries(fields)) {
@@ -163,6 +164,11 @@ class SupportDraft {
             if (Object.keys(fields).some(name => !this.data[name]?.trim())) {
                 this.showError('Укажите регион, оператора и программу.');
                 return;
+            }
+            if (this.data.program !== previousProgram) {
+                delete this.data.skip_ping;
+                delete this.files.ping;
+                delete this.files.settings;
             }
             this.next(this.finish);
         }, true));
@@ -268,7 +274,7 @@ class SupportDraft {
         this.fields.append(terms);
     }
 
-    file(name, title, allowPdf = false) {
+    file(name, title, allowPdf = false, parent = this.fields) {
         const label = this.element('label', title, 'support-file support-action');
         const input = this.element('input');
         const hint = this.element('small', this.files[name] ? `Выбрано: ${this.files[name].name}` : 'Выбрать файл');
@@ -286,8 +292,33 @@ class SupportDraft {
             this.showError('');
         });
         label.append(input, hint);
-        this.fields.append(label);
+        parent.append(label);
         this.requiredFiles.push(name);
+    }
+
+    ping() {
+        const card = this.element('div', '', 'support-detail');
+        const program = this.data.program.trim().replace(/\s+/g, ' ');
+        const guides = this.options.ping_guides;
+        const key = program.toLowerCase();
+        if (this.data.skip_ping) {
+            card.append(this.element('strong', 'Проверка пинга пропущена.'),
+                this.button('Добавить скриншот пинга', () => {
+                    delete this.data.skip_ping;
+                    this.render(this.finish);
+                }));
+        } else {
+            const guide = Object.hasOwn(guides, key) ? guides[key] : guides.default;
+            card.append(this.element('strong', `Как измерить пинг в ${program}`),
+                this.element('p', `${guide}\n${this.options.ping_result}`));
+            this.file('ping', 'Скриншот пинга', false, card);
+            card.append(this.button('Пропустить, я не знаю', () => {
+                delete this.files.ping;
+                this.data.skip_ping = true;
+                this.render(this.finish);
+            }));
+        }
+        this.fields.append(card);
     }
 
     finish() {
@@ -295,8 +326,8 @@ class SupportDraft {
         this.requiredFiles = [];
         this.keySelect = null;
         if (category === 'connection') {
-            this.fields.append(this.element('p', 'Нужны два новых скриншота. JPEG или PNG до 10 МБ каждый.'));
-            this.file('ping', 'Скриншот пинга');
+            this.fields.append(this.element('p', 'Скриншоты: JPEG или PNG до 10 МБ каждый.'));
+            this.ping();
             this.file('settings', 'Скриншот настроек программы');
         } else if (category !== 'idea') {
             if (this.payment) this.fields.append(this.paymentCard(this.payment, false));
@@ -331,6 +362,10 @@ class SupportDraft {
         if (this.data.category === 'idea' && !this.data.text?.trim()) return this.showError('Опишите идею.');
         if (this.keySelect && !this.keySelect.value) return this.showError('Выберите подписку или «Нет в списке».');
         if (this.data.category === 'refund' && !this.data.reason) return this.showError('Выберите причину.');
+        if (this.data.category === 'connection') {
+            if (!this.data.skip_ping && !this.files.ping) return this.showError('Добавьте скриншот пинга или нажмите «Пропустить, я не знаю».');
+            if (!this.files.settings) return this.showError('Добавьте скриншот настроек программы.');
+        }
         if (this.requiredFiles.some(name => !this.files[name])) return this.showError('Приложите необходимые файлы.');
         const form = new FormData();
         for (const [name, value] of Object.entries(this.data)) {

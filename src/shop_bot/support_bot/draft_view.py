@@ -195,15 +195,26 @@ def screen(draft: Draft) -> tuple[str, types.InlineKeyboardMarkup]:
                 lines.append("Пришлите чек или другой документ о платеже сервису (JPG, PNG или PDF).")
             else:
                 lines.append("Пришлите чек об оплате (JPG, PNG или PDF).")
+        elif step == "ping":
+            program = data["program"]
+            guides = smart_support.PING_GUIDES
+            lines.append(f"<b>Как измерить пинг в {escape(program)}</b>")
+            lines.append(guides.get(program.casefold(), guides["default"]) + "\n" + smart_support.PING_RESULT)
+            lines.append("Пришлите снимок сюда (JPG или PNG). Если не получается, этот шаг можно пропустить.")
+            add("Пропустить, я не знаю", "skip_ping")
         else:
-            prompt = "результата проверки пинга" if step == "ping" else "настроек программы"
-            lines.append(f"Пришлите скриншот {prompt} (JPG или PNG).")
+            if data.get("skip_ping"):
+                lines.append("Проверка пинга пропущена.")
+            lines.append("Пришлите скриншот настроек программы (JPG или PNG).")
         lines.append("До 10 МБ. Можно добавить комментарий в подпись.")
         if step in draft.files:
             add("Оставить прежний файл", "keep")
     elif step == "review":
         if draft.category == "connection":
             lines.append(profile_info(data))
+            if data.get("skip_ping"):
+                lines.append("Проверка пинга пропущена.")
+                add("Добавить скриншот пинга", "go", "ping")
         else:
             lines.append(payment_info(draft.payment))
             if draft.key_label:

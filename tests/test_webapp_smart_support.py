@@ -90,6 +90,24 @@ def test_six_categories(browser, temp_db, category, fields, files):
     assert not duplicate["ok"] and len(temp_db.get_user_tickets(UID)) == 1
 
 
+def test_skip_ping_only_by_choice_and_only_for_connection(browser, temp_db):
+    options = browser.post("/api/support/options", json={}).json()
+    assert {"uxway", "dodo app", "incy", "happ", "default"} <= options["ping_guides"].keys()
+    data = {"category": "connection", "region": "Москва", "operator": "МТС", "program": "Happ"}
+    assert not browser.post("/api/support/create", data=data, files={"settings": PNG}).json()["ok"]
+    data["skip_ping"] = "true"
+    for files in ({}, {"settings": PDF}, {"settings": PNG, "ping": PNG}):
+        assert not browser.post("/api/support/create", data=data, files=files).json()["ok"]
+    assert not browser.post("/api/support/create", data={"category": "missing", "skip_ping": "true"}).json()["ok"]
+    assert not temp_db.get_user_tickets(UID)
+    result = browser.post("/api/support/create", data=data, files={"settings": PNG}).json()
+    assert result["ok"], result
+    message, settings = temp_db.get_ticket_messages(result["ticket_id"])
+    assert "пропустил проверку пинга" in message["content"]
+    assert settings["attachment_kind"] == "settings"
+    assert "skip_ping" not in browser.post("/api/support/options", json={}).json()["profile"]
+
+
 def test_validation_leaves_no_ticket_or_files(browser, temp_db, tmp_path):
     assert not browser.post("/api/support/create", json={"subject": "Legacy"}).json()["ok"]
     assert not browser.post("/api/support/create", data={"category": "idea", "text": "  "}).json()["ok"]

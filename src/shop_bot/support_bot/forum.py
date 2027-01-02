@@ -33,6 +33,8 @@ def _summary(draft: Draft):
     for key, label in FIELDS.items():
         if draft.data.get(key):
             lines.append(f"{label}: {draft.data[key]}")
+    if draft.data.get("skip_ping"):
+        lines.append(smart_support.PING_SKIPPED)
     lines.append(draft.data.get("text", ""))
     return "\n".join(lines)
 

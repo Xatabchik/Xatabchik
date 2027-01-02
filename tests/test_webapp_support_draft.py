@@ -39,7 +39,9 @@ const document = {
 const requests = [];
 const opts = {
     ok: true, profile: {region: 'А', operator: 'Б', program: 'В'},
-    catalogs: {region: ['А', '<script>'], operator: [], program: ['В']},
+    catalogs: {region: ['А', '<script>'], operator: [], program: ['В', 'Happ']},
+    ping_guides: {default: 'Универсальная инструкция', happ: 'Нажмите спидометр'},
+    ping_result: 'Сделайте снимок экрана',
     reasons: {auto: 'Автопродление', no_access: 'Нет доступа'},
     keys: [{key_id: 1, label: '<img src=x>'}],
     payments: [{payment_id:'own', recent:true, key_id:1, method:'<b>123</b>'}],
@@ -108,6 +110,7 @@ async function start(category, existing) {
     assert.equal(field('operator').value, 'custom');
     field('region').change('1');
     click('Всё верно');
+    assert.ok(fields.nodes.some(n => n.textContent?.includes('Универсальная инструкция')));
     field('ping').file(img);
     field('settings').file(pdf);
     assert.equal(await draft.submit(), undefined);
@@ -141,6 +144,24 @@ async function start(category, existing) {
     assert.equal(requests[5].payment_id, 'own');
     assert.ok(!requests[5].receipt && !requests[5].receipt_on_file);
     assert.equal(requests.length, 6);
+
+    draft = await start('connection');
+    field('program').change('1');
+    click('Всё верно');
+    assert.ok(fields.nodes.some(n => n.textContent?.includes('Нажмите спидометр')));
+    field('ping').file(img);
+    click('Пропустить, я не знаю');
+    assert.ok(!field('ping'));
+    assert.equal(await draft.submit(), undefined);
+    field('settings').file(img);
+    click('Добавить скриншот пинга');
+    assert.equal(await draft.submit(), undefined);
+    click('Пропустить, я не знаю');
+    await draft.submit();
+    assert.equal(requests[6].skip_ping, 'true');
+    assert.ok(!requests[6].ping);
+    assert.equal(requests[6].settings.name, 'test.png');
+    assert.equal(requests.length, 7);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
     result = subprocess.run([node, "-e", script], capture_output=True, text=True,

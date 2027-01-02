@@ -216,6 +216,39 @@ def test_connection_search_requires_explicit_choice(bot):
     assert bot.draft()["data"]["operator"] == "T2 (Tele2)"
 
 
+@pytest.mark.parametrize("program, hint", [
+    ("UXWay", "Проверить пинг серверов"),
+    ("DoDo APP", "обновления ключа"),
+    ("INCY", "молнию"),
+    ("Happ", "спидометра"),
+])
+def test_connection_ping_guide_and_skip(bot, temp_db, program, hint):
+    bot.send(callback="support_new_ticket")
+    bot.click("Проблема с подключением")
+    bot.send("Москва")
+    bot.click("Москва")
+    bot.click("МТС")
+    bot.click(program)
+    bot.click("Всё верно")
+    assert program in bot.last.text and hint in bot.last.text
+    bot.click("Пропустить, я не знаю")
+    assert bot.draft()["step"] == "settings" and "Пропустить, я не знаю" not in bot.buttons
+    bot.send(attachment="settings")
+    bot.click("Добавить скриншот пинга")
+    bot.send(attachment="ping")
+    assert not bot.draft()["data"].get("skip_ping")
+    bot.click("Заменить: Скриншот пинга")
+    bot.click("Пропустить, я не знаю")
+    assert bot.draft()["step"] == "review" and "Проверка пинга пропущена" in bot.last.text
+    bot.click("Отправить")
+    ticket, = temp_db.get_user_tickets(USER)
+    message, settings = temp_db.get_ticket_messages(ticket["ticket_id"])
+    assert "пропустил проверку пинга" in message["content"]
+    assert settings["attachment_kind"] == "settings"
+    assert [m.caption for m in bot.method("sendDocument")] == ["Настройки программы"]
+    assert any(m.chat_id == FORUM and "пропустил проверку пинга" in m.text for m in bot.method("sendMessage"))
+
+
 def test_connection_attachments_retry_replace_and_profile(bot, temp_db):
     bot.send(callback="support_new_ticket")
     bot.click("Проблема с подключением")

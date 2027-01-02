@@ -31,6 +31,23 @@ _FIELDS = {"region": "Регион", "operator": "Оператор", "program": 
 _ATTACHMENTS = {"ping": "Пинг", "settings": "Настройки программы", "receipt": "Подтверждение оплаты"}
 _LOG = logging.getLogger(__name__)
 
+PING_SKIPPED = "Пользователь пропустил проверку пинга."
+PING_GUIDES = {
+    "uxway": "1. На главном экране откройте список серверов своей подписки.\n"
+             "2. Над списком нажмите значок спидометра или «Проверить пинг серверов».",
+    "dodo app": "1. На главном экране найдите свой ключ и разверните список серверов.\n"
+                "2. Нажмите круглую кнопку проверки пинга рядом с кнопкой обновления ключа.",
+    "incy": "1. Откройте вкладку «Серверы» или «Сервера».\n"
+            "2. На iPhone нажмите молнию вверху, на Android — кнопку проверки, "
+            "на компьютере — спидометр рядом с названием подписки.",
+    "happ": "1. На главном экране найдите свою подписку.\n"
+            "2. Нажмите значок спидометра рядом с её названием, чтобы проверить все серверы.",
+    "default": "1. Откройте список серверов в приложении.\n"
+               "2. Найдите и нажмите «Пинг», «Ping» или «Проверить задержку».",
+}
+PING_RESULT = ("3. Дождитесь результата рядом с названиями серверов и сделайте снимок экрана. "
+               "Подойдут числа в мс, цветные значки или сообщение об ошибке.")
+
 
 def _check_access(conn, uid):
     if type(uid) is not int or not 0 < uid < 2**63:
@@ -62,6 +79,7 @@ def options(user_id: int, *, offset: int = 0) -> dict:
         return {
             "categories": CATEGORIES.copy(), "reasons": REASONS.copy(),
             "profile": dict(profile) if profile else {}, "catalogs": catalogs,
+            "ping_guides": PING_GUIDES.copy(), "ping_result": PING_RESULT,
             "payments": payments, "has_more": more, "keys": keys,
         }
 
@@ -81,7 +99,9 @@ def _text(data, name, limit, *, required=False):
 def _validate_files(files, required, image_only):
     if not isinstance(files, dict) or set(files) != required:
         if "ping" in required:
-            raise ValueError("Приложите два скриншота: пинг и настройки программы.")
+            raise ValueError("Приложите скриншот настроек и скриншот пинга или пропустите проверку пинга.")
+        if "settings" in required:
+            raise ValueError("При пропуске пинга приложите только скриншот настроек программы.")
         if "receipt" in required:
             raise ValueError("Приложите чек или другое подтверждение оплаты.")
         raise ValueError("Лишнее вложение.")
@@ -130,13 +150,18 @@ def _details(conn, uid, data, files, existing_ticket_id):
     lines = []
     required = set()
     image_only = False
+    skip_ping = data.get("skip_ping") is True
+    if skip_ping and category != "connection":
+        raise ValueError("Пропуск пинга доступен только при проблемах с подключением.")
     if category == "connection":
-        required = {"ping", "settings"}
+        required = {"settings"} if skip_ping else {"ping", "settings"}
         image_only = True
         for field, label in _FIELDS.items():
             value = " ".join(_text(data, field, 100, required=True).split())
             details[field] = value
             lines.append(f"{label}: {value}")
+        if skip_ping:
+            lines.append(PING_SKIPPED)
     elif category != "idea":
         pid = _text(data, "payment_id", 256)
         payment = support_payments.snapshot(conn, uid, pid) if pid else {}

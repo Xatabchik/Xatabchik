@@ -122,13 +122,21 @@ class Draft:
         value = " ".join(value.split())
         if not value or len(value) > 100:
             raise ValueError("Введите значение длиной от 1 до 100 символов.")
+        if name == "program" and value != self.data.get(name):
+            self.files.clear()
+            self.data.pop("skip_ping", None)
         self.data[name] = value
         self.go(self.next_field or "profile")
 
     def use_file(self, name, media, caption=""):
+        if name == "ping":
+            self.data.pop("skip_ping", None)
         self.files[name] = media
         if caption:
             self.data["text"] = caption
+        self.after_attachment(name)
+
+    def after_attachment(self, name):
         if self.history[-1][0] == "review":
             self.back()
         else:
@@ -148,6 +156,10 @@ class Draft:
             self.go(value)
         elif action == "keep":
             self.use_file(self.step, self.files[self.step])
+        elif action == "skip_ping" and self.step == "ping":
+            self.files.pop("ping", None)
+            self.data["skip_ping"] = True
+            self.after_attachment("ping")
         elif action == "payment":
             self.choose_payment(value)
         elif action == "unknown":
