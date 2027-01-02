@@ -102,6 +102,28 @@ def queue_url():
     return url_for("support_list_page", **_queue_args())
 
 
+def apply_bulk_action(action):
+    values = request.form.getlist("ticket_id")
+    if not 1 <= len(values) <= PER_PAGE or len(request.form.getlist("scope")) != 1:
+        abort(400)
+    try:
+        ids = [int(value) for value in values]
+    except ValueError:
+        abort(400)
+    if len(set(ids)) != len(ids) or not all(0 < tid < 2**63 for tid in ids):
+        abort(400)
+    scope = request.form["scope"]
+    through = total = None
+    if scope == "matching":
+        through = request.form.get("through", type=int)
+        total = request.form.get("total", type=int)
+        if not through or not total or not max(ids) <= through < 2**63 or total <= PER_PAGE:
+            abort(400)
+    elif scope != "selected":
+        abort(400)
+    return support_queue.bulk_action(action, _queue_args(), ids, through=through, total=total)
+
+
 def user_profile(user_id):
     profile = support_queue.profile(user_id) or {}
     return {key: profile.get(key) for key in CATALOGS}

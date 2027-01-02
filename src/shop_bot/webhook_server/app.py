@@ -65,7 +65,7 @@ from shop_bot.data_manager.remnawave_repository import (
     cancel_pending_transaction,
     prepare_pending_for_fulfillment,
     get_open_tickets_count, get_ticket, delete_ticket,
-    bulk_close_open_tickets, bulk_delete_all_tickets, cleanup_ticket_media_ids,
+    cleanup_ticket_media_ids,
     update_host_subscription_url,
     update_host_url, update_host_name, update_host_ssh_settings,
     get_all_keys, get_keys_for_user, delete_key_by_id, normalize_key_comment, update_key_comment, get_keys_paginated,
@@ -4496,45 +4496,28 @@ def create_webhook_app(bot_controller_instance):
             target=_job, name=f"shopbot-bulk-tickets-{action}", daemon=True
         ).start()
 
-    @flask_app.route('/support/bulk-close', methods=['POST'])
+    @flask_app.post('/support/bulk-close', endpoint='support_bulk_close_route', defaults={'action': 'close'})
+    @flask_app.post('/support/bulk-delete', endpoint='support_bulk_delete_route', defaults={'action': 'delete'})
     @login_required
-    def support_bulk_close_route():
-        dest = url_for('support_list_page')
-        result = bulk_close_open_tickets()
-        count = int(result.get("count") or 0)
-        if count == 0:
-            flash("Нет открытых тикетов.", "warning")
+    def support_bulk_action(action):
+        dest = support_admin.queue_url()
+        try:
+            result = support_admin.apply_bulk_action(action)
+        except ValueError as exc:
+            flash(str(exc), "warning")
+            return redirect(dest)
+        except sqlite3.Error:
+            logger.exception("Не удалось обработать выбранные тикеты")
+            flash("Операция не выполнена. Попробуйте ещё раз.", "danger")
+            return redirect(dest)
+        if not result["count"]:
+            flash("Среди выбранных нет открытых тикетов.", "warning")
             return redirect(dest)
         _schedule_bulk_ticket_followup(
-            action="close",
-            forum_targets=result.get("forum_targets") or [],
+            action=action, forum_targets=result["forum_targets"], media_ticket_ids=result["ticket_ids"],
         )
-        flash(
-            f"Закрыто тикетов: {count}. Список уже обновлён, темы форума "
-            "закрываются в фоне — панель не ждёт Telegram.",
-            "success",
-        )
-        return redirect(dest)
-
-    @flask_app.route('/support/bulk-delete', methods=['POST'])
-    @login_required
-    def support_bulk_delete_route():
-        dest = url_for('support_list_page')
-        result = bulk_delete_all_tickets()
-        count = int(result.get("count") or 0)
-        if count == 0:
-            flash("Нет тикетов для удаления.", "warning")
-            return redirect(dest)
-        _schedule_bulk_ticket_followup(
-            action="delete",
-            forum_targets=result.get("forum_targets") or [],
-            media_ticket_ids=result.get("ticket_ids") or [],
-        )
-        flash(
-            f"Удалено тикетов: {count}. Список уже обновлён, файлы и темы "
-            "форума дочищаются в фоне — панель не ждёт Telegram.",
-            "success",
-        )
+        verb = "Закрыто" if action == "close" else "Удалено"
+        flash(f"{verb} тикетов: {result['count']}. Темы форума обновляются в фоне.", "success")
         return redirect(dest)
 
     @flask_app.route('/ticket_files', defaults={'rest': ''}, methods=['GET', 'HEAD', 'POST'])

@@ -187,6 +187,7 @@ def _page(conn, filters, page, per_page, *, navigation=None, clamp=False):
         )
         SELECT q.ticket_id, q.user_id, q.status, q.category, q.subject, q.updated_at,
                q.waiting_since, q.region, q.operator, q.refund_requested_at, u.username,
+               (SELECT max(ticket_id) FROM support_tickets) AS latest_ticket_id,
                {_REFUND_STATUS} AS refund_status,
                (SELECT substr(m.content, 1, 256) FROM support_messages m
                 WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
@@ -217,6 +218,46 @@ def admin_page(filters: Mapping, page: int, *, partial=False):
         navigation = None if partial else _counts(conn)
         rows, total = _page(conn, filters, page, PAGE_SIZE, navigation=navigation, clamp=True)
         return rows, total, navigation
+
+
+def bulk_action(action: str, filters: Mapping, ids: list[int], *, through=None, total=None) -> dict:
+    """Снимок выбора в SQLite. Ни один пустой набор не означает «все»."""
+    if action not in ("close", "delete") or not 1 <= len(ids) <= PAGE_SIZE or len(set(ids)) != len(ids):
+        raise ValueError("Проверьте выбранные тикеты.")
+    where, params = _where(filters)
+    where += " AND " if where else " WHERE "
+    if through is None:
+        where += "q.ticket_id IN (" + ",".join("?" for _ in ids) + ")"
+        params.extend(ids)
+        total = len(ids)
+    else:
+        # Новые обращения, появившиеся после показа списка, не затрагиваем.
+        where += "q.ticket_id <= ?"
+        params.append(through)
+    with _db(write=True) as conn:
+        # Удаление сообщений само меняет статус ожидания: фиксируем ID один
+        # раз до записи. Для всех страниц не передаём список ID в браузер.
+        conn.execute("CREATE TEMP TABLE chosen(ticket_id INTEGER PRIMARY KEY)")
+        size = conn.execute("INSERT INTO chosen SELECT q.ticket_id FROM support_tickets q" + where, params).rowcount
+        if size != total or (through is not None and conn.execute(
+            "SELECT count(*) FROM chosen WHERE ticket_id IN (" + ",".join("?" for _ in ids) + ")", ids
+        ).fetchone()[0] != len(ids)):
+            raise ValueError("Список обращений изменился. Проверьте выбор и повторите действие.")
+        selected = "ticket_id IN (SELECT ticket_id FROM chosen)"
+        if action == "close":
+            sql = f"UPDATE support_tickets SET status='closed', updated_at=CURRENT_TIMESTAMP WHERE status='open' AND {selected}"
+        else:
+            conn.execute(f"DELETE FROM support_messages WHERE {selected}")
+            sql = f"DELETE FROM support_tickets WHERE {selected}"
+        targets, media_ids = [], []
+        count = 0
+        for row in conn.execute(sql + " RETURNING ticket_id, user_id, forum_chat_id, message_thread_id"):
+            count += 1
+            if action == "delete":
+                media_ids.append(row["ticket_id"])
+            if target := database._ticket_forum_target(dict(row)):
+                targets.append(target)
+        return {"count": count, "forum_targets": targets, "ticket_ids": media_ids}
 
 
 def filter_options() -> dict:
