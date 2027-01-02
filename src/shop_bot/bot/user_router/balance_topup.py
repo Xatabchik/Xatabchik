@@ -2,6 +2,7 @@
 """
 
 import uuid
+from datetime import timezone
 from yookassa import (
     Payment,
     Configuration,
@@ -32,7 +33,7 @@ from shop_bot.data_manager.remnawave_repository import (
     find_and_complete_pending_transaction,
     get_plan_by_id,
 )
-from shop_bot.data_manager.database import get_latest_pending_for_user
+from shop_bot.data_manager.database import get_latest_pending_for_user, patch_pending_metadata
 
 __all__: list[str] = []
 
@@ -397,6 +398,22 @@ def register_balance_topup(user_router: Router) -> None:
         if status in {"cancelled", "canceled"}:
             logger.info(f"Платеж Stars: игнорируем отменённый invoice payload={payload}")
             return
+        # Реквизиты берём из фактического платежа, а не из настроек основного
+        # бота или текущего курса. Сохраняем и при последующем сбое выдачи.
+        stars = {}
+        payment = message.successful_payment
+        if getattr(payment, "currency", None) == "XTR":
+            try:
+                stars = {
+                    "stars_bot_id": bot.id,
+                    "telegram_payment_charge_id": payment.telegram_payment_charge_id,
+                    "stars_amount": payment.total_amount,
+                    "stars_currency": payment.currency,
+                    "stars_paid_at": message.date.astimezone(timezone.utc).isoformat(),
+                }
+                patch_pending_metadata(payload, stars)
+            except Exception:
+                logger.exception("Не удалось сохранить реквизиты Stars для %s", payload)
         metadata = find_and_complete_pending_transaction(payload)
         if not metadata:
             logger.warning(f"Платеж Stars: метаданные не найдены для payload {payload}")
@@ -440,6 +457,9 @@ def register_balance_topup(user_router: Router) -> None:
                 logger.warning("Платеж Stars: не удалось восстановить метаданные платежа; пропускаем")
                 return
 
+        # Резервный счёт по последней заявке может быть другим платежом.
+        if metadata.get("payment_id") == payload:
+            metadata.update(stars)
         try:
             if message.from_user and message.from_user.username:
                 metadata.setdefault('tg_username', message.from_user.username)

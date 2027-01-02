@@ -296,6 +296,9 @@ _PROVIDER_TX_KEYS = (
     "heleket_uuid",
     "yookassa_payment_id",
     "rollypay_payment_id",
+    "telegram_payment_charge_id",
+    "yoomoney_operation_id",
+    "ton_tx_hash",
 )
 
 
@@ -382,6 +385,30 @@ def _mirror_pending_to_ledger(
     )
 
 
+def _invoice_snapshot(cursor, pid, metadata):
+    """Bind the original merchant locally, never copy keys or infer a shop on a retry."""
+    meta = _tx_meta_dict(metadata)
+    field = {
+        "yookassa": "yookassa_shop_id",
+        "platega": "platega_merchant_id",
+        "platega crypto": "platega_merchant_id",
+    }.get(str(meta.get("payment_method") or "").strip().lower())
+    if not field:
+        return meta
+    original = cursor.execute(
+        "SELECT metadata FROM pending_transactions WHERE payment_id=?", (pid,)
+    ).fetchone()
+    previous = _tx_meta_dict(original[0]) if original else {}
+    merchant = previous.get(field) if original else get_setting(field)
+    meta.pop(field, None)
+    if merchant:
+        meta[field] = str(merchant).strip()
+    if field == "yookassa_shop_id":
+        if (previous.get("receipt") if original else get_setting("receipt_email")):
+            meta["receipt"] = True
+    return meta
+
+
 def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) -> bool:
     """Create/update pending payload metadata.
 
@@ -396,7 +423,8 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_pending_tables(cursor)
-
+            cursor.execute("BEGIN IMMEDIATE")
+            invoice = _invoice_snapshot(cursor, pid, metadata)
             cursor.execute(
                 '''
                 INSERT INTO pending_transactions (payment_id, user_id, amount_rub, metadata, status, created_at, updated_at)
@@ -412,7 +440,7 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
                     pid,
                     int(user_id),
                     float(amount_rub) if amount_rub is not None else None,
-                    json.dumps(metadata or {}, ensure_ascii=False),
+                    json.dumps(invoice, ensure_ascii=False),
                 ),
             )
             cursor.execute(
@@ -422,7 +450,7 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
             pending_row = cursor.fetchone()
             pending_status = (pending_row[0] or "").strip().lower() if pending_row else ""
             if pending_status == "pending":
-                _mirror_pending_to_ledger(cursor, pid, int(user_id), amount_rub, metadata, status="pending")
+                _mirror_pending_to_ledger(cursor, pid, int(user_id), amount_rub, invoice, status="pending")
             return True
 
     try:
@@ -795,10 +823,12 @@ def claim_processed_payment(payment_id: str, *, metadata: dict | None = None) ->
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_processed_payments_table(cursor)
-            if metadata is not None:
-                # Direct balance purchases have no pending invoice. Take the
-                # same snapshot before any panel/API work in fulfillment.
-                cursor.execute("BEGIN IMMEDIATE")
+            # Reserve delivery / fallback credit under the same write lock as
+            # support refunds, including uncertain, not-yet-reconciled ones.
+            from shop_bot.support_refunds import has_refund
+            cursor.execute("BEGIN IMMEDIATE")
+            if has_refund(conn, pid.removeprefix("refund:")):
+                return False
             cursor.execute(
                 "INSERT OR IGNORE INTO processed_payments (payment_id, processed_at) VALUES (?, CURRENT_TIMESTAMP)",
                 (pid,),
@@ -1144,7 +1174,7 @@ def create_pending_transaction(payment_id: str, user_id: int, amount_rub: float,
         return 0
 
 
-def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dict | None:
+def find_and_complete_ton_transaction(payment_id: str, amount_ton: float, *, tx_hash=None) -> dict | None:
     """Atomically completes a TON transaction.
 
     - validates transaction exists and is still pending
@@ -1218,9 +1248,12 @@ def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dic
                     logger.warning(f"TON Webhook: amount mismatch for payment_id={pid}; got={amt_val}, expected={exp_val}, tol={tol}")
                     return None
 
+            if isinstance(tx_hash, str) and re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
+                meta["ton_tx_hash"] = tx_hash
             cursor.execute(
-                "UPDATE transactions SET status = 'paid', amount_currency = ?, currency_name = 'TON', payment_method = 'TON' WHERE payment_id = ? AND status = 'pending'",
-                (amt_val if amt_val is not None else amount_ton, pid)
+                """UPDATE transactions SET status = 'paid', amount_currency = ?, currency_name = 'TON',
+                    payment_method = 'TON', metadata = ? WHERE payment_id = ? AND status = 'pending'""",
+                (amt_val if amt_val is not None else amount_ton, json.dumps(meta, ensure_ascii=False), pid)
             )
             if cursor.rowcount != 1:
                 try:

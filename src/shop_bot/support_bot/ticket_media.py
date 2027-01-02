@@ -513,7 +513,7 @@ def document_may_be_ticket_media(doc: Any) -> bool:
     return name.endswith(TICKET_MEDIA_EXTS)
 
 
-def save_ticket_media_bytes(payload: bytes, ticket_id: int) -> str | None:
+def save_ticket_media_bytes(payload: bytes, ticket_id: int, *, purge: bool = True) -> str | None:
     """Сохраняет вложение из WebApp (байты), те же jail/квота/magic, что у бота.
 
     Возвращает ``<ticket_id>/<uuid>.ext`` или None.
@@ -552,7 +552,10 @@ def save_ticket_media_bytes(payload: bytes, ticket_id: int) -> str | None:
             _unlink_quiet(final_path)
             logger.warning("Тикет %s: квота после записи, файл удалён", ticket_id)
             return None
-        maybe_purge_expired_closed_ticket_media()
+        # The multi-file intake owns a write transaction. TTL cleanup uses
+        # its own SQLite connection and must run outside that transaction.
+        if purge:
+            maybe_purge_expired_closed_ticket_media()
         logger.info("Тикет %s: web-вложение сохранено %s", ticket_id, final_path)
         return f"{ticket_id}/{name}"
     except Exception as e:

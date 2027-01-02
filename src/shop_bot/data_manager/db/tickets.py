@@ -1,7 +1,6 @@
 """Поддержка: тикеты, сообщения, вложения и авто-закрытие.
 
-Модуль выделен из `database.py` без изменения кода функций; единый публичный
-API по-прежнему предоставляет фасад `shop_bot.data_manager.database`.
+Единый публичный API предоставляет фасад `shop_bot.data_manager.database`.
 """
 import sqlite3
 from datetime import datetime, timezone, timedelta
@@ -48,52 +47,31 @@ __all__ = (
 
 
 def create_support_ticket(user_id: int, subject: str | None = None) -> int | None:
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
+    return get_or_create_open_ticket(user_id, subject)[0]
 
-            try:
-                cursor.execute(
-                    "SELECT ticket_id FROM support_tickets WHERE user_id = ? AND status = 'open' ORDER BY updated_at DESC LIMIT 1",
-                    (user_id,)
-                )
-                row = cursor.fetchone()
-                if row and row[0]:
-                    return int(row[0])
-            except Exception:
-                pass
-
-            cursor.execute(
-                "INSERT INTO support_tickets (user_id, subject) VALUES (?, ?)",
-                (user_id, subject)
-            )
-            conn.commit()
-            return cursor.lastrowid
-    except sqlite3.Error as e:
-        logging.error(f"Failed to create support ticket for user {user_id}: {e}")
-        return None
 
 def get_or_create_open_ticket(user_id: int, subject: str | None = None) -> tuple[int | None, bool]:
     """Возвращает ID открытого тикета пользователя и флаг, создан ли новый.
-    Если открытого тикета нет — создаёт новый и возвращает (id, True).
+
+    Старые дубли не объединяем и не закрываем. Как и в кабинете, для
+    продолжения выбираем максимальный номер независимо от заметок и правок.
     """
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute(
-                "SELECT ticket_id FROM support_tickets WHERE user_id = ? AND status = 'open' ORDER BY updated_at DESC LIMIT 1",
-                (user_id,)
-            )
-            row = cursor.fetchone()
-            if row and row[0]:
+        with sqlite3.connect(DB_FILE, timeout=15) as conn:
+            # Блокируем запись до проверки, в том числе на БД со старыми дублями.
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT ticket_id FROM support_tickets WHERE user_id = ? AND status = 'open' "
+                "ORDER BY ticket_id DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if row:
                 return int(row[0]), False
 
-            cursor.execute(
+            cursor = conn.execute(
                 "INSERT INTO support_tickets (user_id, subject) VALUES (?, ?)",
                 (user_id, subject)
             )
-            conn.commit()
             return int(cursor.lastrowid), True
     except sqlite3.Error as e:
         logging.error(f"Failed to get_or_create_open_ticket for user {user_id}: {e}")
@@ -101,17 +79,21 @@ def get_or_create_open_ticket(user_id: int, subject: str | None = None) -> tuple
 
 def add_support_message(ticket_id: int, sender: str, content: str, media: str | None = None) -> int | None:
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT INTO support_messages (ticket_id, sender, content, media) VALUES (?, ?, ?, ?)",
-                (ticket_id, sender, content, media)
+        with sqlite3.connect(DB_FILE, timeout=15) as conn:
+            # Не сохраняем публичный ответ после конкурентного закрытия/удаления.
+            cursor = conn.execute(
+                "INSERT INTO support_messages (ticket_id, sender, content, media) "
+                "SELECT ticket_id, ?, ?, ? FROM support_tickets "
+                "WHERE ticket_id = ? AND (status = 'open' OR ? = 'note')",
+                (sender, content, media, ticket_id, sender),
             )
-            cursor.execute(
-                "UPDATE support_tickets SET updated_at = CURRENT_TIMESTAMP WHERE ticket_id = ?",
-                (ticket_id,)
-            )
-            conn.commit()
+            if not cursor.rowcount:
+                return None
+            if sender != "note":
+                conn.execute(
+                    "UPDATE support_tickets SET updated_at = CURRENT_TIMESTAMP WHERE ticket_id = ?",
+                    (ticket_id,),
+                )
             return cursor.lastrowid
     except sqlite3.Error as e:
         logging.error(f"Failed to add support message to ticket {ticket_id}: {e}")
@@ -132,13 +114,10 @@ def update_ticket_thread_info(ticket_id: int, forum_chat_id: str | None, message
         return False
 
 def get_ticket(ticket_id: int) -> dict | None:
+    from shop_bot import support_queue
+
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            cursor.execute("SELECT * FROM support_tickets WHERE ticket_id = ?", (ticket_id,))
-            row = cursor.fetchone()
-            return dict(row) if row else None
+        return support_queue.ticket(ticket_id)
     except sqlite3.Error as e:
         logging.error(f"Failed to get ticket {ticket_id}: {e}")
         return None
@@ -165,12 +144,13 @@ def get_user_tickets(user_id: int, status: str | None = None) -> list[dict]:
             cursor = conn.cursor()
             if status:
                 cursor.execute(
-                    "SELECT * FROM support_tickets WHERE user_id = ? AND status = ? ORDER BY updated_at DESC",
+                    "SELECT * FROM support_tickets WHERE user_id = ? AND status = ? "
+                    "ORDER BY updated_at DESC, ticket_id DESC",
                     (user_id, status)
                 )
             else:
                 cursor.execute(
-                    "SELECT * FROM support_tickets WHERE user_id = ? ORDER BY updated_at DESC",
+                    "SELECT * FROM support_tickets WHERE user_id = ? ORDER BY updated_at DESC, ticket_id DESC",
                     (user_id,)
                 )
             return [dict(r) for r in cursor.fetchall()]
@@ -247,7 +227,7 @@ def get_ticket_messages(ticket_id: int) -> list[dict]:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC",
+                "SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at, message_id",
                 (ticket_id,)
             )
             return [dict(r) for r in cursor.fetchall()]
@@ -256,14 +236,23 @@ def get_ticket_messages(ticket_id: int) -> list[dict]:
         return []
 
 def set_ticket_status(ticket_id: int, status: str) -> bool:
+    """Только фактический переход даёт право уведомить пользователя и форум."""
+    if status not in ("open", "closed"):
+        return False
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE support_tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE ticket_id = ?",
-                (status, ticket_id)
+        with sqlite3.connect(DB_FILE, timeout=15) as conn:
+            cursor = conn.execute(
+                """
+                UPDATE support_tickets
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE ticket_id = ? AND status != ?
+                  AND (? = 'closed' OR NOT EXISTS (
+                      SELECT 1 FROM support_tickets AS other
+                      WHERE other.user_id = support_tickets.user_id AND other.status = 'open'
+                  ))
+                """,
+                (status, ticket_id, status, status),
             )
-            conn.commit()
             return cursor.rowcount > 0
     except sqlite3.Error as e:
         logging.error(f"Failed to set status '{status}' for ticket {ticket_id}: {e}")
@@ -577,26 +566,10 @@ def cleanup_ticket_media_ids(ticket_ids: list[int]) -> int:
     return cleaned
 
 def get_tickets_paginated(page: int = 1, per_page: int = 20, status: str | None = None) -> tuple[list[dict], int]:
-    offset = (page - 1) * per_page
+    from shop_bot import support_queue
+
     try:
-        with sqlite3.connect(DB_FILE) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            if status:
-                cursor.execute("SELECT COUNT(*) FROM support_tickets WHERE status = ?", (status,))
-                total = cursor.fetchone()[0] or 0
-                cursor.execute(
-                    "SELECT * FROM support_tickets WHERE status = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?",
-                    (status, per_page, offset)
-                )
-            else:
-                cursor.execute("SELECT COUNT(*) FROM support_tickets")
-                total = cursor.fetchone()[0] or 0
-                cursor.execute(
-                    "SELECT * FROM support_tickets ORDER BY updated_at DESC LIMIT ? OFFSET ?",
-                    (per_page, offset)
-                )
-            return [dict(r) for r in cursor.fetchall()], total
+        return support_queue.page({"status": status}, page=page, per_page=per_page)
     except sqlite3.Error as e:
         logging.error("Failed to get paginated support tickets: %s", e)
         return [], 0

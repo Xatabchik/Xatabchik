@@ -147,6 +147,7 @@ def test_device_yookassa_pending_and_receipt(temp_db, app_client, order, monkeyp
     quote = device_quota.quote(OWNER, order["key_id"], order["package_id"])
     assert temp_db.get_pending_metadata(pid) == dict(
         quote, payment_id=pid, payment_method="YooKassa", yookassa_payment_id="provider-id",
+        yookassa_shop_id="shop", receipt=True,
     )
     item = provider.create.call_args.args[0]["receipt"]["items"][0]
     assert item["amount"] == {"value": "74.50", "currency": "RUB"}

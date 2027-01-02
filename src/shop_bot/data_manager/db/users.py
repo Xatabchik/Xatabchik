@@ -680,6 +680,7 @@ def delete_user_completely(user_id: int) -> bool:
                 "DELETE FROM support_tickets WHERE user_id = ?",
                 (user_id,),
             )
+            cursor.execute("DELETE FROM support_profiles WHERE user_id = ?", (user_id,))
 
             # Удалить неактивированные подарки, привязанные к ключам пользователя
             cursor.execute(
