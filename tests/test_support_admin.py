@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -63,13 +64,69 @@ def test_panel_authentication_and_csrf(client, temp_db):
     token = _csrf(client, card)
     with client.session_transaction() as session:
         session.pop("logged_in")
-    for url in ("/support", "/support/table.partial", card, f"{card}/messages.json", catalog):
+    for url in ("/support", "/support/table.partial", card, f"{card}/messages.json", catalog,
+                "/support/problems", "/support/problems/data"):
         response = client.get(url)
         assert response.status_code == 302 and "/login" in response.location
     for path, action in ((card, "close"), (catalog, "add")):
         response = client.post(path, data={"action": action, "name": "Казань", "csrf_token": token})
         assert response.status_code == 302 and "/login" in response.location
     assert temp_db.get_ticket(tid)["status"] == "open"
+
+
+def test_problem_map_and_private_aggregates(client, temp_db):
+    from shop_bot.data_manager.db.support_catalog import REGIONS
+
+    path = "/support/problems"
+    assert f'href="{path}"' in client.get("/support").text
+    html = client.get(path).text
+    assert sorted(re.findall('data-region="([^"]+)"', html)) == sorted(REGIONS)
+    endpoint = path + "/data"
+    for query in ("days=31", "days=bad", "start=2025-01-01", "start=x&end=y",
+                  "start=2010-01-01&end=2010-01-03", "start=2099-01-01&end=2099-01-02"):
+        assert client.get(f"{endpoint}?{query}").status_code == 400
+    assert client.get(endpoint).json["rows"] == []
+    tid = _ticket(temp_db, 715499900, "connection", region="Москва", operator=" мегафон ", program="HAPP")
+    temp_db.add_support_message(tid, "user", "Скрытый текст")
+    temp_db.add_support_message(tid, "note", "Приватно")
+    _ticket(temp_db, 715499901, "idea", region="Москва", operator="МТС", program="Happ")
+    response = client.get(endpoint)
+    assert "no-store" in response.headers["Cache-Control"]
+    data = response.json
+    assert len(data["labels"]) == 7
+    assert data["rows"] == [dict(bucket=6, region="Москва", operator="МегаФон", program="Happ", count=1, open=1)]
+    assert all(text not in str(data) for text in ("Скрытый текст", "Приватно", "715499900"))
+    assert client.get(endpoint, query_string={"start": data["today"], "end": data["earliest"]}).status_code == 400
+
+
+def test_problem_window_moscow_midnight_and_converted_tickets(temp_db):
+    from shop_bot.support_problems import report
+
+    now = datetime(2027, 1, 2, 11, 30, tzinfo=timezone.utc)
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("""
+            INSERT INTO support_tickets(user_id, category, status, created_at, region, operator, program)
+            VALUES (?, ?, ?, ?, ?, 'МТС', 'Happ')
+        """, [
+            (1, "connection", "closed", "2026-12-03 20:59:59", "Вне периода"),
+            (2, "connection", "closed", "2026-12-03 21:00:00", "Свой регион"),
+            (3, "connection", "closed", "2027-01-01 20:59:59", "МОСКВА"),
+            (4, "connection", "open", "2027-01-01 21:00:00", "Москва"),
+            (5, "refund", "closed", "2027-01-01 21:05:00", "москва"),
+            (6, "refund", "closed", "2027-01-01 21:06:00", None),
+            (7, "connection", "open", "2027-01-02 11:30:01", "Будущее"),
+        ])
+    month = report(days=30, now=now)
+    assert month["earliest"] == "2026-12-04" and len(month["labels"]) == 30
+    assert [r["bucket"] for r in month["rows"]] == [0, 28, 29]
+    assert month["rows"][0]["region"] == "Свой регион"
+    yesterday = report("2027-01-01", "2027-01-01", now=now)
+    assert len(yesterday["labels"]) == 24 and [r["bucket"] for r in yesterday["rows"]] == [23]
+    today = report(days=1, now=now)
+    assert today["labels"][-1] == "14:00"
+    assert today["rows"] == [dict(bucket=0, region="Москва", operator="МТС", program="Happ", count=2, open=1)]
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        assert conn.execute("SELECT count(*) FROM support_tickets").fetchone()[0] == 7
 
 
 def test_queue_preserves_filters_page_and_return_anchor(client, temp_db):

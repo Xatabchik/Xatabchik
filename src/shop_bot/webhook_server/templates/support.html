@@ -28,6 +28,9 @@
 <div class="sp-panel">
   <header class="settings-header">
     <h1 class="page-title">Поддержка</h1>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('support_problems_page') }}">
+      <i class="ti ti-map-2 me-1"></i> Карта проблем
+    </a>
     {% if section in sections %}
       <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('support_list_page', **queue_args) }}"
          onclick="location.reload(); return false">

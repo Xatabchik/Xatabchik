@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% block title %}Карта проблем — Поддержка{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/support.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/support-problems.css') }}">
+<div class="sp-panel issues" data-source="{{ url_for('support_problems_data') }}">
+  <header class="sp-head">
+    <div>
+      <a href="{{ url_for('support_list_page') }}"><i class="ti ti-arrow-left"></i> Поддержка</a>
+      <h1 class="page-title">Карта проблем</h1>
+      <div class="sp-meta">Жалобы на подключение, а не подтверждённые сбои. Один тикет — одна жалоба.</div>
+    </div>
+    <div class="sp-line">
+      <span class="sp-meta" id="issues-updated" role="status">Загрузка…</span>
+      <button class="btn btn-outline-secondary btn-sm" id="issues-refresh" aria-label="Обновить данные" title="Обновить данные"><i class="ti ti-refresh"></i></button>
+    </div>
+  </header>
+
+  <div class="sp-line issues-period">
+    <div class="issues-presets" role="group" aria-label="Период по Москве">
+      {% for days, label in [(1, 'Сегодня'), (7, '7 дней'), (30, '30 дней')] %}
+        <button data-days="{{ days }}" aria-pressed="{{ 'true' if days == 7 else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <form id="issues-dates" class="sp-line">
+      <label>С <input type="date" name="start" aria-label="Начало периода" required></label>
+      <label>по <input type="date" name="end" aria-label="Конец периода" required></label>
+      <button class="btn btn-outline-secondary btn-sm">Применить</button>
+    </form>
+  </div>
+  <div id="issues-error" role="alert" class="text-warning"></div>
+  <div class="sp-line issues-selection">
+    <div id="issues-filters" class="sp-line"></div>
+    <button id="issues-clear" hidden>Сбросить фильтры</button>
+  </div>
+
+  <div class="issues-overview">
+    <section class="sp-card issues-geography">
+      <h2 id="issues-location">Все регионы</h2>
+      <div class="issues-viewport">
+        {% include 'partials/support_map.html' %}
+        <div class="issues-zoom">
+          <button data-zoom="in" aria-label="Приблизить"><i class="ti ti-plus"></i></button>
+          <button data-zoom="out" aria-label="Отдалить"><i class="ti ti-minus"></i></button>
+          <button data-zoom="reset" aria-label="Исходный масштаб"><i class="ti ti-focus-2"></i></button>
+        </div>
+      </div>
+      <div class="sp-line issues-scale">
+        <span>Нет жалоб</span><span class="issues-ramp"></span><span id="issues-max"></span>
+        <small>Схема регионов · Natural Earth</small>
+      </div>
+      <div class="sp-meta" id="issues-other"></div>
+    </section>
+    <section class="sp-card issues-trend">
+      <h2>Динамика жалоб</h2>
+      <div class="issues-numbers" aria-live="polite">
+        <div>Всего<strong id="issues-total">—</strong></div>
+        <div>Открыто<strong id="issues-open">—</strong></div>
+        <div>Регионов<strong id="issues-regions">—</strong></div>
+      </div>
+      <div class="issues-chart"><canvas id="issues-plot" role="img" aria-label="Жалобы по времени"></canvas></div>
+      <div class="sp-meta" id="issues-hint"></div>
+    </section>
+  </div>
+  <div class="issues-rankings">
+    {% for kind, title, icon in [('region', 'Регионы', 'map-pin'), ('operator', 'Операторы', 'antenna-bars-5'), ('program', 'Программы', 'apps')] %}
+      <section class="sp-card" data-kind="{{ kind }}">
+        <h2><i class="ti ti-{{ icon }}"></i> {{ title }}</h2>
+        <input type="search" class="form-control" aria-label="Поиск: {{ title }}" placeholder="Поиск" maxlength="100">
+        <div class="issues-list" role="group" aria-label="{{ title }}"></div>
+      </section>
+    {% endfor %}
+  </div>
+  <p class="sp-meta">Доступны последние 30 календарных дней по Москве. Открытые тикеты учитываются по дате создания. Данные обновляются каждую минуту.</p>
+</div>
+<script src="{{ url_for('static', filename='js/support-problems.js') }}"></script>
+{% endblock %}

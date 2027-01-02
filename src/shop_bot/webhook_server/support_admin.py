@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
 
-from shop_bot import smart_support, support_activity, support_queue, support_refund_intake
+from shop_bot import smart_support, support_activity, support_problems, support_queue, support_refund_intake
 from shop_bot.data_manager import database as db
 from shop_bot.smart_support import CATEGORIES, REASONS
 from shop_bot.support_bot.ticket_media import public_support_message
@@ -260,6 +260,22 @@ def register_routes(app, login_required, get_common_template_data, controller, r
             "support.html", section=section, sorts=SORTS, options=support_queue.filter_options(),
             **context, **_navigation(), **get_common_template_data(),
         )
+
+    @app.get("/support/problems")
+    @login_required
+    def support_problems_page():
+        return render_template("support_problems.html", **get_common_template_data())
+
+    @app.get("/support/problems/data")
+    @login_required
+    def support_problems_data():
+        try:
+            data = support_problems.report(
+                request.args.get("start"), request.args.get("end"), days=int(request.args.get("days", "7")),
+            )
+        except ValueError:
+            return jsonify(error="Выберите даты в пределах последних 30 дней по Москве."), 400
+        return jsonify(data), 200, {"Cache-Control": "private, no-store"}
 
     @app.route("/support/catalog/<kind>", methods=["GET", "POST"])
     @login_required

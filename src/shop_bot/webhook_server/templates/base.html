@@ -73,7 +73,7 @@
 							<i class="ti ti-key"></i>
 							<span>Ключи</span>
 						</a>
-						<a href="{{ url_for('support_list_page') }}" class="nav-link {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page'] %}active{% endif %}">
+						<a href="{{ url_for('support_list_page') }}" class="nav-link {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page', 'support_problems_page'] %}active{% endif %}">
 							<i class="ti ti-message-circle"></i>
 							<span>Поддержка</span>
 							<span class="open-tickets-badge ms-auto" data-fetch-url="{{ url_for('support_open_count_partial') }}" data-fetch-interval="10000">
@@ -366,7 +366,7 @@
 				<i class="ti ti-key bottom-nav-icon"></i>
 				<span class="bottom-nav-label">Ключи</span>
 			</a>
-			<a href="{{ url_for('support_list_page') }}" class="bottom-nav-item {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page'] %}active{% endif %}" title="Поддержка">
+			<a href="{{ url_for('support_list_page') }}" class="bottom-nav-item {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page', 'support_problems_page'] %}active{% endif %}" title="Поддержка">
 				<i class="ti ti-message-circle bottom-nav-icon"></i>
 				<span class="bottom-nav-label">Поддержка</span>
 				{% if open_tickets_count and open_tickets_count > 0 %}
