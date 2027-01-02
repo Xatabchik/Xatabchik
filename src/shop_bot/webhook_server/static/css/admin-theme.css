@@ -357,7 +357,7 @@ pre,
 @layer panel-controls {
   :where(
     form, .login-container, dialog, .modal-content, .input-group, .soft-select-menu, .dropdown-menu,
-    .topbar .bot-control, .topbar .user-session-controls, .settings-block, .settings-nav nav a,
+    .topbar .bot-control, .topbar .user-session-controls, .settings-nav nav a,
     .card:has(> form, > .card-body > form), .sp-card:has(> form), .ct-block:has(form),
     .form-control, .form-select, .form-selectgroup-label, .soft-select-toggle,
     textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]),
@@ -375,13 +375,19 @@ pre,
   }
 
   /* Connected buttons may have a hidden radio between their labels. */
-  :where(.btn-group:not(.flex-wrap, .card-actions .btn-group) > .btn ~ .btn) {
+  :where(.btn-group:not(.flex-wrap) > .btn ~ .btn) {
     border-start-start-radius: 0 !important;
     border-end-start-radius: 0 !important;
   }
-  :where(.btn-group:not(.flex-wrap, .card-actions .btn-group) > .btn:has(~ .btn)) {
+  :where(.btn-group:not(.flex-wrap) > .btn:has(~ .btn)) {
     border-start-end-radius: 0 !important;
     border-end-end-radius: 0 !important;
+  }
+  @media (max-width: 768px) {
+    /* The constructor separates its actions with gaps at this breakpoint. */
+    body[data-page="button_constructor_page"] .card-actions .btn-group > .btn {
+      border-radius: var(--control-radius) !important;
+    }
   }
 }
 
@@ -667,6 +673,10 @@ select option:checked {
 .form-switch .form-check-input:checked {
   background-color: var(--success);
   border-color: var(--success);
+}
+.form-selectgroup-label .form-selectgroup-check {
+  width: var(--check-size);
+  height: var(--check-size);
 }
 .form-selectgroup-input:checked + .form-selectgroup-label {
   border-color: var(--success);
