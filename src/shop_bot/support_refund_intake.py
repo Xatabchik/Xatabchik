@@ -12,7 +12,7 @@ def can_refund(tx):
     return bool(
         tx.get("transaction_id") and tx.get("payment_id") and tx.get("user_id")
         and isinstance(tx.get("amount_rub"), (int, float)) and tx["amount_rub"] > 0
-        and str(tx.get("status")).strip().lower() in database._PAID_TX_STATUSES
+        and str(tx.get("original_status", tx.get("status"))).strip().lower() in database._PAID_TX_STATUSES
         and _method(tx.get("payment_method")) in (PROVIDERS.keys() | INTERNAL)
         and str(tx.get("action")).strip().lower() not in ("referral_transfer", "referral_payout", "transfer", "payout")
     )
@@ -35,8 +35,8 @@ def buttons(transactions):
             if tx["user_id"] != row["user_id"]:
                 continue
             label = refunds.STATES[row["state"]]
-            if row["state"] == "succeeded" and row["returned"] + row["amount"] < row["total"]:
-                label = "Частичный возврат"
+            if row["state"] == "succeeded":
+                label = "Возвращен" if row["returned"] + row["amount"] == row["total"] else "Частично возвращен"
             labels[tx["transaction_id"]] = ("Тест · " if row["mode"] == refunds.SANDBOX else "") + label
     return labels
 

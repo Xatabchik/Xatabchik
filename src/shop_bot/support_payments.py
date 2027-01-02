@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from shop_bot.data_manager import database
+from shop_bot.data_manager.db.payments import REFUND_STATUS_SQL
 
 _MSK = timezone(timedelta(hours=3))
 _PAID = database._PAID_TX_STATUSES
@@ -66,15 +67,14 @@ def _payment(conn, uid, row):
         status = "paid"
     paid = status in _PAID
     pid = row["payment_id"]
-    record = conn.execute("""
+    record = conn.execute(f"""
         SELECT (SELECT paid_at FROM support_periods WHERE payment_id=? AND user_id=?) AS paid_at,
                (SELECT key_id FROM support_periods WHERE payment_id=? AND user_id=?) AS period_key,
                (SELECT processed_at FROM processed_payments WHERE payment_id=?) AS processed_at,
                EXISTS(SELECT 1 FROM processed_payments WHERE payment_id='refund:'||?) AS compensated,
-               EXISTS(SELECT 1 FROM support_refund_operations WHERE payment_id=? AND user_id=?
-                      AND state='succeeded' AND amount+returned=total) AS refunded
+               {REFUND_STATUS_SQL.format(payment='?', owner='?')} AS refund_status
     """, (pid, uid, pid, uid, pid, pid, pid, uid)).fetchone()
-    if record["compensated"] or record["refunded"]:
+    if record["compensated"] or record["refund_status"] == "refunded":
         status = "refunded"
         paid = False
     when = record["paid_at"] or (row["invoice_time"] if invoice_status in _PAID else record["processed_at"])
@@ -89,9 +89,11 @@ def _payment(conn, uid, row):
     ).fetchone()):
         key_id = None
     label = "Оплачен" if paid else {
-        "refunded": "Возвращён", "canceled": "Отменён", "cancelled": "Отменён",
+        "refunded": "Возвращен", "canceled": "Отменён", "cancelled": "Отменён",
         "expired": "Срок истёк", "failed": "Ошибка", "pending": "Ожидает оплаты",
     }.get(status, "Требует проверки")
+    if paid and record["refund_status"] == "partially_refunded":
+        label = "Частично возвращен"
     return {
         "payment_id": row["payment_id"],
         "provider_id": action["provider_transaction_id"],

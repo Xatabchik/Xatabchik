@@ -499,6 +499,42 @@ def test_concurrent_confirmation_and_duplicate_notification(shop):
     refund_providers.issue.assert_called_once()
 
 
+def test_confirmed_refund_replaces_paid_in_history_but_preserves_invoice(shop, finance, app_client, monkeypatch):
+    from conftest import insert_user, issue_auth_token
+    from shop_bot import support_payments
+
+    insert_user(shop.DB_FILE, 7)
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "yookassa_test")
+    shop.update_setting("yookassa_secret_key", "test_example")
+    tid = _ticket(shop)
+    quote = _approve(tid, mode="yookassa_test")
+    assert refunds.execute(quote, LOGIN) == "pending"
+    assert shop.get_transactions_paginated(status="paid")[1] == 1
+    assert shop.get_transactions_paginated(status="refunded")[1] == 0
+    assert refunds.reconcile(quote["operation_id"]) == "succeeded"
+    assert shop.get_transactions_paginated(status="paid")[1] == 0
+    assert shop.get_transactions_paginated(status="refunded")[1] == 1
+    assert shop.get_transactions_paginated(reconcile=True)[1] == 0
+    assert shop.get_paginated_transactions()[0][0]["status"] == "refunded"
+    assert list(shop.iter_transaction_export(status="refunded"))[0]["status"] == "refunded"
+    assert shop.check_transaction_exists("p1")
+    journal = finance.get("/analytics/transactions?status=refunded").text
+    assert '<option value="refunded" selected>Возвращен</option>' in journal
+    assert 'title="refunded">Возвращен</span>' in journal
+    assert "Тест · Возвращен" in journal
+    assert ">Возвращен</span>" in finance.get("/users/7/transactions.partial").json["html"]
+    assert ">Возвращен</dd>" in finance.get(f"/support/{tid}").text
+    response = app_client.get("/api/user/transactions", headers={"Authorization": f"Bearer {issue_auth_token(7)}"})
+    tx = response.json()["transactions"][0]
+    assert (tx["status"], tx["status_label"]) == ("refunded", "Возвращен")
+    with sqlite3.connect(shop.DB_FILE) as db:
+        db.row_factory = sqlite3.Row
+        assert support_payments.snapshot(db, 7, "p1")["status"] == "Возвращен"
+        db.execute("UPDATE transactions SET user_id=8 WHERE payment_id='p1'")
+    assert shop.get_transactions_paginated(user_id=8)[0][0]["status"] == "paid"
+    refund_providers.issue.assert_called_once()
+
+
 def test_platega_partial_refund_decline_and_remaining_balance(shop):
     tid = _ticket(
         shop, method="Platega", meta={"platega_transaction_id": PROVIDER_ID, "platega_merchant_id": "3333"}
@@ -512,6 +548,7 @@ def test_platega_partial_refund_decline_and_remaining_balance(shop):
     refunds.execute(quote, LOGIN)
     case = refunds.details(tid)
     assert (case["returned"], case["reserved"], case["available"]) == (20000, 10000, 20000)
+    assert shop.get_transactions_paginated(status="partially_refunded")[1] == 1
     with pytest.raises(RefundError):
         _approve(tid, "200")
     refund_providers.reconcile.return_value = dict(state="failed", refund_id="other", refunded=Decimal(200))
@@ -519,12 +556,14 @@ def test_platega_partial_refund_decline_and_remaining_balance(shop):
     refund_providers.reconcile.return_value.update(refund_id="second")
     assert refunds.reconcile(quote["operation_id"]) == "failed"
     assert refunds.details(tid)["available"] == 30000
+    assert shop.get_transactions_paginated()[0][0]["status"] == "partially_refunded"
     with pytest.raises(RefundError):
         _approve(tid, "200", ground="4.2", access="absent", service_fault="yes", impossible="yes")
     quote = _approve(tid, "300", ground="4.2", access="absent", service_fault="yes", impossible="yes")
     refund_providers.issue.return_value = dict(state="succeeded", refund_id="third", refunded=Decimal(500))
     assert refunds.execute(quote, LOGIN) == "succeeded"
     assert refunds.details(tid)["returned"] == 50000
+    assert shop.get_transactions_paginated()[0][0]["status"] == "refunded"
 
 
 @pytest.mark.parametrize(("amount", "status"), [("500", "CHARGEBACKED"), ("150.01", "PARTIALLY_REFUNDED")])

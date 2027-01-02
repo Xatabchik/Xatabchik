@@ -6,7 +6,7 @@
   'pending': 'Ожидает оплаты', 'paid': 'Оплачено', 'success': 'Успешно',
   'succeeded': 'Платёж прошёл', 'completed': 'Завершено', 'cancelled': 'Отменено',
   'canceled': 'Отменено', 'failed': 'Ошибка оплаты', 'expired': 'Срок истёк',
-  'chargeback': 'Оспорено', 'refunded': 'Возвращено', 'processing': 'В обработке',
+  'chargeback': 'Оспорено', 'refunded': 'Возвращен', 'partially_refunded': 'Частично возвращен', 'processing': 'В обработке',
   'rejected': 'Отклонено', 'error': 'Ошибка'
 } %}
 {% macro status_text(status) -%}
@@ -129,7 +129,7 @@
           </div></td>
           <td>
             {% set st = (t.status or '')|trim|lower %}
-            {% set color = 'green' if st in ['paid', 'success', 'succeeded', 'completed'] else 'yellow' if st == 'pending' else 'red' if st in ['failed', 'cancelled', 'canceled', 'expired', 'chargeback'] else 'secondary' %}
+            {% set color = 'green' if st in ['paid', 'success', 'succeeded', 'completed'] else 'blue' if st in ['refunded', 'partially_refunded'] else 'yellow' if st == 'pending' else 'red' if st in ['failed', 'cancelled', 'canceled', 'expired', 'chargeback'] else 'secondary' %}
             <span class="badge bg-{{ color }}-lt" title="{{ t.status or '' }}">{{ status_text(t.status) }}</span>
           </td>
           <td><div>

@@ -78,7 +78,11 @@
             {{ field('Сумма', payment.amount) }}
             {{ field('Способ', payment.method) }}
             {{ field('Назначение', payment.action) }}
-            {{ field('Состояние', payment.status or 'Требует проверки') }}
+            {% if refund and refund.returned and refund.total %}
+              {{ field('Текущее состояние', 'Возвращен' if refund.returned == refund.total else 'Частично возвращен') }}
+            {% else %}
+              {{ field('Состояние', payment.status or 'Требует проверки') }}
+            {% endif %}
             {{ field('Дата операции', payment.date) }}
             {{ field('Внутренний ID операции', payment.payment_id) }}
             {% if payment.key_id %}{{ field('Ключ', '#' ~ payment.key_id) }}{% endif %}

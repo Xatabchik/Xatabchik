@@ -52,8 +52,10 @@
   </td>
   <td>{{ tx.payment_method or '—' }}</td>
   <td>
-    {% set st = (tx.status or '')|lower %}
-    {% if st in ('paid', 'success', 'succeeded', 'completed') %}
+    {% set st = (tx.status or '')|trim|lower %}
+    {% if st in ('refunded', 'partially_refunded') %}
+      <span class="badge bg-blue-lt">{{ 'Возвращен' if st == 'refunded' else 'Частично возвращен' }}</span>
+    {% elif st in ('paid', 'success', 'succeeded', 'completed') %}
       <span class="badge bg-green">{{ tx.status }}</span>
     {% elif st == 'pending' %}
       <span class="badge bg-yellow">{{ tx.status }}</span>

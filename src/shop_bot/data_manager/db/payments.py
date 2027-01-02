@@ -1405,6 +1405,29 @@ def log_transaction(username: str, transaction_id: str | None, payment_id: str |
         logging.error(f"Failed to log transaction for user {user_id}: {e}", exc_info=True)
         return False
 
+# Исходный статус нужен для сверки счёта, учёта поступлений и защиты от повторной
+# выдачи. В истории учитываем последний подтверждённый возврат вместе с предыдущими.
+REFUND_STATUS_SQL = """(
+    SELECT CASE WHEN r.returned + r.amount = r.total THEN 'refunded'
+                ELSE 'partially_refunded' END
+    FROM support_refund_operations r
+    WHERE r.payment_id={payment} AND r.user_id={owner} AND r.state='succeeded'
+    ORDER BY r.id DESC LIMIT 1
+)"""
+_TRANSACTION_HISTORY = f"""(
+    SELECT t.*, coalesce({REFUND_STATUS_SQL.format(payment='t.payment_id', owner='t.user_id')}, t.status) AS payment_status
+    FROM transactions t
+)"""
+
+
+def _history_row(row):
+    tx = dict(row)
+    if "payment_status" in tx:
+        tx["original_status"] = tx["status"]
+        tx["status"] = tx.pop("payment_status")
+    return tx
+
+
 def get_paginated_transactions(page: int = 1, per_page: int = 15) -> tuple[list[dict], int]:
 
     offset = (page - 1) * per_page
@@ -1418,11 +1441,11 @@ def get_paginated_transactions(page: int = 1, per_page: int = 15) -> tuple[list[
             cursor.execute("SELECT COUNT(*) FROM transactions")
             total = cursor.fetchone()[0]
 
-            query = "SELECT * FROM transactions ORDER BY created_date DESC LIMIT ? OFFSET ?"
+            query = f"SELECT * FROM {_TRANSACTION_HISTORY} ORDER BY created_date DESC LIMIT ? OFFSET ?"
             cursor.execute(query, (per_page, offset))
             
             for row in cursor.fetchall():
-                transaction_dict = dict(row)
+                transaction_dict = _history_row(row)
                 
                 metadata_str = transaction_dict.get('metadata')
                 if metadata_str:
@@ -1466,7 +1489,6 @@ _JOURNAL_SORT = {
     "date": "julianday(created_date)",
     "amount": "amount_rub",
     "payment_method": "payment_method COLLATE NOCASE",
-    "status": "status COLLATE NOCASE",
 }
 _BALANCE_SQL = "lower(trim(payment_method)) IN ('balance', 'referralbalance', 'referral_balance')"
 _TRANSFER_SQL = "lower(trim(payment_method)) IN ('referraltransfer', 'referral_transfer', 'transfer')"
@@ -1508,7 +1530,8 @@ _RECONCILIATION_SQL = f"""
 def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None,
                        status=None, method=None, days=None, kind=None, purpose=None, reconcile=False):
     """Общая выборка журнала, количества строк и выгрузки без LIMIT."""
-    source = "transactions"
+    source = _TRANSACTION_HISTORY
+    status_column = "status" if reconcile else "payment_status"
     conditions = []
     params = []
     if reconcile:
@@ -1518,12 +1541,12 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
         conditions.append("user_id = ?")
         params.append(int(user_id))
     if search and search.strip():
-        columns = ["user_id", "transaction_id", "username", "payment_id", "payment_method", "status", "metadata"]
+        columns = ["user_id", "transaction_id", "username", "payment_id", "payment_method", status_column, "metadata"]
         if reconcile:
             columns.extend(["pending_user_id", "pending_status", "pending_metadata"])
         conditions.append("(" + " OR ".join(f"instr(lower({col}), lower(?))" for col in columns) + ")")
         params.extend([search.strip()] * len(columns))
-    for column, value in (("status", status), ("payment_method", method)):
+    for column, value in ((status_column, status), ("payment_method", method)):
         if value:
             conditions.append(f"trim({column}) = ? COLLATE NOCASE")
             params.append(value.strip())
@@ -1546,6 +1569,8 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
         params.append(purpose.strip())
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     column = _JOURNAL_SORT.get(sort_by, _JOURNAL_SORT["date"])
+    if sort_by == "status":
+        column = f"{status_column} COLLATE NOCASE"
     direction = "ASC" if (sort_dir or "").lower() == "asc" else "DESC"
     order = f"ORDER BY {column} {direction}"
     if column != _JOURNAL_SORT["date"]:
@@ -1555,7 +1580,7 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
 
 
 def _journal_row(row, key_cursor=None):
-    tx = dict(row)
+    tx = _history_row(row)
     meta = _tx_meta_dict(tx.get("metadata"))
     if not isinstance(meta.get("action"), str):
         meta.pop("action", None)
@@ -1597,9 +1622,11 @@ def _journal_row(row, key_cursor=None):
 
 
 def get_transaction_filter_options(reconcile=False):
-    source = "SELECT trim(payment_method), lower(trim(status)) FROM transactions"
     if reconcile:
+        source = "SELECT trim(payment_method), lower(trim(status)) FROM transactions"
         source += f" UNION ALL SELECT trim({_PENDING_METHOD_SQL}), lower(trim(status)) FROM pending_transactions p"
+    else:
+        source = f"SELECT trim(payment_method), lower(trim(payment_status)) FROM {_TRANSACTION_HISTORY}"
     with closing(sqlite3.connect(DB_FILE)) as conn:
         rows = conn.execute(f"SELECT DISTINCT * FROM ({source})")
         methods, statuses = {}, set()
