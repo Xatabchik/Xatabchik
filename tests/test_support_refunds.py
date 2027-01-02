@@ -242,7 +242,7 @@ def test_refund_from_related_open_ticket_uses_debit_and_rechecks_changes(shop, f
     form = _quick(page)
     assert form["mode"] == "manual"
     with sqlite3.connect(shop.DB_FILE) as db:
-        db.execute("UPDATE support_periods SET disputed=1")
+        db.execute("UPDATE support_periods SET starts_at=CURRENT_TIMESTAMP")
     finance.post(url, data=form)
     assert finance.get(url).status_code == 200
     form = _quick(finance.get(url).text)
