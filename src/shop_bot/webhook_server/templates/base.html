@@ -1,4 +1,7 @@
 <!DOCTYPE html>
+{% if open_tickets_count is undefined and get_open_tickets_count is defined %}
+  {% set open_tickets_count = get_open_tickets_count() %}
+{% endif %}
 <html lang="ru" data-bs-theme="dark">
 	<head>
 		<meta charset="UTF-8" />
@@ -7,8 +10,6 @@
 		<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon-32x32.png') }}" />
 		<link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='img/favicon-16x16.png') }}" />
 		<link rel="shortcut icon" href="{{ url_for('static', filename='img/favicon-32x32.png') }}" />
-		<link rel="icon" href="{{ url_for('static', filename='img/safari-pinned-tab.svg') }}" type="image/svg+xml" />
-		<link rel="mask-icon" href="{{ url_for('static', filename='img/safari-pinned-tab.svg') }}" color="#0b0d10" />
 		<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}" />
 		<meta name="theme-color" content="#0b0d10" />
 		<meta name="csrf-token" content="{{ csrf_token() }}" />
@@ -75,7 +76,7 @@
 							<i class="ti ti-key"></i>
 							<span>Ключи</span>
 						</a>
-						<a href="{{ url_for('support_list_page') }}" class="nav-link {% if request.endpoint in ['support_list_page', 'support_ticket_page'] %}active{% endif %}">
+						<a href="{{ url_for('support_list_page') }}" class="nav-link {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page', 'support_problems_page'] %}active{% endif %}">
 							<i class="ti ti-message-circle"></i>
 							<span>Поддержка</span>
 							<span class="open-tickets-badge ms-auto" data-fetch-url="{{ url_for('support_open_count_partial') }}" data-fetch-interval="10000">
@@ -350,7 +351,7 @@
 				{% endif %}
 			{% endwith %}
 
-				<main class="page-content{% if request.endpoint == 'settings_page' or (request.endpoint and request.endpoint.startswith(('analytics_', 'promotion_'))) %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
+				<main class="page-content{% if request.endpoint == 'settings_page' or (request.endpoint and request.endpoint.startswith(('analytics_', 'promotion_', 'support_'))) %} is-settings{% endif %}">{% block content %}{% endblock %}</main>
 			</div>
 		</div>
 
@@ -368,7 +369,7 @@
 				<i class="ti ti-key bottom-nav-icon"></i>
 				<span class="bottom-nav-label">Ключи</span>
 			</a>
-			<a href="{{ url_for('support_list_page') }}" class="bottom-nav-item {% if request.endpoint in ['support_list_page', 'support_ticket_page'] %}active{% endif %}" title="Поддержка">
+			<a href="{{ url_for('support_list_page') }}" class="bottom-nav-item {% if request.endpoint in ['support_list_page', 'support_ticket_page', 'support_catalog_page', 'support_problems_page'] %}active{% endif %}" title="Поддержка">
 				<i class="ti ti-message-circle bottom-nav-icon"></i>
 				<span class="bottom-nav-label">Поддержка</span>
 				{% if open_tickets_count and open_tickets_count > 0 %}

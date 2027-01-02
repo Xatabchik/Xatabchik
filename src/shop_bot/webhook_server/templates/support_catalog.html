@@ -1,0 +1,57 @@
+{% extends 'support.html' %}
+{% block title %}{{ catalogs[section][0] }} — Поддержка{% endblock %}
+{% block workspace %}
+  <h2>{{ catalogs[section][0] }}</h2>
+  <p class="text-secondary">Пользователи видят только включённые варианты. Изменения не затронут уже поданные обращения.</p>
+  <form method="get" class="sp-line mb-3">
+    <input class="form-control" type="search" name="q" value="{{ search }}" maxlength="256"
+           placeholder="Поиск в справочнике" aria-label="Поиск в справочнике">
+    <button class="btn btn-outline-secondary" type="submit">Найти</button>
+    {% if search %}<a href="{{ url_for('support_catalog_page', kind=section) }}">Сбросить</a>{% endif %}
+  </form>
+  <form method="post" class="sp-line mb-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input class="form-control" type="text" name="name" placeholder="{{ catalogs[section][1] }}" maxlength="100"
+           aria-label="Новое название" required>
+    <button type="submit" name="action" value="add" class="btn btn-primary">Добавить</button>
+  </form>
+  {% if search %}<p class="text-secondary small">Для изменения порядка сбросьте поиск.</p>{% endif %}
+  {% for entry in entries %}
+    <details class="settings-block" id="entry-{{ entry.id }}">
+      <summary>
+        <span><strong>{{ entry.name }}</strong><small>{{ 'Включено' if entry.enabled else 'Отключено' }}</small></span>
+        <i class="ti ti-chevron-down"></i>
+      </summary>
+      <div class="settings-body">
+        <form method="post" class="sp-line mb-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="entry_id" value="{{ entry.id }}">
+          <input class="form-control" name="name" value="{{ entry.name }}" maxlength="100" aria-label="Название" required>
+          <button type="submit" name="action" value="rename" class="btn btn-primary">Переименовать</button>
+        </form>
+        <div class="sp-line">
+          <form method="post" class="sp-line">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="entry_id" value="{{ entry.id }}">
+            {% if not search %}
+              <button name="action" value="up" class="btn btn-outline-secondary" {% if loop.first %}disabled{% endif %}>
+                <i class="ti ti-arrow-up"></i> Вверх
+              </button>
+              <button name="action" value="down" class="btn btn-outline-secondary" {% if loop.last %}disabled{% endif %}>
+                <i class="ti ti-arrow-down"></i> Вниз
+              </button>
+            {% endif %}
+            <button name="action" value="toggle" class="btn btn-outline-secondary">{{ 'Отключить' if entry.enabled else 'Включить' }}</button>
+          </form>
+          <form method="post" class="ms-auto" data-confirm="Удалить «{{ entry.name }}» из справочника? Это действие необратимо.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="entry_id" value="{{ entry.id }}">
+            <button name="action" value="delete" class="btn btn-outline-danger">Удалить</button>
+          </form>
+        </div>
+      </div>
+    </details>
+  {% else %}
+    <p class="text-secondary">{{ 'Ничего не найдено' if search else 'Справочник пока пуст' }}</p>
+  {% endfor %}
+{% endblock %}

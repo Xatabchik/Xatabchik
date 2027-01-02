@@ -96,7 +96,6 @@ def _safe_brand_url(value) -> str:
 
 def _process_template_placeholders(html: str, user_id: int, webapp_settings: dict, context_data: dict) -> str:
     title = _esc_text(webapp_settings.get("webapp_title") or get_setting("panel_brand_title") or "Xatab VPN")
-    support_username = _esc_text(get_setting("support_contact_username") or get_setting("support_bot_username") or "")
     bot_username = _esc_text(get_setting("telegram_bot_username") or "")
     webapp_domain = _esc_text((get_setting("webapp_domain") or "").rstrip("/"))
     logo = _esc_text(_safe_brand_url(context_data.get("webapp_logo", "")))
@@ -110,7 +109,6 @@ def _process_template_placeholders(html: str, user_id: int, webapp_settings: dic
         "{{ setup_keys_list }}": context_data.get("setup_keys_list", ""),
         "{{ renew_keys_dropdown_options }}": context_data.get("renew_keys_options", ""),
         "{{ renew_plans_grid }}": context_data.get("renew_plans_html_data", ""),
-        "{{ support_bot_username }}": support_username,
         "{{ min_price }}": context_data.get("min_price", "0 ₽"),
         "{{ webapp_logo }}": logo,
         "{{ webapp_icon }}": icon,
@@ -119,6 +117,7 @@ def _process_template_placeholders(html: str, user_id: int, webapp_settings: dic
         "{{ store_js_href }}": STORE_JS_HREF,
         "{{ transactions_js_href }}": TRANSACTIONS_JS_HREF,
         "{{ keys_page_js_href }}": KEYS_PAGE_JS_HREF,
+        "{{ support_js_href }}": SUPPORT_JS_HREF,
         "{{ logo_hidden }}": "hidden" if not logo else "",
         "{{ user_id }}": str(user_id),
         "{{ bot_username }}": bot_username,

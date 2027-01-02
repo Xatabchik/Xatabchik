@@ -31,6 +31,10 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 @app.middleware("http")
 async def _webapp_no_cache_middleware(request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/support/"):
+        rejected = _support_request_guard(request)
+        if rejected is not None:
+            return rejected
     response = await call_next(request)
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -38,6 +42,8 @@ async def _webapp_no_cache_middleware(request, call_next):
     if request.url.scheme == "https" or forwarded == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     path = request.url.path
+    if path.startswith("/api/support/"):
+        response.headers["Cache-Control"] = "private, no-store"
     if path.startswith("/static/"):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         if response.status_code == 200:
@@ -119,6 +125,7 @@ APP_JS_HREF = _static_js_href("app.js")
 STORE_JS_HREF = _static_js_href("store.js")
 TRANSACTIONS_JS_HREF = _static_js_href("transactions.js")
 KEYS_PAGE_JS_HREF = _static_js_href("keys-page.js")
+SUPPORT_JS_HREF = _static_js_href("support.js")
 
 
 def _hidden_not_found() -> None:
@@ -141,5 +148,6 @@ __all__ = [
     "STORE_JS_HREF",
     "TRANSACTIONS_JS_HREF",
     "KEYS_PAGE_JS_HREF",
+    "SUPPORT_JS_HREF",
     "_hidden_not_found",
 ]

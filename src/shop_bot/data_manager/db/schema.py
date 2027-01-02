@@ -1057,9 +1057,73 @@ def _ensure_support_tickets_columns(cursor: sqlite3.Cursor) -> None:
     extras = {
         "forum_chat_id": "TEXT",
         "message_thread_id": "INTEGER",
+        "category": "TEXT",
+        "region": "TEXT",
+        "operator": "TEXT",
+        "program": "TEXT",
+        "payment_id": "TEXT",
+        "provider_id": "TEXT",
+        "payment_snapshot": "TEXT",
+        "key_id": "INTEGER",
+        "refund_reason": "TEXT",
+        "refund_requested_at": "TIMESTAMP",
+        "refund_invited_at": "TIMESTAMP",
+        "refund_invited_by": "TEXT",
+        "created_by_admin": "INTEGER NOT NULL DEFAULT 0",
     }
     for column, definition in extras.items():
         _ensure_table_column(cursor, "support_tickets", column, definition)
+    _ensure_table_column(cursor, "support_messages", "attachment_kind", "TEXT")
+    # Закрытие из любого канала (включая массовое и автоматическое) гасит
+    # неиспользованное приглашение. После открытия нужна новая отметка.
+    cursor.execute("""
+        CREATE TRIGGER IF NOT EXISTS support_expire_refund_invite
+        AFTER UPDATE OF status ON support_tickets
+        WHEN NEW.status='closed' AND NEW.refund_invited_at IS NOT NULL AND NEW.refund_requested_at IS NULL
+        BEGIN
+            UPDATE support_tickets SET refund_invited_at=NULL,refund_invited_by=NULL
+            WHERE ticket_id=NEW.ticket_id;
+        END
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS support_profiles (
+            user_id INTEGER PRIMARY KEY,
+            region TEXT NOT NULL, operator TEXT NOT NULL, program TEXT NOT NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS support_catalog (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK(kind IN ('region','operator','program')),
+            name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            UNIQUE(kind,name)
+        )
+    """)
+    from shop_bot.data_manager.db.support_catalog import seed_catalog
+    from shop_bot.data_manager.db.support_queue_index import ensure_queue_index
+
+    seed_catalog(cursor)
+    ensure_queue_index(cursor)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_user_status ON support_tickets(user_id,status)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id,message_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_category ON support_tickets(category,status)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_transactions ON transactions(user_id,created_date)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_pending ON pending_transactions(user_id,created_at)")
+
+    # A unique index would break upgrades on legacy installations with duplicates.
+    # Existing discussions remain accessible, but neither create nor reopen can add one.
+    for event, action in (("insert", "INSERT"), ("reopen", "UPDATE OF status,user_id")):
+        cursor.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS support_one_open_{event}
+            BEFORE {action} ON support_tickets
+            WHEN NEW.status = 'open' AND EXISTS (
+                SELECT 1 FROM support_tickets t WHERE t.user_id = NEW.user_id
+                AND t.status = 'open' AND t.ticket_id != NEW.ticket_id
+            )
+            BEGIN SELECT RAISE(ABORT, 'support ticket already open'); END
+        """)
 
 
 def _ensure_key_usage_monitor_columns(cursor: sqlite3.Cursor) -> None:
@@ -1326,6 +1390,8 @@ def run_migration():
             ''')
             _ensure_hosts_columns(cursor)
             _ensure_plans_columns(cursor)
+            _ensure_pending_tables(cursor)
+            _ensure_processed_payments_table(cursor)
             _ensure_support_tickets_columns(cursor)
             _ensure_vpn_keys_schema(cursor)
             _migrate_gift_tags(cursor)  # Обновить старые теги подарков на новый стандарт
@@ -1366,23 +1432,12 @@ def run_migration():
             except Exception:
                 pass
 
-            try:
-                cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS pending_transactions (
-                        payment_id TEXT PRIMARY KEY,
-                        user_id INTEGER NOT NULL,
-                        amount_rub REAL,
-                        metadata TEXT,
-                        status TEXT DEFAULT 'pending',
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    )
-                ''')
-            except Exception:
-                pass
             # Auto-renewal column
             _ensure_table_column(cursor, "vpn_keys", "auto_renew", "INTEGER DEFAULT 0")
             _ensure_table_column(cursor, "vpn_keys", "is_personal", "INTEGER DEFAULT 0")
+            from shop_bot import support_periods, support_refunds
+            support_periods.ensure_schema(cursor)
+            support_refunds.ensure_schema(cursor)
             cursor.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_vpn_keys_personal "
                 "ON vpn_keys(user_id) WHERE is_personal = 1"

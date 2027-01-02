@@ -35,6 +35,7 @@ from shop_bot.data_manager.remnawave_repository import (
     is_admin,
 )
 from shop_bot.config import get_purchase_success_text
+from shop_bot import support_periods
 from shop_bot.contest_payments import award_after_payment
 from shop_bot.data_manager import remnawave_repository as rw_repo
 from shop_bot.data_manager import database, device_quota, key_write_guard, referral_tiers
@@ -310,7 +311,9 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         out = {}
         if not isinstance(meta, dict):
             return out
-        for k in ("platega_transaction_id", "cryptobot_invoice_id", "heleket_uuid", "yookassa_payment_id", "rollypay_payment_id"):
+        for k in ("platega_transaction_id", "cryptobot_invoice_id", "heleket_uuid", "yookassa_payment_id",
+                  "rollypay_payment_id", "telegram_payment_charge_id", "stars_bot_id", "stars_amount",
+                  "stars_currency", "stars_paid_at", "ton_tx_hash", "yoomoney_operation_id"):
             v = meta.get(k)
             if v:
                 out[k] = v
@@ -338,6 +341,11 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
         duration_days_meta = _to_int(metadata.get('duration_days'), 0)
         customer_email = metadata.get('customer_email')
         payment_method = metadata.get('payment_method')
+        # Для TON сумму и валюту уже записал вебхук; None сохраняет их в log_transaction.
+        stars = (payment_method == "Telegram Stars" and metadata.get("stars_currency") == "XTR"
+                 and metadata.get("telegram_payment_charge_id"))
+        amount_currency = metadata.get("stars_amount") if stars else None
+        currency_name = "XTR" if stars else None
 
         payment_id = (metadata.get("payment_id") or metadata.get("transaction_id") or "").strip()
         if not payment_id:
@@ -557,8 +565,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                     user_id=user_id,
                     status='paid',
                     amount_rub=float(price),
-                    amount_currency=None,
-                    currency_name=None,
+                    amount_currency=amount_currency,
+                    currency_name=currency_name,
                     payment_method=payment_method or 'Unknown',
                     metadata=json.dumps({"action": "traffic_gb_topup", "key_id": key_id_tg, "size_gb": size_gb, **_provider_ids_for_log(metadata)})
                 )
@@ -696,8 +704,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                     user_id=user_id,
                     status='paid',
                     amount_rub=float(price),
-                    amount_currency=None,
-                    currency_name=None,
+                    amount_currency=amount_currency,
+                    currency_name=currency_name,
                     payment_method=payment_method or 'Unknown',
                     metadata=json.dumps({"action": "lte_gb_topup", "key_id": key_id_lte, "size_gb": size_gb, **_provider_ids_for_log(metadata)})
                 )
@@ -771,8 +779,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                     user_id=user_id,
                     status='paid',
                     amount_rub=float(price),
-                    amount_currency=None,
-                    currency_name=None,
+                    amount_currency=amount_currency,
+                    currency_name=currency_name,
                     payment_method=payment_method or 'Unknown',
                     metadata=json.dumps({"action": "main_traffic_reset", "key_id": key_id_mr, **_provider_ids_for_log(metadata)})
                 )
@@ -839,8 +847,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 user_id=user_id,
                 status='paid',
                 amount_rub=float(price),
-                amount_currency=None,
-                currency_name=None,
+                amount_currency=amount_currency,
+                currency_name=currency_name,
                 payment_method=payment_method or 'Unknown',
                 metadata=json.dumps({"action": "top_up", **_provider_ids_for_log(metadata)})
             )
@@ -1307,6 +1315,15 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
                 logger.warning(f"Не удалось обновить дату сброса трафика при продлении ключа {key_id}", exc_info=True)
             key_issued = True
 
+        if key_issued and action in ("new", "extend") and math.isfinite(price) and price > 0:
+            try:
+                await asyncio.to_thread(
+                    support_periods.record, payment_id, user_id, key_id, payment_method, days_to_add,
+                    result.get("expiry_timestamp_ms"), metadata.get("stars_paid_at") if stars else None,
+                )
+            except Exception:
+                logger.exception("Не удалось сохранить выданный период для %s", payment_id)
+
         contest_recovery = {}
         if key_issued and action in ("new", "extend", "gift"):
             try:
@@ -1353,6 +1370,7 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             "action": action,
             "key_id": key_id,
             "duration_days": days_to_add,
+            **({"delivered_until_ms": result.get("expiry_timestamp_ms")} if action in ("new", "extend") else {}),
             "plan_id": metadata.get('plan_id'),
             "plan_name": get_plan_by_id(metadata.get('plan_id')).get('plan_name', 'Unknown') if get_plan_by_id(metadata.get('plan_id')) else 'Unknown',
             "host_name": metadata.get('host_name'),
@@ -1372,8 +1390,8 @@ async def process_successful_payment(bot: Bot, metadata: dict) -> bool:
             user_id=user_id,
             status=log_status,
             amount_rub=log_amount_rub,
-            amount_currency=None,
-            currency_name=None,
+            amount_currency=amount_currency,
+            currency_name=currency_name,
             payment_method=log_method,
             metadata=log_metadata
         )

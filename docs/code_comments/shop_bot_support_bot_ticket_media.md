@@ -14,7 +14,7 @@
 На тикет: не больше 10 файлов и 30 МБ суммарно. При удалении тикета
 каталог ``ticket_files/<ticket_id>/`` снимается вместе со строками БД.
 
-Тип файла определяется по magic bytes (jpeg/png/webp/pdf), не по имени
+Тип файла определяется по magic bytes (jpeg/png/pdf), не по имени
 и не по MIME Telegram. GIF не принимаем. Панель отдаёт MIME и nosniff.
 
 Вложения закрытого тикета хранятся ``TICKET_MEDIA_CLOSED_TTL_DAYS`` суток
@@ -22,24 +22,25 @@
 не трогаем.
 ```
 
-Константы: `TICKET_MEDIA_MAX_BYTES` 10 МиБ, `MAX_FILES` 10, `MAX_TOTAL_BYTES` 30 МиБ, `EXTS` jpg/jpeg/png/webp/pdf, `CLOSED_TTL_DAYS` 7, `PURGE_INTERVAL_SECONDS` 3600. `_last_purge_monotonic` — троттлинг.
+Константы: `TICKET_MEDIA_MAX_BYTES` 10 МиБ, `MAX_FILES` 10, `MAX_TOTAL_BYTES` 30 МиБ, `EXTS` jpg/jpeg/png/pdf, `CLOSED_TTL_DAYS` 7, `PURGE_INTERVAL_SECONDS` 3600. `_last_purge_monotonic` — троттлинг.
 
 ## `detect_image_kind_bytes` (41–53)
 
 **Docstring в коде:** есть
 
 ```
-Расширение и MIME по сигнатуре. None — не jpeg/png/webp/pdf.
+Разрешённые при загрузке расширение и MIME по сигнатуре.
 ```
 
-Пустой head → None. jpeg `\xff\xd8\xff`, png 8 байт, webp RIFF+WEBP, pdf `%PDF-`.
+Пустой head → None. jpeg `\xff\xd8\xff`, png 8 байт, pdf `%PDF-`.
 
 ## `detect_image_kind` (56–62)
 
 **Docstring в коде:** нет
 
 ```
-"""Прочитать 16 байт с path и отдать detect_image_kind_bytes; OSError → None."""
+"""Прочитать 16 байт с path и отдать detect_image_kind_bytes; OSError → None.
+Старые .webp с сигнатурой RIFF+WEBP доступны только для чтения."""
 ```
 
 ## `media_kind_from_stored` (65–76)
@@ -253,7 +254,7 @@ jail None → False. Нет dir → True. `rmtree(ignore_errors=True)`; True е�
 Размер + magic. Возвращает ``stem.ext`` или None; ``*.part`` удаляется при отказе.
 ```
 
-Нет файла / size 0 или > 10 МиБ / не jpeg/png/webp/pdf → unlink part, None. Иначе `os.replace` в `stem.ext`.
+Нет файла / size 0 или > 10 МиБ / не jpeg/png/pdf → unlink part, None. Иначе `os.replace` в `stem.ext`.
 
 ## `remove_empty_ticket_folder` (487–493)
 
@@ -281,7 +282,7 @@ jail None → False. Нет dir → True. `rmtree(ignore_errors=True)`; True е�
 Документ можно скачать: картинка или PDF. Тип всё равно подтвердит magic.
 ```
 
-`image/*`, `application/pdf` / `x-pdf`, или имя на `.jpg/.jpeg/.png/.webp/.pdf`.
+`image/jpeg`, `image/png`, `application/pdf` / `x-pdf`, или имя на `.jpg/.jpeg/.png/.pdf`.
 
 ## `save_ticket_media_bytes` (516–563)
 

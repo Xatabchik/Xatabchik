@@ -1,101 +1,67 @@
-{% for t in tickets %}
-<div class="card support-ticket-card mb-3">
-  <div class="card-body">
-    <!-- Верхняя часть: ID и информация -->
-    <div class="support-ticket-header">
-      <!-- ID слева -->
-      <div class="support-ticket-id">
-        #{{ t.ticket_id }}
-      </div>
-      
-      <!-- Информация -->
-      <div class="support-ticket-info">
-        <h4 class="support-ticket-subject">
-          {{ t.subject or 'Без темы' }}
-        </h4>
-        <div class="support-ticket-meta">
-          <span class="meta-item">
-            <i class="ti ti-user me-1"></i>
-            {{ t.user_id }}
-          </span>
-          <span class="meta-divider">•</span>
-          <span class="meta-item">
-            <i class="ti ti-clock me-1"></i>
-            {{ t.updated_at }}
-          </span>
-        </div>
-      </div>
-    </div>
-    
-    <!-- Нижняя часть: кнопки и статус -->
-    <div class="support-ticket-footer">
-      <!-- Статус -->
-      {% if t.status == 'open' %}
-        <span class="badge badge-success-soft">
-          <span class="status-dot status-dot-animated bg-green"></span>
-          Открыт
-        </span>
-      {% else %}
-        <span class="badge badge-secondary-soft">
-          <span class="status-dot bg-secondary"></span>
-          Закрыт
-        </span>
-      {% endif %}
-      
-      <!-- Кнопка Посмотреть -->
-      <a class="btn btn-primary btn-sm support-btn-view" 
-         href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id) }}" 
-         title="Просмотреть обращение"
-         data-bs-toggle="tooltip">
-        <i class="ti ti-eye"></i>
-        <span class="btn-text">Посмотреть</span>
-      </a>
-      
-      <!-- Кнопка Закрыть/Открыть -->
-      <form method="post"
-            action="{{ url_for('support_ticket_page', ticket_id=t.ticket_id) }}"
-            style="display:inline-block">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-        {% if t.status == 'open' %}
-        <button type="submit" 
-                name="action"
-                value="close"
-                class="btn btn-secondary btn-sm support-btn-toggle" 
-                title="Закрыть обращение"
-                data-bs-toggle="tooltip">
-          <i class="ti ti-lock"></i>
-          <span class="btn-text">Закрыть</span>
-        </button>
-        {% else %}
-        <button type="submit" 
-                name="action"
-                value="open"
-                class="btn btn-success btn-sm support-btn-toggle" 
-                title="Открыть обращение"
-                data-bs-toggle="tooltip">
-          <i class="ti ti-lock-open"></i>
-          <span class="btn-text">Открыть</span>
-        </button>
-        {% endif %}
-      </form>
-      
-      <!-- Кнопка Удалить -->
-      <form method="post"
-            action="{{ url_for('delete_support_ticket_route', ticket_id=t.ticket_id) }}"
-            style="display:inline-block"
-            data-confirm="Удалить обращение #{{ t.ticket_id }}? Это действие необратимо."
-            data-ajax="delete"
-            data-refresh-target="support-tbody">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-        <button type="submit" 
-                class="btn btn-outline-danger btn-sm support-btn-delete" 
-                title="Удалить обращение"
-                data-bs-toggle="tooltip">
-          <i class="ti ti-trash"></i>
-          <span class="btn-text">Удалить</span>
-        </button>
-      </form>
-    </div>
-  </div>
+<div class="sp-results sp-line">
+  {% if tickets %}
+    <label class="sp-select"><input id="sp-page-all" type="checkbox"> Все на странице</label>
+  {% endif %}
+  <span>Найдено: {{ total }}{% if total %} · Показано {{ (current_page - 1) * per_page + 1 }}–{{ (current_page - 1) * per_page + tickets|length }}{% endif %}</span>
 </div>
+{% for t in tickets %}
+<div class="sp-row">
+  <label class="sp-select">
+    <input type="checkbox" name="ticket_id" value="{{ t.ticket_id }}" form="sp-bulk"
+           data-status="{{ t.status }}" aria-label="Выбрать тикет №{{ t.ticket_id }}">
+  </label>
+  <a class="sp-ticket" id="ticket-{{ t.ticket_id }}" href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id, **queue_args) }}">
+    <div class="sp-line">
+      <span class="sp-number">#{{ t.ticket_id }}</span>
+      {% if (t.subject or '').startswith('⭐') %}<span title="Важно">⭐</span>{% endif %}
+      <strong>{{ categories.get(t.category, 'Без категории') }}</strong>
+      {% if t.has_media %}<i class="ti ti-paperclip" title="Есть вложения" aria-label="Есть вложения"></i>{% endif %}
+      <span class="sp-state {% if t.waiting_since and t.status == 'open' %}sp-waiting{% endif %}"
+            title="{{ (t.waiting_since or t.updated_at)|support_msk }}">{{ t|support_wait }}</span>
+    </div>
+    <div class="sp-line sp-meta">
+      <span>{% if t.username %}@{{ t.username }} · {% endif %}{{ t.user_id }}</span>
+      {% if t.category == 'connection' %}
+        <span><i class="ti ti-map-pin"></i> {{ t.region or '—' }} · {{ t.operator or '—' }}</span>
+      {% endif %}
+      {% if t.category == 'refund' or t.refund_requested_at %}
+        <span>Деньги: {{ t.refund_status or 'На проверке' }}</span>
+      {% endif %}
+      <span class="ms-auto">{{ t.updated_at|support_msk }}</span>
+    </div>
+    {% if not t.category or t.category == 'legacy' %}<div class="sp-preview">{{ t.subject or 'Без темы' }}</div>{% endif %}
+    <div class="sp-preview text-secondary">{{ t.last_message or ('Вложение' if t.has_media else 'Нет сообщений') }}</div>
+  </a>
+</div>
+{% else %}
+  <div class="text-center py-5">
+    <i class="ti ti-inbox-off fs-1"></i>
+    {% if filters %}
+      <p class="mt-2">По этим условиям ничего не найдено</p>
+      <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page') }}">Сбросить фильтры</a>
+    {% else %}
+      <p class="mt-2">Обращений пока нет</p>
+    {% endif %}
+  </div>
 {% endfor %}
+{% if total %}
+  <nav aria-label="Страницы очереди" class="sp-pages">
+    <span class="sp-meta">Страница {{ current_page }} из {{ total_pages }}</span>
+    <div class="sp-page-links">
+      {% if current_page > 1 %}
+        <a class="btn btn-outline-secondary" rel="prev" aria-label="Назад" href="{{ url_for('support_list_page', page=current_page-1, **filters) }}">‹</a>
+      {% endif %}
+      {% for number in page_numbers %}
+        {% if not loop.first and number > loop.previtem + 1 %}<span aria-hidden="true">…</span>{% endif %}
+        {% if number == current_page %}
+          <span class="btn btn-primary" aria-current="page">{{ number }}</span>
+        {% else %}
+          <a class="btn btn-outline-secondary{% if not loop.first and not loop.last %} sp-neighbour{% endif %}" href="{{ url_for('support_list_page', page=number, **filters) }}">{{ number }}</a>
+        {% endif %}
+      {% endfor %}
+      {% if current_page < total_pages %}
+        <a class="btn btn-outline-secondary" rel="next" aria-label="Вперёд" href="{{ url_for('support_list_page', page=current_page+1, **filters) }}">›</a>
+      {% endif %}
+    </div>
+  </nav>
+{% endif %}

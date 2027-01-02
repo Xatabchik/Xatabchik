@@ -58,6 +58,7 @@
                 <div class="text-secondary small mb-1">Почта</div>
                 <div class="fw-semibold" id="ud-email">—</div>
               </div>
+              {% include 'partials/support_user_profile.html' %}
             </div>
 
             <hr />
@@ -178,11 +179,11 @@
                 <thead>
                   <tr>
                     <th class="w-1"><i class="ti ti-hash"></i></th>
+                    <th class="sortable" data-utx-sort="amount"><i class="ti ti-cash me-1"></i> Сумма <i class="ti ti-arrows-sort sort-icon"></i></th>
                     <th class="sortable" data-utx-sort="date"><i class="ti ti-calendar me-1"></i> Дата <i class="ti ti-arrows-sort sort-icon"></i></th>
                     <th><i class="ti ti-bolt me-1"></i> Действие</th>
                     <th><i class="ti ti-receipt-2 me-1"></i> ID платежа</th>
                     <th><i class="ti ti-building-bank me-1"></i> ID провайдера</th>
-                    <th class="sortable" data-utx-sort="amount"><i class="ti ti-cash me-1"></i> Сумма <i class="ti ti-arrows-sort sort-icon"></i></th>
                     <th class="sortable" data-utx-sort="payment_method"><i class="ti ti-credit-card me-1"></i> Метод <i class="ti ti-arrows-sort sort-icon"></i></th>
                     <th class="sortable" data-utx-sort="status"><i class="ti ti-status-change me-1"></i> Статус <i class="ti ti-arrows-sort sort-icon"></i></th>
                     <th>Тариф</th>

@@ -94,6 +94,7 @@
     <script src="{{ store_js_href }}" defer></script>
     <script src="{{ transactions_js_href }}" defer></script>
     <script src="{{ keys_page_js_href }}" defer></script>
+    <script src="{{ support_js_href }}" defer></script>
     <script src="{{ app_js_href }}" defer></script>
     <style>
         html,
@@ -872,60 +873,40 @@
             <p class="text-xs text-gray-400 font-medium">Загрузка информации...</p>
         </div>
 
-        <!-- Состояние: Нет активного тикета -->
-        <div id="support-create-view"
-            class="flex-grow flex flex-col items-center justify-center gap-6 px-4 relative z-10 text-center hidden">
-            <div class="relative shrink-0">
-                <div class="absolute inset-0 bg-primary/20 blur-3xl rounded-full"></div>
-                <div
-                    class="w-20 h-20 bg-gradient-to-br from-primary to-emerald-600 rounded-[1.5rem] flex items-center justify-center shadow-2xl relative z-10 rotate-3 border border-white/20">
-                    <span class="material-symbols-rounded text-white text-4xl">support_agent</span>
+        <div id="support-create-view" class="support-panel hidden">
+            <button type="button" id="support-continue" class="support-action primary hidden"></button>
+            <section id="support-categories">
+                <h2>Чем помочь?</h2>
+                <div class="support-choices">
+                    <button type="button" data-support-category="missing"><span class="material-symbols-rounded">key</span>Не выдан ключ</button>
+                    <button type="button" data-support-category="renewal"><span class="material-symbols-rounded">update</span>Ключ не продлён</button>
+                    <button type="button" data-support-category="balance"><span class="material-symbols-rounded">account_balance_wallet</span>Баланс не пополнен</button>
+                    <button type="button" data-support-category="connection"><span class="material-symbols-rounded">public</span>Проблема с подключением</button>
+                    <button type="button" data-support-category="idea"><span class="material-symbols-rounded">lightbulb</span>Предложить идею</button>
                 </div>
-            </div>
-
-            <div class="flex flex-col gap-2 shrink-0">
-                <h2 class="text-xl font-black text-white tracking-tight">Нужна помощь?</h2>
-                <p class="text-[11px] text-gray-400 leading-relaxed max-w-[260px] mx-auto">
-                    Опишите кратко вашу проблему в форме ниже, чтобы мы могли быстрее вам помочь.
-                </p>
-            </div>
-
-            <div
-                class="w-full glass-card border border-white/10 rounded-[1.5rem] p-5 flex flex-col gap-3 shadow-2xl shrink-0">
-                <input type="text" id="support-subject-input" placeholder="Например: Не работает VPN" maxlength="64"
-                    class="w-full bg-black/40 text-white rounded-xl border border-white/10 px-4 py-3 text-sm focus:outline-none focus:border-primary/50 transition-colors placeholder:text-gray-600">
-
-                <button type="button" id="support-create-btn"
-                    class="w-full bg-white dark:bg-gray-200 text-gray-900 dark:text-black py-3.5 px-4 rounded-xl font-bold text-[13px] shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-2 mt-1">
-                    <span class="material-symbols-rounded text-sm">chat</span>
-                    <span>Начать чат</span>
-                </button>
-
-                <div class="flex items-center gap-2 mt-1 w-full opacity-60">
-                    <div class="h-px bg-white/20 flex-1"></div>
-                    <span class="text-[9px] text-gray-400 font-bold uppercase tracking-widest">Или</span>
-                    <div class="h-px bg-white/20 flex-1"></div>
-                </div>
-
-                <a href="https://t.me/{{ support_bot_username }}" target="_blank"
-                    class="w-full bg-white/5 border border-white/10 text-white py-3 px-4 rounded-xl font-medium text-[13px] hover:bg-white/10 active:scale-[0.98] transition-all flex items-center justify-center gap-2 mt-1">
-                    <span class="material-symbols-rounded text-sm">open_in_new</span>
-                    <span>Написать в Telegram</span>
-                </a>
-            </div>
-
+            </section>
             <div id="support-tickets-list" class="w-full flex flex-col gap-2 mt-2 hidden text-left"></div>
+        </div>
 
-            <div
-                class="flex items-center gap-2 text-[9px] text-gray-500 uppercase font-bold tracking-widest opacity-60 shrink-0">
-                <span class="material-symbols-rounded text-xs text-primary">schedule</span>
-                <span>Среднее время ответа: 50 минут</span>
+        <div id="support-draft-view" class="support-panel hidden">
+            <div class="support-actions">
+                <button type="button" id="support-back" class="support-action">Назад</button>
+                <button type="button" id="support-cancel" class="support-action">Отменить</button>
             </div>
+            <h2 id="support-draft-title"></h2>
+            <div id="support-fields"></div>
+            <p id="support-error" role="alert"></p>
+            <button type="button" id="support-create-btn" class="support-action primary hidden">Отправить обращение</button>
         </div>
 
         <!-- Состояние: Чат (Есть активный тикет) -->
         <div id="support-chat-view"
             class="flex-grow flex flex-col relative z-10 hidden overflow-hidden h-[calc(100vh-160px)]">
+            <div class="support-actions">
+                <button type="button" id="support-history" class="support-action">Все обращения</button>
+                <button type="button" id="support-refund" class="support-action primary hidden">Оформить возврат</button>
+            </div>
+            <p id="support-confirmation" role="status"></p>
             <!-- Список сообщений -->
             <div id="support-messages-container"
                 class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 custom-scrollbar">
@@ -936,10 +917,10 @@
             <div id="support-input-area"
                 class="shrink-0 p-3 bg-[#121212] border-t border-white/5 relative z-20 pb-safe">
                 <div class="flex items-end gap-2 max-w-full relative">
-                    <input type="file" id="support-file-input" class="hidden" accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf">
+                    <input type="file" id="support-file-input" class="hidden" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf">
                     <button type="button" id="support-attach-btn"
                         class="w-[42px] h-[42px] shrink-0 bg-white/5 text-gray-300 rounded-full flex items-center justify-center border border-white/10 hover:bg-white/10 active:scale-95 transition-all"
-                        title="Файл (jpeg, png, webp, PDF)">
+                        title="Файл (JPEG, PNG или PDF)">
                         <span class="material-symbols-rounded text-xl">attach_file</span>
                     </button>
                     <textarea id="support-message-input" rows="1" placeholder="Сообщение..." maxlength="2000"

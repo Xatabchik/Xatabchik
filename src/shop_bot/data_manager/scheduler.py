@@ -1903,12 +1903,25 @@ async def check_referral_tiers(bot: Bot | None):
             logger.warning("Не удалось доставить событие уровня %s", event["id"], exc_info=True)
 
 
+async def _check_support_refunds():
+    """Only reconcile existing operations; never retry a transfer."""
+    from shop_bot.support_refunds import reconcile_pending
+
+    try:
+        await asyncio.to_thread(reconcile_pending)
+    except Exception:
+        logger.exception("Не удалось сверить журнал возвратов")
+
+
 async def periodic_subscription_check(bot_controller: BotController):
     logger.info("Scheduler: Планировщик фоновых задач запущен.")
     await asyncio.sleep(10)
 
+    refund_check = None
     while True:
         try:
+            if refund_check is None or refund_check.done():
+                refund_check = asyncio.create_task(_check_support_refunds())
             await _maybe_sync_keys_with_panels()
             _early_bot = bot_controller.get_bot_instance() if bot_controller.get_status().get("is_running") else None
             # Докупки истекают по своей оплаченной дате, независимо от продления

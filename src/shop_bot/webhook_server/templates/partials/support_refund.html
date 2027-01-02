@@ -1,0 +1,246 @@
+{% macro refund_form(action, css='') -%}
+  <form method="post" class="{{ css }}"
+        action="{{ url_for('support_refund_action', ticket_id=ticket.ticket_id, action=action, **(queue_args or {})) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="revision" value="{{ refund.revision }}">
+    {{ caller() }}
+  </form>
+{%- endmacro %}
+{% macro refund_field(label, value) %}
+  <div><dt>{{ label }}</dt><dd>{{ value or '—' }}</dd></div>
+{% endmacro %}
+{% macro check(name, label) %}
+  <label class="form-check mb-1">
+    <input type="checkbox" class="form-check-input" name="{{ name }}" value="yes">
+    <span class="form-check-label">{{ label }}</span>
+  </label>
+{% endmacro %}
+<section id="refund" class="sp-card">
+  <h2 class="sp-line">Возврат средств
+    {% if refund.status %}<span class="sp-state">{{ refund.status }}</span>{% endif %}
+  </h2>
+  {% if not refund or refund.error %}
+    <div class="text-warning">{{ refund.error|default('Проверка возврата недоступна') }}</div>
+  {% else %}
+    {% set r = refund %}
+    {% set p = r.period %}
+    {% set can_approve = r.allowed and not r.blocked and r.paid and r.document and r.available %}
+    {% include 'partials/refund_prepare.html' %}
+    <details class="mt-3">
+    <summary>Суммы, оплаченный период и сроки возврата</summary>
+    <dl class="sp-fields">
+      {{ refund_field('Решение', r.choices_labels.get(r.decision.choice, 'Не принято')) }}
+      {{ refund_field('Первый запрос', r.submitted|refund_msk) }}
+      {{ refund_field('Проверка по п. 4.3', r.window.label) }}
+      {{ refund_field('Срок включительно', r.window.deadline) }}
+      {% if r.stars_bot_id is defined %}
+        {{ refund_field('ID бота Telegram Stars', r.stars_bot_id or 'Не установлен') }}
+      {% endif %}
+      {% if r.paid %}
+        {{ refund_field('Начало доступа', p.starts_at|refund_msk) }}
+        {{ refund_field('Конец периода', p.ends_at|refund_msk) }}
+        {{ refund_field('Тариф при оплате', r.plan) }}
+        {% if r.provider != 'telegram stars' %}
+          {{ refund_field('Магазин', r.merchant or 'Не установлен') }}
+        {% endif %}
+        {{ refund_field('Поступление / списание', p.paid_at|refund_msk) }}
+        {{ refund_field('Подтверждение', r.proof_reference or ('Документ приложен' if r.attachments else ('Запись списания' if r.document else 'Нужно запросить'))) }}
+        {% if r.automatic %}
+          {{ refund_field('Согласие', p.consent_at|refund_msk) }}
+          {{ refund_field('Отключение', p.disabled_at|refund_msk) }}
+          {{ refund_field('Автопродление', r.renewal_status) }}
+        {% endif %}
+      {% endif %}
+    </dl>
+    {% if r.paid %}
+      <dl class="sp-fields mt-3 border-top pt-3">
+        {% for label, amount in [('Оплачено', r.total), ('Уже возвращено', r.returned), ('В обработке', r.reserved), ('Доступно', r.available)] %}
+          {{ refund_field(label, amount|refund_money(r.currency)) }}
+        {% endfor %}
+      </dl>
+    {% endif %}
+    </details>
+    {% if not r.payment_id %}
+      <details class="mt-3">
+        <summary>Сверить документ с оплатой пользователя</summary>
+        {% if r.choices %}
+          {% call refund_form('bind', 'mt-2') %}
+            {% for item in r.choices %}
+              <label class="form-check">
+                <input type="radio" class="form-check-input" name="payment_id" value="{{ item.payment_id }}" required>
+                <span class="form-check-label">{{ item.method }} · {{ item.amount }} · {{ item.status }} · {{ item.date }}
+                  <br>{{ item.action }} · {{ item.payment_id }}</span>
+              </label>
+            {% endfor %}
+            <button class="btn btn-outline-primary">Привязать выбранную оплату</button>
+          {% endcall %}
+        {% else %}<p>Операций не найдено.</p>{% endif %}
+        <div class="sp-line mt-2">
+          {% for link, offset in [('Новее', r.offset-2), ('Ранее', r.offset+2)] %}
+            {% if offset >= 0 and (offset < r.offset or r.more) %}
+              <a href="{{ url_for('support_ticket_page', ticket_id=ticket.ticket_id, refund_offset=offset, _anchor='refund', **(queue_args or {})) }}">{{ link }}</a>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+    {% if r.ready %}
+      <div class="mt-3 border-top pt-3">
+        <strong>Одобрено: {{ r.decision.amount|refund_money(r.currency) }} · {{ r.grounds[r.decision.ground] }}</strong>
+        <p class="mt-1">{{ r.decision.reason }}</p>
+        {% if r.confirmation and r.confirmation.quote.decision_id == r.revision %}
+          {% set q = r.confirmation.quote %}
+          {% set manual = q.mode == 'manual' %}
+          <h3>{{ 'Подтвердите выполненную операцию' if manual else 'Проверьте перед отправкой' }}</h3>
+          <dl class="sp-fields mb-3">
+            {{ refund_field('Сумма возврата', q.amount|refund_money(q.currency)) }}
+            {{ refund_field('Плательщик', q.user_id) }}
+            {{ refund_field('Способ', r.method) }}
+            {{ refund_field('ID платежа', q.provider_id or 'Сверить вручную') }}
+            {{ refund_field('Комиссия', q.fee or 'Сверить вручную') }}
+            {{ refund_field('Направление', 'По документу об исполнении' if manual else 'На исходное средство оплаты') }}
+          </dl>
+          {% call refund_form('execute', 'sp-stack') %}
+            <input type="hidden" name="nonce" value="{{ r.confirmation.nonce }}">
+            {% if manual %}
+              {% if not q.provider_id and q.provider not in ('balance','referralbalance') %}
+                <label>ID исходного платежа по выписке провайдера
+                  <input class="form-control" name="original" maxlength="255" required>
+                </label>
+                {{ check('confirm_original', 'Сверил в выписке ID исходного платежа, владельца и магазин. Внутренний номер счёта не использовал') }}
+              {% endif %}
+              <label>ID подтверждённого возврата
+                <input class="form-control" name="reference" maxlength="255" required>
+              </label>
+              <label>Документ или проверяемое подтверждение (без платёжных реквизитов)
+                <textarea class="form-control" name="evidence" rows="2" minlength="8" maxlength="1000" required></textarea>
+              </label>
+            {% endif %}
+            <div class="sp-fields">
+              <label>Пароль панели
+                <input class="form-control" type="password" name="password" required autocomplete="current-password">
+              </label>
+              {% if r.totp %}
+                <label>Код двухфакторной проверки
+                  <input class="form-control" name="totp" required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}">
+                </label>
+              {% endif %}
+            </div>
+            <label class="form-check">
+              <input class="form-check-input" type="checkbox" required name="confirm" value="yes">
+              <span class="form-check-label">Я проверил плательщика, магазин, сумму, комиссию и отсутствие дублирующих компенсаций.</span>
+            </label>
+            <button class="btn btn-danger">{{ 'Записать возврат' if manual else ('Тестовый возврат' if r.sandbox else 'Вернуть') }} {{ q.amount|refund_money(q.currency) }} · {{ r.method }}</button>
+          {% endcall %}
+          {% call refund_form('cancel', 'mt-2') %}
+            <button class="btn btn-outline-secondary">Отменить подтверждение</button>
+          {% endcall %}
+        {% elif r.allowed %}
+          {% call refund_form('preview', 'sp-line') %}
+            {% if r.sandbox %}
+              <button name="mode" value="yookassa_test" class="btn btn-primary">Проверить тестовый возврат в ЮKassa</button>
+            {% elif not r.api_block and r.enabled %}
+              <button name="mode" value="api" class="btn btn-primary">Проверить условия у провайдера</button>
+            {% endif %}
+            {% if not r.sandbox %}
+              <button name="mode" value="manual" class="btn btn-outline-secondary">Зафиксировать выполненный возврат</button>
+            {% endif %}
+          {% endcall %}
+        {% endif %}
+      </div>
+    {% endif %}
+    <details class="mt-3">
+      <summary>Правила {{ r.version }} · 24 часа только для исключений</summary>
+      <div class="text-secondary mt-2">
+        <p>4.1–4.2. Учитывайте поступление по исходному тарифу. Если сервис виноват в непредоставлении доступа и не может обеспечить его в разумный срок — весь остаток независимо от даты заявки.</p>
+        <p>4.3. После активации возврат по общему правилу не предусмотрен. Срок для исключения — 24 часа с начала доступа именно по этой покупке или добавленному периоду. Это не гарантия. Права по закону сохраняются.</p>
+        <p>4.4–4.7. Проверьте документ о платеже сервису. За переводом посреднику направьте к получателю. Не раскрывайте данные другого плательщика. Наличие теста и трафик сами по себе ничего не решают.</p>
+        <p>4.8–4.10. Для автопродления нет окна исключения. Списание до отключения обычно не возвращается, кроме п. 4.2 и требований закона. Спорное согласие или время — на проверку. Подача запроса не отключает продление.</p>
+      </div>
+    </details>
+    {% if not r.reserved and not r.confirmation and (not r.paid or r.available) %}
+      <details class="mt-3">
+        <summary>Другие действия: запросить сведения, передать на проверку, отказать или изменить решение</summary>
+        {% call refund_form('decision', 'sp-stack mt-3') %}
+          <div class="sp-fields">
+            <label>Решение
+              <select class="form-select" name="choice" required>
+                <option value="">Выберите</option>
+                {% for code, label in r.choices_labels.items() %}
+                  {% if code == 'approve' and not can_approve %}
+                    <option disabled>Одобрить · недоступно</option>
+                  {% else %}
+                    <option value="{{ code }}">{{ label }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </label>
+            <label>Основание
+              <select class="form-select" name="ground" required>
+                <option value="">Выберите</option>
+                {% for code, label in r.grounds.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}
+              </select>
+            </label>
+            <label>Доступ в оплаченный период
+              <select class="form-select" name="access">
+                <option value="unknown">Неизвестно</option><option value="provided">Предоставлен</option>
+                <option value="absent">Не предоставлен</option><option value="disputed">Есть спор</option>
+              </select>
+            </label>
+            {% if can_approve %}
+              <label>К возврату, {{ r.currency }} (при одобрении)
+                <input class="form-control" name="amount" inputmode="decimal" maxlength="37" placeholder="{{ (r.available|refund_money(r.currency)).split()[0] }}">
+              </label>
+            {% endif %}
+          </div>
+          <div>
+            {{ check('proof', 'Документ или запись о прямой оплате проверены') }}
+            {{ check('intermediary', 'Подтверждён только перевод посреднику') }}
+            {{ check('service_fault', 'Доступ не предоставлен по вине сервиса') }}
+            {{ check('impossible', 'Предоставить доступ в разумный срок невозможно') }}
+            {% if r.automatic %}{{ check('consent_disputed', 'Согласие на автопродление оспаривается') }}{% endif %}
+            {{ check('legal_checked', 'Условия п. 4.2 и основания по закону проверены') }}
+            {{ check('period_checked', 'Согласованы последствия для периода, чека и начислений. Ключ автоматически не отключается') }}
+          </div>
+          <label>Проверенные факты и мотивировка (внутренняя запись)
+            <textarea class="form-control" name="reason" required rows="2" maxlength="2000"></textarea>
+          </label>
+          <div class="sp-line">
+            <button type="submit" class="btn btn-primary">Зафиксировать решение</button>
+            <small class="text-secondary">Без отправки денег и изменения подписки</small>
+          </div>
+        {% endcall %}
+      </details>
+    {% endif %}
+    {% if r.decisions or r.operations %}
+      <details class="mt-3" {% if r.reserved %}open{% endif %}>
+        <summary>Журнал решений и операций</summary>
+        {% for op in r.operations %}
+          <div class="border-top mt-2 pt-2">
+            <strong>{{ r.states[op.state] }} · {{ op.amount|refund_money(op.currency) }} · {{ op.provider }}</strong>
+            <div class="sp-meta">{{ op.actor }} · {{ op.created_at|refund_msk }} · {{ 'Вручную' if op.mode == 'manual' else ('Тест ЮKassa' if op.mode == 'yookassa_test' else 'API') }}</div>
+            <div>Операция: {{ op.operation_id }} · ID возврата: {{ op.refund_id or 'Не установлен' }}</div>
+            {% if op.manual_original %}<div>ID исходной оплаты по выписке: {{ op.manual_original }}</div>{% endif %}
+            {% if op.evidence %}<div>{{ op.evidence }}</div>{% endif %}
+            {% if op.fee %}<div>{{ op.fee }}</div>{% endif %}
+            {% for event in op.events %}
+              <div class="sp-meta">{{ event.created_at|refund_msk }} · {{ event.actor }} · {{ r.states[event.state] }} · {{ event.message }}</div>
+            {% endfor %}
+            {% if op.state in ('pending', 'unknown') and op.ticket_id == ticket.ticket_id %}
+              {% call refund_form('reconcile', 'mt-2') %}
+                <button class="btn btn-outline-primary" name="operation_id" value="{{ op.operation_id }}">Сверить без повторной отправки</button>
+              {% endcall %}
+            {% endif %}
+          </div>
+        {% endfor %}
+        {% for d in r.decisions %}
+          <div class="border-top mt-2 pt-2">
+            <strong>{{ r.choices_labels[d.choice] }} · {{ r.grounds[d.ground] }}{% if d.amount %} · {{ d.amount|refund_money(d.currency) }}{% endif %}</strong>
+            <div class="sp-meta">{{ d.actor }} · {{ d.created_at|refund_msk }} · {{ d.version }}{% if d.sandbox %} · Тест ЮKassa{% endif %}</div>
+            <p class="mb-0">{{ d.reason }}</p>
+          </div>
+        {% endfor %}
+      </details>
+    {% endif %}
+  {% endif %}
+</section>

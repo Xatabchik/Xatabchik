@@ -296,6 +296,9 @@ _PROVIDER_TX_KEYS = (
     "heleket_uuid",
     "yookassa_payment_id",
     "rollypay_payment_id",
+    "telegram_payment_charge_id",
+    "yoomoney_operation_id",
+    "ton_tx_hash",
 )
 
 
@@ -382,6 +385,30 @@ def _mirror_pending_to_ledger(
     )
 
 
+def _invoice_snapshot(cursor, pid, metadata):
+    """Bind the original merchant locally, never copy keys or infer a shop on a retry."""
+    meta = _tx_meta_dict(metadata)
+    field = {
+        "yookassa": "yookassa_shop_id",
+        "platega": "platega_merchant_id",
+        "platega crypto": "platega_merchant_id",
+    }.get(str(meta.get("payment_method") or "").strip().lower())
+    if not field:
+        return meta
+    original = cursor.execute(
+        "SELECT metadata FROM pending_transactions WHERE payment_id=?", (pid,)
+    ).fetchone()
+    previous = _tx_meta_dict(original[0]) if original else {}
+    merchant = previous.get(field) if original else get_setting(field)
+    meta.pop(field, None)
+    if merchant:
+        meta[field] = str(merchant).strip()
+    if field == "yookassa_shop_id":
+        if (previous.get("receipt") if original else get_setting("receipt_email")):
+            meta["receipt"] = True
+    return meta
+
+
 def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) -> bool:
     """Create/update pending payload metadata.
 
@@ -396,7 +423,8 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_pending_tables(cursor)
-
+            cursor.execute("BEGIN IMMEDIATE")
+            invoice = _invoice_snapshot(cursor, pid, metadata)
             cursor.execute(
                 '''
                 INSERT INTO pending_transactions (payment_id, user_id, amount_rub, metadata, status, created_at, updated_at)
@@ -412,7 +440,7 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
                     pid,
                     int(user_id),
                     float(amount_rub) if amount_rub is not None else None,
-                    json.dumps(metadata or {}, ensure_ascii=False),
+                    json.dumps(invoice, ensure_ascii=False),
                 ),
             )
             cursor.execute(
@@ -422,7 +450,7 @@ def create_payload_pending(payment_id: str, user_id: int, amount_rub, metadata) 
             pending_row = cursor.fetchone()
             pending_status = (pending_row[0] or "").strip().lower() if pending_row else ""
             if pending_status == "pending":
-                _mirror_pending_to_ledger(cursor, pid, int(user_id), amount_rub, metadata, status="pending")
+                _mirror_pending_to_ledger(cursor, pid, int(user_id), amount_rub, invoice, status="pending")
             return True
 
     try:
@@ -795,10 +823,12 @@ def claim_processed_payment(payment_id: str, *, metadata: dict | None = None) ->
         with _connect_pending_db() as conn:
             cursor = conn.cursor()
             _ensure_processed_payments_table(cursor)
-            if metadata is not None:
-                # Direct balance purchases have no pending invoice. Take the
-                # same snapshot before any panel/API work in fulfillment.
-                cursor.execute("BEGIN IMMEDIATE")
+            # Reserve delivery / fallback credit under the same write lock as
+            # support refunds, including uncertain, not-yet-reconciled ones.
+            from shop_bot.support_refunds import has_refund
+            cursor.execute("BEGIN IMMEDIATE")
+            if has_refund(conn, pid.removeprefix("refund:")):
+                return False
             cursor.execute(
                 "INSERT OR IGNORE INTO processed_payments (payment_id, processed_at) VALUES (?, CURRENT_TIMESTAMP)",
                 (pid,),
@@ -1144,7 +1174,7 @@ def create_pending_transaction(payment_id: str, user_id: int, amount_rub: float,
         return 0
 
 
-def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dict | None:
+def find_and_complete_ton_transaction(payment_id: str, amount_ton: float, *, tx_hash=None) -> dict | None:
     """Atomically completes a TON transaction.
 
     - validates transaction exists and is still pending
@@ -1218,9 +1248,12 @@ def find_and_complete_ton_transaction(payment_id: str, amount_ton: float) -> dic
                     logger.warning(f"TON Webhook: amount mismatch for payment_id={pid}; got={amt_val}, expected={exp_val}, tol={tol}")
                     return None
 
+            if isinstance(tx_hash, str) and re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
+                meta["ton_tx_hash"] = tx_hash
             cursor.execute(
-                "UPDATE transactions SET status = 'paid', amount_currency = ?, currency_name = 'TON', payment_method = 'TON' WHERE payment_id = ? AND status = 'pending'",
-                (amt_val if amt_val is not None else amount_ton, pid)
+                """UPDATE transactions SET status = 'paid', amount_currency = ?, currency_name = 'TON',
+                    payment_method = 'TON', metadata = ? WHERE payment_id = ? AND status = 'pending'""",
+                (amt_val if amt_val is not None else amount_ton, json.dumps(meta, ensure_ascii=False), pid)
             )
             if cursor.rowcount != 1:
                 try:
@@ -1372,6 +1405,29 @@ def log_transaction(username: str, transaction_id: str | None, payment_id: str |
         logging.error(f"Failed to log transaction for user {user_id}: {e}", exc_info=True)
         return False
 
+# Исходный статус нужен для сверки счёта, учёта поступлений и защиты от повторной
+# выдачи. В истории учитываем последний подтверждённый возврат вместе с предыдущими.
+REFUND_STATUS_SQL = """(
+    SELECT CASE WHEN r.returned + r.amount = r.total THEN 'refunded'
+                ELSE 'partially_refunded' END
+    FROM support_refund_operations r
+    WHERE r.payment_id={payment} AND r.user_id={owner} AND r.state='succeeded'
+    ORDER BY r.id DESC LIMIT 1
+)"""
+_TRANSACTION_HISTORY = f"""(
+    SELECT t.*, coalesce({REFUND_STATUS_SQL.format(payment='t.payment_id', owner='t.user_id')}, t.status) AS payment_status
+    FROM transactions t
+)"""
+
+
+def _history_row(row):
+    tx = dict(row)
+    if "payment_status" in tx:
+        tx["original_status"] = tx["status"]
+        tx["status"] = tx.pop("payment_status")
+    return tx
+
+
 def get_paginated_transactions(page: int = 1, per_page: int = 15) -> tuple[list[dict], int]:
 
     offset = (page - 1) * per_page
@@ -1385,11 +1441,11 @@ def get_paginated_transactions(page: int = 1, per_page: int = 15) -> tuple[list[
             cursor.execute("SELECT COUNT(*) FROM transactions")
             total = cursor.fetchone()[0]
 
-            query = "SELECT * FROM transactions ORDER BY created_date DESC LIMIT ? OFFSET ?"
+            query = f"SELECT * FROM {_TRANSACTION_HISTORY} ORDER BY created_date DESC LIMIT ? OFFSET ?"
             cursor.execute(query, (per_page, offset))
             
             for row in cursor.fetchall():
-                transaction_dict = dict(row)
+                transaction_dict = _history_row(row)
                 
                 metadata_str = transaction_dict.get('metadata')
                 if metadata_str:
@@ -1433,7 +1489,6 @@ _JOURNAL_SORT = {
     "date": "julianday(created_date)",
     "amount": "amount_rub",
     "payment_method": "payment_method COLLATE NOCASE",
-    "status": "status COLLATE NOCASE",
 }
 _BALANCE_SQL = "lower(trim(payment_method)) IN ('balance', 'referralbalance', 'referral_balance')"
 _TRANSFER_SQL = "lower(trim(payment_method)) IN ('referraltransfer', 'referral_transfer', 'transfer')"
@@ -1475,7 +1530,8 @@ _RECONCILIATION_SQL = f"""
 def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None,
                        status=None, method=None, days=None, kind=None, purpose=None, reconcile=False):
     """Общая выборка журнала, количества строк и выгрузки без LIMIT."""
-    source = "transactions"
+    source = _TRANSACTION_HISTORY
+    status_column = "status" if reconcile else "payment_status"
     conditions = []
     params = []
     if reconcile:
@@ -1485,12 +1541,12 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
         conditions.append("user_id = ?")
         params.append(int(user_id))
     if search and search.strip():
-        columns = ["user_id", "transaction_id", "username", "payment_id", "payment_method", "status", "metadata"]
+        columns = ["user_id", "transaction_id", "username", "payment_id", "payment_method", status_column, "metadata"]
         if reconcile:
             columns.extend(["pending_user_id", "pending_status", "pending_metadata"])
         conditions.append("(" + " OR ".join(f"instr(lower({col}), lower(?))" for col in columns) + ")")
         params.extend([search.strip()] * len(columns))
-    for column, value in (("status", status), ("payment_method", method)):
+    for column, value in ((status_column, status), ("payment_method", method)):
         if value:
             conditions.append(f"trim({column}) = ? COLLATE NOCASE")
             params.append(value.strip())
@@ -1513,6 +1569,8 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
         params.append(purpose.strip())
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     column = _JOURNAL_SORT.get(sort_by, _JOURNAL_SORT["date"])
+    if sort_by == "status":
+        column = f"{status_column} COLLATE NOCASE"
     direction = "ASC" if (sort_dir or "").lower() == "asc" else "DESC"
     order = f"ORDER BY {column} {direction}"
     if column != _JOURNAL_SORT["date"]:
@@ -1522,7 +1580,7 @@ def _transaction_query(*, user_id=None, search=None, sort_by=None, sort_dir=None
 
 
 def _journal_row(row, key_cursor=None):
-    tx = dict(row)
+    tx = _history_row(row)
     meta = _tx_meta_dict(tx.get("metadata"))
     if not isinstance(meta.get("action"), str):
         meta.pop("action", None)
@@ -1564,9 +1622,11 @@ def _journal_row(row, key_cursor=None):
 
 
 def get_transaction_filter_options(reconcile=False):
-    source = "SELECT trim(payment_method), lower(trim(status)) FROM transactions"
     if reconcile:
+        source = "SELECT trim(payment_method), lower(trim(status)) FROM transactions"
         source += f" UNION ALL SELECT trim({_PENDING_METHOD_SQL}), lower(trim(status)) FROM pending_transactions p"
+    else:
+        source = f"SELECT trim(payment_method), lower(trim(payment_status)) FROM {_TRANSACTION_HISTORY}"
     with closing(sqlite3.connect(DB_FILE)) as conn:
         rows = conn.execute(f"SELECT DISTINCT * FROM ({source})")
         methods, statuses = {}, set()

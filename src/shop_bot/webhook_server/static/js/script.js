@@ -496,7 +496,9 @@ document.addEventListener('DOMContentLoaded', function () {
         const root = document.getElementById('ticket-root');
         if (!root) return;
 
-        if (window.disableAutoUpdate) return;
+        // Only tickets that can still receive a refund request opt into polling by default.
+        const received = document.getElementById('refund-received');
+        if (window.disableAutoUpdate && !received) return;
 
         const ticketId = root.getAttribute('data-ticket-id');
         const chatBox = document.getElementById('chat-box');
@@ -508,16 +510,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
         function buildMessageNode(m) {
             const wrap = document.createElement('div');
-            wrap.className = 'chat-message ' + (m.sender === 'admin' ? 'from-admin' : 'from-user');
+            wrap.className = 'chat-message ' + (m.sender === 'note' ? 'from-note' : m.sender === 'admin' ? 'from-admin' : 'from-user');
 
             const meta = document.createElement('div');
             meta.className = 'meta';
             const sender = document.createElement('span');
             sender.className = 'sender';
-            sender.textContent = m.sender === 'admin' ? 'Админ' : 'Пользователь';
+            sender.textContent = m.sender === 'note' ? 'Внутренняя заметка' : m.sender === 'admin' ? 'Поддержка' : 'Пользователь';
             const time = document.createElement('span');
             time.className = 'time';
-            time.textContent = m.created_at || '';
+            time.textContent = m.time_msk || m.created_at || '';
             meta.appendChild(sender);
             meta.appendChild(time);
 
@@ -537,7 +539,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 link.href = url;
                 link.target = '_blank';
                 link.rel = 'noopener';
-                if (m.media_kind === 'image') {
+                if (m.attachment_label) {
+                    link.textContent = m.attachment_label;
+                } else if (m.media_kind === 'image') {
                     const img = document.createElement('img');
                     img.src = url;
                     img.alt = 'Вложение';
@@ -582,6 +586,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 const resp = await fetch(`/support/${ticketId}/messages.json`, { headers: { 'Accept': 'application/json' } });
                 if (!resp.ok) return;
                 const data = await resp.json();
+                const wait = document.getElementById('ticket-wait');
+                if (wait) {
+                    wait.hidden = data.status !== 'open';
+                    wait.textContent = data.wait_label || '';
+                }
+                // The forum can invite the user while the panel is open. Keep unsent replies intact.
+                const invite = document.getElementById('refund-invite');
+                const waiting = document.getElementById('refund-waiting');
+                const direct = document.getElementById('refund-direct');
+                if (invite) invite.hidden = data.status !== 'open' || data.refund_invited || data.refund_requested;
+                if (waiting) waiting.hidden = !data.refund_invited;
+                if (received) received.hidden = !data.refund_requested;
+                if (direct) direct.hidden = !!data.refund_requested;
                 const items = Array.isArray(data.messages) ? data.messages : [];
                 const key = JSON.stringify({ len: items.length, last: items[items.length - 1] || null, status: data.status });
                 if (key === lastKey) return;
@@ -870,32 +887,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     setupMobileSidebarDrawer();
-
-    // Support tickets search
-    const supportSearch = document.getElementById('support-search');
-    if (supportSearch) {
-        supportSearch.addEventListener('input', function(e) {
-            const query = e.target.value.toLowerCase().trim();
-            const ticketCards = document.querySelectorAll('.support-ticket-card');
-            
-            ticketCards.forEach(card => {
-                if (!query) {
-                    card.style.display = '';
-                    return;
-                }
-                
-                const ticketId = card.querySelector('.support-ticket-id')?.textContent.toLowerCase() || '';
-                const ticketSubject = card.querySelector('.support-ticket-subject')?.textContent.toLowerCase() || '';
-                const ticketMeta = card.querySelector('.support-ticket-meta')?.textContent.toLowerCase() || '';
-                
-                const matches = ticketId.includes(query) || 
-                               ticketSubject.includes(query) || 
-                               ticketMeta.includes(query);
-                
-                card.style.display = matches ? '' : 'none';
-            });
-        });
-    }
 });
 // Отключение автоматической перезагрузки
 (function() {

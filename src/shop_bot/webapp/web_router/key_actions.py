@@ -162,6 +162,8 @@ async def api_user_transactions(
             "success": "Оплачено",
             "succeeded": "Оплачено",
             "completed": "Оплачено",
+            "refunded": "Возвращен",
+            "partially_refunded": "Частично возвращен",
             "cancelled": "Отменена",
             "canceled": "Отменена",
         }

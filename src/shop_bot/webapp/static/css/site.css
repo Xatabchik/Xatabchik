@@ -1144,21 +1144,25 @@ body.site-login {
     }
 
     body.website-cabinet #support-page:has(#support-chat-view.hidden) > header,
+    body.website-cabinet #support-page:has(#support-chat-view:not(.hidden)) > .site-desk-heading,
     body.website-cabinet #support-page > header img,
-    body.website-cabinet #support-header-title,
-    body.website-cabinet #support-page > header > div:first-child,
-    body.website-cabinet #support-page > header > div:nth-child(2) {
+    body.website-cabinet #support-page > header > div:first-child {
         display: none;
     }
 
     body.website-cabinet #support-page > header {
-        position: absolute;
-        top: 22px;
-        right: 28px;
-        z-index: 20;
-        width: auto;
-        padding: 0;
-        border: 0;
+        width: min(100%, 680px);
+        gap: 12px;
+        padding: 4px 0 12px;
+    }
+
+    body.website-cabinet #support-page > header > div:nth-child(2) {
+        flex-shrink: 1;
+    }
+
+    body.website-cabinet #support-header-title {
+        text-transform: none;
+        line-height: 1.25;
     }
 
     body.website-cabinet .site-cabinet-head-spacer,
@@ -1431,16 +1435,12 @@ body.site-login {
         justify-self: start;
     }
 
-    body.website-cabinet #support-create-view > .glass-card {
-        width: min(100%, 420px);
-    }
-
     body.website-cabinet #support-tickets-list:not(.hidden) {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 280px));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         justify-content: start;
         gap: 8px;
-        max-width: 580px;
+        max-width: 680px;
     }
 
     body.website-cabinet #support-tickets-list > :first-child {
@@ -1448,8 +1448,8 @@ body.site-login {
     }
 
     body.website-cabinet #support-chat-view {
-        width: min(100%, 760px);
-        max-width: 760px;
+        width: min(100%, 680px);
+        max-width: 680px;
     }
 
     body.website-cabinet #notifications-page {
@@ -2860,4 +2860,157 @@ body.website-cabinet .site-contest-pager > span {
 
 body.website-cabinet .site-contest-pager button:disabled {
     opacity: 0.35;
+}
+
+/* Кабинет и Mini App используют одну форму и историю обращений. */
+#support-page .support-panel:not(.hidden),
+#support-fields,
+#support-fields label,
+#support-fields .support-region-results,
+#support-fields .support-detail,
+#support-categories:not(.hidden),
+#support-page .support-choices {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-content: start;
+}
+
+#support-page .support-panel {
+    position: relative;
+    flex: none;
+    width: min(100%, 680px);
+    padding: 16px 0;
+    color: #f3f4f6;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+
+#support-page .support-panel h2 {
+    font-size: 20px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+}
+
+#support-page .support-choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: 8px;
+}
+
+#support-page .support-action,
+#support-page .support-choices button,
+#support-fields .support-detail {
+    padding: 12px 14px;
+    border: 1px solid #ffffff1f;
+    border-radius: 16px;
+    background: #ffffff0e;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+#support-page .support-choices button {
+    display: flex;
+    align-items: center;
+    text-align: left;
+    gap: 14px;
+}
+
+#support-page .support-choices .material-symbols-rounded {
+    flex: 0 0 24px;
+    overflow: hidden;
+    text-transform: none;
+}
+
+#support-page .support-choices .material-symbols-rounded,
+#support-fields a,
+#support-confirmation {
+    color: #34d399;
+}
+
+#support-page button:hover:not(:disabled) {
+    border-color: #34d39980;
+}
+
+#support-page button:disabled {
+    opacity: 0.55;
+}
+
+#support-page .support-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+#support-page .support-action.primary {
+    color: #101010;
+    background: white;
+}
+
+#support-fields label {
+    gap: 6px;
+    font-weight: 600;
+}
+
+#support-fields .support-file {
+    position: relative;
+    cursor: pointer;
+}
+
+#support-fields .support-file input[type="file"] {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+
+#support-fields .support-file:focus-within {
+    outline: 2px solid #34d399;
+    outline-offset: 3px;
+}
+
+#support-fields input,
+#support-fields select,
+#support-fields textarea {
+    min-width: 0;
+    width: 100%;
+    padding: 12px;
+    color: white;
+    color-scheme: dark;
+    background: #171717;
+    border: 1px solid #ffffff26;
+    border-radius: 14px;
+    font-weight: 400;
+    font-size: 16px;
+}
+
+#support-fields p,
+#support-fields small {
+    font-size: 14px;
+    line-height: 1.5;
+    font-weight: 400;
+    color: #cbd5e1;
+    white-space: pre-line;
+}
+
+#support-error {
+    color: #fca5a5;
+}
+
+#support-error:empty,
+#support-confirmation:empty {
+    display: none;
+}
+
+#support-confirmation {
+    margin-top: 10px;
+    font-size: 14px;
+}
+
+#support-messages-container,
+#support-message-input {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }

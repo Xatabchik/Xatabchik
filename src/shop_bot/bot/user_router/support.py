@@ -8,8 +8,10 @@ from aiogram import (
     types,
 )
 from aiogram.fsm.context import FSMContext
+from aiogram.filters import Command
 from aiogram.enums import ChatMemberStatus
 from shop_bot.bot import keyboards
+from shop_bot.support_bot.links import telegram_link
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
     is_admin,
@@ -21,6 +23,27 @@ __all__: list[str] = []
 def register_support(user_router: Router) -> None:
     """Регистрирует хендлеры блока в порядке исходного файла."""
 
+    @user_router.message(Command("paysupport"), F.chat.type == "private")
+    async def payment_support(message: types.Message):
+        url = telegram_link(get_setting("support_bot_username"), start="paysupport")
+        if not url:
+            url = telegram_link(get_setting("support_user"))
+        if not url:
+            await message.answer("Контакты поддержки по платежам не настроены.")
+            return
+        await message.answer(
+            "Помощь с оплатой, в том числе Telegram Stars. Подготовьте чек или запись "
+            "об операции. Не отправляйте коды подтверждения и данные карты.",
+            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
+                types.InlineKeyboardButton(text="🆘 Помощь с оплатой", url=url)
+            ]]),
+        )
+
+    # Уже зарегистрированные формы (например, ввод суммы пополнения)
+    # перехватывают любой текст. Команда помощи доступна и внутри формы,
+    # не сбрасывает её состояние и не меняет относительный порядок остальных.
+    messages = user_router.message.handlers
+    messages.insert(0, messages.pop())
 
     @user_router.callback_query(F.data == "show_about")
     @registration_required

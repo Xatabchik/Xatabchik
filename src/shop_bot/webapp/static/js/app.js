@@ -218,6 +218,10 @@ let preferSupportHome = false;
 let supportPollInterval = null;
 let lastMessageCount = 0;
 let lastTicketListKey = '';
+let supportDraft = null;
+let supportVersion = 0;
+let supportIdeasOnly = false;
+let supportUploadAfter = 0;
 
 function startSupportPolling() {
     if (supportPollInterval) clearInterval(supportPollInterval);
@@ -333,7 +337,7 @@ function renderMessages(messages) {
 function renderTicketsList(tickets) {
     const box = document.getElementById('support-tickets-list');
     if (!box) return;
-    const key = JSON.stringify((tickets || []).map(t => [t.ticket_id, t.status, t.updated_at]));
+    const key = JSON.stringify([supportIdeasOnly, tickets]);
     if (key === lastTicketListKey && box.childElementCount) return;
     lastTicketListKey = key;
     box.replaceChildren();
@@ -342,11 +346,27 @@ function renderTicketsList(tickets) {
         return;
     }
     box.classList.remove('hidden');
-    const title = document.createElement('div');
-    title.className = 'text-[10px] text-gray-500 uppercase font-bold tracking-widest px-1';
-    title.textContent = 'Мои обращения';
-    box.appendChild(title);
+    const tabs = document.createElement('div');
+    tabs.className = 'support-actions';
+    for (const ideas of [false, true]) {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'support-action' + (ideas === supportIdeasOnly ? ' primary' : '');
+        tab.textContent = ideas ? 'Идеи' : 'Мои обращения';
+        tab.addEventListener('click', () => {
+            supportIdeasOnly = ideas;
+            renderTicketsList(tickets);
+        });
+        tabs.appendChild(tab);
+    }
+    box.appendChild(tabs);
+    if (supportIdeasOnly && !tickets.some(t => t.category === 'idea')) {
+        const empty = document.createElement('p');
+        empty.textContent = 'Вы ещё не отправляли идеи.';
+        box.appendChild(empty);
+    }
     tickets.forEach((t) => {
+        if (supportIdeasOnly && t.category !== 'idea') return;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'w-full glass-card border border-white/10 rounded-xl px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-white/5';
@@ -383,11 +403,13 @@ function showSupportHome(tickets) {
     document.getElementById('support-header-title').textContent = 'Служба заботы';
     document.getElementById('support-status-badge').classList.add('hidden');
     document.getElementById('support-close-btn')?.classList.add('hidden');
-    const hasOpen = (tickets || []).some((t) => t.status === 'open');
-    const createBtn = document.getElementById('support-create-btn');
-    if (createBtn) {
-        createBtn.disabled = hasOpen;
-        createBtn.style.opacity = hasOpen ? '0.5' : '1';
+    const open = tickets.find(t => t.status === 'open');
+    document.getElementById('support-categories').classList.toggle('hidden', !!open);
+    const resume = document.getElementById('support-continue');
+    resume.classList.toggle('hidden', !open);
+    if (open) {
+        resume.textContent = `Продолжить обращение #${open.ticket_id}`;
+        resume.value = open.ticket_id;
     }
     renderTicketsList(tickets || []);
 }
@@ -398,7 +420,9 @@ function showSupportChat(data) {
     document.getElementById('support-loading').classList.add('hidden');
     document.getElementById('support-create-view').classList.add('hidden');
     document.getElementById('support-chat-view').classList.remove('hidden');
-    document.getElementById('support-header-title').textContent = data.subject || ('Тикет #' + data.ticket_id);
+    document.getElementById('support-header-title').textContent = `#${data.ticket_id} · ${data.subject || 'Обращение'}`;
+    document.getElementById('support-refund').classList.toggle('hidden',
+        data.status !== 'open' || data.can_request_refund !== true);
     const badge = document.getElementById('support-status-badge');
     const closeBtn = document.getElementById('support-close-btn');
     badge.classList.remove('hidden');
@@ -418,28 +442,18 @@ function showSupportChat(data) {
 }
 
 async function fetchSupportStatus() {
+    if (supportDraft) return;
+    const version = ++supportVersion;
     try {
-        if (viewingTicket && currentTicketId) {
-            const response = await fetch('/api/support/ticket', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ticket_id: currentTicketId, token: window.getAuthToken() || '' })
-            });
-            const data = await response.json();
-            if (data.ok) {
-                showSupportChat(data);
-                return;
-            }
-        }
-        const response = await fetch('/api/support/status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: window.getAuthToken() || '' })
-        });
-        const data = await response.json();
-        if (data.ok && data.has_ticket && !preferSupportHome && !viewingTicket) {
+        const data = viewingTicket && currentTicketId
+            ? await supportRequest('ticket', { ticket_id: currentTicketId })
+            : await supportRequest('status');
+        if (version !== supportVersion) return;
+        if (!data.ok) {
+            showNotification(data.error || 'Не удалось загрузить обращения', 'error');
+        } else if (viewingTicket || (data.has_ticket && !preferSupportHome)) {
             showSupportChat(data);
-        } else if (data.ok) {
+        } else {
             showSupportHome(data.tickets || []);
         }
     } catch (e) {
@@ -449,56 +463,51 @@ async function fetchSupportStatus() {
 
 async function openSupportTicket(ticketId) {
     lastMessageCount = 0;
+    document.getElementById('support-refund').classList.add('hidden');
     currentTicketId = ticketId;
     viewingTicket = true;
+    document.getElementById('support-page').scrollTop = 0;
+    document.getElementById('support-message-input').value = '';
+    document.getElementById('support-confirmation').textContent = '';
     document.getElementById('support-loading').classList.remove('hidden');
     document.getElementById('support-create-view').classList.add('hidden');
-    try {
-        const res = await fetch('/api/support/ticket', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ticket_id: ticketId, token: window.getAuthToken() || '' })
-        });
-        const data = await res.json();
-        if (data.ok) showSupportChat(data);
-        else showNotification(data.error || 'Тикет не найден', 'error');
-    } catch (e) {
-        showNotification('Ошибка связи', 'error');
-    }
+    await fetchSupportStatus();
+}
+
+function discardSupportDraft() {
+    supportDraft?.dispose();
+    supportDraft = null;
+}
+
+function beginSupportDraft(category, existing = null) {
+    if (supportDraft || (category === 'refund' && !existing)) return;
+    supportVersion++;
+    document.getElementById('support-create-view').classList.add('hidden');
+    document.getElementById('support-chat-view').classList.add('hidden');
+    document.getElementById('support-close-btn').classList.add('hidden');
+    document.getElementById('support-status-badge').classList.add('hidden');
+    document.getElementById('support-header-title').textContent = 'Служба заботы';
+    supportDraft = new SupportDraft(category, existing, () => {
+        if (supportDraft.busy) return;
+        discardSupportDraft();
+        document.getElementById('support-loading').classList.remove('hidden');
+        fetchSupportStatus();
+    });
+    supportDraft.start();
 }
 
 async function createSupportTicket() {
-    const input = document.getElementById('support-subject-input');
-    const subj = input.value.trim();
-    if (!subj) return showNotification('Укажите причину обращения', 'error');
-
-    const btn = document.getElementById('support-create-btn');
-    const ogHtml = btn.innerHTML;
-    btn.innerHTML = '<span class="material-symbols-rounded animate-spin">progress_activity</span>';
-    btn.disabled = true;
-
-    try {
-        const res = await fetch('/api/support/create', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ subject: subj, token: window.getAuthToken() || '' })
-        });
-        const data = await res.json();
-        if (data.ok) {
-            input.value = '';
-            lastMessageCount = 0;
-            preferSupportHome = false;
-            viewingTicket = true;
-            currentTicketId = data.ticket_id;
-            await fetchSupportStatus();
-        } else {
-            showNotification(data.error || 'Ошибка', 'error');
-        }
-    } catch (e) {
-        showNotification('Ошибка связи', 'error');
-    } finally {
-        btn.innerHTML = ogHtml;
-        btn.disabled = false;
+    const draft = supportDraft;
+    const ticketId = await draft?.submit();
+    if (!ticketId || draft !== supportDraft) return;
+    discardSupportDraft();
+    preferSupportHome = false;
+    await openSupportTicket(ticketId);
+    if (ticketId === currentTicketId) {
+        document.getElementById('support-confirmation').textContent = `#${ticketId} · ` +
+            (draft.data.category === 'refund'
+                ? 'Обращение зарегистрировано. Проверим оплату и условия возврата, затем сообщим решение.'
+                : 'Обращение отправлено.');
     }
 }
 
@@ -513,17 +522,10 @@ async function sendSupportMessage() {
     btn.style.opacity = '0.5';
 
     try {
-        const res = await fetch('/api/support/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                ticket_id: currentTicketId,
-                message: text,
-                token: window.getAuthToken() || ''
-            })
-        });
-        const data = await res.json();
+        const data = await supportRequest('send', { ticket_id: currentTicketId, message: text });
         if (data.ok) {
+            // Text and attachments share the server's 1.5-second cooldown.
+            supportUploadAfter = Date.now() + 1500;
             input.value = '';
             input.style.height = '';
             lastMessageCount = 0;
@@ -542,20 +544,24 @@ async function sendSupportMessage() {
 
 async function uploadSupportFile(file) {
     if (!currentTicketId || !file) return;
+    if (file.size > 10 * 1024 * 1024) return showNotification('Файл больше 10 МБ', 'error');
     const btn = document.getElementById('support-attach-btn');
     if (btn) btn.disabled = true;
     try {
         const fd = new FormData();
+        const target = currentTicketId;
         fd.append('file', file);
-        fd.append('ticket_id', String(currentTicketId));
-        fd.append('token', window.getAuthToken() || '');
+        fd.append('ticket_id', String(target));
         const caption = (document.getElementById('support-message-input')?.value || '').trim();
         if (caption) fd.append('caption', caption);
-        const res = await fetch('/api/support/upload', { method: 'POST', body: fd });
-        const data = await res.json();
+        const remaining = supportUploadAfter - Date.now();
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        if (currentTicketId !== target) return;
+        const data = await supportRequest('upload', fd);
+        if (currentTicketId !== target) return;
         if (data.ok) {
             const input = document.getElementById('support-message-input');
-            if (input) {
+            if (input && input.value.trim() === caption) {
                 input.value = '';
                 input.style.height = '';
             }
@@ -573,13 +579,9 @@ async function uploadSupportFile(file) {
 
 async function closeSupportTicket() {
     if (!currentTicketId) return;
+    if (!window.confirm(`Закрыть обращение #${currentTicketId}? Переписка останется в истории.`)) return;
     try {
-        const res = await fetch('/api/support/close', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ticket_id: currentTicketId, token: window.getAuthToken() || '' })
-        });
-        const data = await res.json();
+        const data = await supportRequest('close', { ticket_id: currentTicketId });
         if (data.ok) {
             lastMessageCount = 0;
             await fetchSupportStatus();
@@ -597,9 +599,11 @@ function resetSupportChat() {
     currentTicketId = null;
     lastMessageCount = 0;
     lastTicketListKey = '';
-    document.getElementById('support-messages-container').innerHTML = '';
+    document.getElementById('support-messages-container').replaceChildren();
+    document.getElementById('support-confirmation').textContent = '';
+    document.getElementById('support-page').scrollTop = 0;
     document.getElementById('support-chat-view').classList.add('hidden');
-    document.getElementById('support-create-view').classList.remove('hidden');
+    document.getElementById('support-loading').classList.remove('hidden');
     document.getElementById('support-header-title').textContent = 'Служба заботы';
     document.getElementById('support-status-badge').classList.add('hidden');
     document.getElementById('support-close-btn')?.classList.add('hidden');
@@ -619,6 +623,14 @@ document.getElementById('support-file-input')?.addEventListener('change', functi
 });
 // Кнопки саппорта статичны в app.html (не пересоздаются при polling).
 // Сообщения чата рендерятся через createElement без onclick — delegation не нужна.
+document.querySelectorAll('[data-support-category]').forEach(button => {
+    button.addEventListener('click', () => beginSupportDraft(button.dataset.supportCategory));
+});
+document.getElementById('support-back')?.addEventListener('click', () => supportDraft?.back());
+document.getElementById('support-cancel')?.addEventListener('click', () => supportDraft?.cancel());
+document.getElementById('support-history')?.addEventListener('click', resetSupportChat);
+document.getElementById('support-continue')?.addEventListener('click', event => openSupportTicket(Number(event.target.value)));
+document.getElementById('support-refund')?.addEventListener('click', () => beginSupportDraft('refund', currentTicketId));
 document.getElementById('support-create-btn')?.addEventListener('click', createSupportTicket);
 document.getElementById('support-send-btn')?.addEventListener('click', sendSupportMessage);
 document.getElementById('support-close-btn')?.addEventListener('click', closeSupportTicket);
@@ -649,12 +661,16 @@ function showPage(page) {
     if (page) page.style.display = 'flex';
     _updateBottomNav(page);
 
+    supportVersion++;
+    discardSupportDraft();
     if (page === supportPage) {
         preferSupportHome = false;
         viewingTicket = false;
         currentTicketId = null;
         lastMessageCount = 0;
         lastTicketListKey = '';
+        document.getElementById('support-confirmation').textContent = '';
+        document.getElementById('support-message-input').value = '';
         document.getElementById('support-loading').classList.remove('hidden');
         document.getElementById('support-create-view').classList.add('hidden');
         document.getElementById('support-chat-view').classList.add('hidden');
@@ -685,7 +701,8 @@ if (backBtn) backBtn.addEventListener('click', goBackToLastMain);
 if (backRenewBtn) backRenewBtn.addEventListener('click', goBackToLastMain);
 if (backSetupBtn) backSetupBtn.addEventListener('click', goBackToLastMain);
 if (backSupportBtn) backSupportBtn.addEventListener('click', () => {
-    if (viewingTicket) resetSupportChat();
+    if (supportDraft) supportDraft.back();
+    else if (viewingTicket) resetSupportChat();
     else goBackToMain();
 });
 

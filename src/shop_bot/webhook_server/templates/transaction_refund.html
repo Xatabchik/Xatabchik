@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Возврат · транзакция №{{ refund.transaction_id }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/support.css') }}">
+{% set r = refund %}
+<div class="sp-panel sp-transaction mx-auto">
+  <header class="sp-head">
+    <h1 class="page-title">Возврат · транзакция №{{ r.transaction_id }}</h1>
+    <a class="btn btn-outline-secondary" href="{{ url_for('analytics_transactions_page') }}">К транзакциям</a>
+  </header>
+  <section id="refund" class="sp-card">
+    <h2>{{ r.payment.action }} · {{ r.payment.date }}</h2>
+    <div class="mb-3">
+      <div>Платёж: {{ r.provider_id or r.payment_id }}</div>
+      {% if r.source_ticket %}
+        <a href="{{ url_for('support_ticket_page', ticket_id=r.source_ticket) }}">Тикет #{{ r.source_ticket }}</a> · решение сохранится в этом обращении
+      {% else %}
+        <div class="sp-meta">После одобрения в истории пользователя появится закрытый тикет с решением.</div>
+      {% endif %}
+    </div>
+    {% include 'partials/refund_prepare.html' %}
+  </section>
+</div>
+{% endblock %}

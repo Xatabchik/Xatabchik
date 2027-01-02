@@ -1,4 +1,4 @@
-"""Массовые «закрыть все» / «удалить все» тикеты: быстрый SQL, Telegram не в HTTP."""
+"""Массовые действия с выбранными тикетами: быстрый SQL, Telegram не в HTTP."""
 from __future__ import annotations
 
 import threading
@@ -51,19 +51,22 @@ def test_list_page_shows_bulk_actions(temp_db, monkeypatch):
     _make_tickets(temp_db, 2)
     client, _, _ = _client(temp_db, monkeypatch)
     html = client.get("/support").get_data(as_text=True)
-    assert 'action="/support/bulk-close"' in html
-    assert 'action="/support/bulk-delete"' in html
-    assert "Закрыть все тикеты" in html
-    assert "Удалить все тикеты" in html
-    assert "data-busy-on-submit" in html
-    assert 'disabled' not in html.split('title="Закрыть все открытые тикеты"')[1][:80]
+    assert 'formaction="/support/bulk-close?' in html
+    assert 'formaction="/support/bulk-delete?' in html
+    assert 'data-action="close" disabled' in html and 'data-action="delete" disabled' in html
+    assert 'id="sp-page-all"' in html and html.count('name="ticket_id"') == 2
+    assert 'name="scope" value="selected"' in html
+
+
+def _selection(ids):
+    return {"scope": "selected", "ticket_id": ids}
 
 
 def test_bulk_close_updates_only_open_tickets(temp_db, monkeypatch):
     ids = _make_tickets(temp_db, 4, open_n=3)
     client, _, _ = _client(temp_db, monkeypatch)
 
-    resp = client.post("/support/bulk-close", follow_redirects=False)
+    resp = client.post("/support/bulk-close", data=_selection(ids), follow_redirects=False)
     assert resp.status_code in (302, 303)
     assert (resp.headers.get("Location") or "").endswith("/support")
 
@@ -90,7 +93,7 @@ def test_bulk_delete_removes_tickets_messages_and_media(temp_db, tmp_path, monke
     assert (media_root / str(ids[0])).is_dir()
 
     client, _, _ = _client(temp_db, monkeypatch, sync=True)
-    resp = client.post("/support/bulk-delete", follow_redirects=False)
+    resp = client.post("/support/bulk-delete", data=_selection(ids), follow_redirects=False)
     assert resp.status_code in (302, 303)
 
     assert temp_db.get_all_tickets_count() == 0
@@ -102,7 +105,7 @@ def test_bulk_delete_removes_tickets_messages_and_media(temp_db, tmp_path, monke
 
 
 def test_bulk_delete_http_does_not_wait_for_followup(temp_db, monkeypatch):
-    _make_tickets(temp_db, 8)
+    ids = _make_tickets(temp_db, 8)
     started = threading.Event()
     released = threading.Event()
 
@@ -116,7 +119,7 @@ def test_bulk_delete_http_does_not_wait_for_followup(temp_db, monkeypatch):
     client, _, _ = _client(temp_db, monkeypatch, sync=False)
 
     t0 = time.monotonic()
-    resp = client.post("/support/bulk-delete", follow_redirects=False)
+    resp = client.post("/support/bulk-delete", data=_selection(ids), follow_redirects=False)
     elapsed = time.monotonic() - t0
 
     assert resp.status_code in (302, 303)
@@ -127,7 +130,7 @@ def test_bulk_delete_http_does_not_wait_for_followup(temp_db, monkeypatch):
 
 
 def test_bulk_close_http_does_not_wait_for_forum(temp_db, monkeypatch):
-    _make_tickets(temp_db, 5, with_forum=True)
+    ids = _make_tickets(temp_db, 5, with_forum=True)
     started = threading.Event()
     released = threading.Event()
 
@@ -141,7 +144,7 @@ def test_bulk_close_http_does_not_wait_for_forum(temp_db, monkeypatch):
     client, _, _ = _client(temp_db, monkeypatch, sync=False)
 
     t0 = time.monotonic()
-    resp = client.post("/support/bulk-close", follow_redirects=False)
+    resp = client.post("/support/bulk-close", data=_selection(ids), follow_redirects=False)
     elapsed = time.monotonic() - t0
 
     assert resp.status_code in (302, 303)
@@ -171,8 +174,69 @@ def test_bulk_routes_require_login(temp_db, monkeypatch):
 def test_bulk_close_empty_is_noop(temp_db, monkeypatch):
     client, _, _ = _client(temp_db, monkeypatch)
     resp = client.post("/support/bulk-close", follow_redirects=False)
-    assert resp.status_code in (302, 303)
+    assert resp.status_code == 400
     assert temp_db.get_all_tickets_count() == 0
+
+
+def test_invalid_selection_never_falls_back_to_every_ticket(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 12)
+    client, _, _ = _client(temp_db, monkeypatch)
+    for action in ("close", "delete"):
+        for data in ({}, {"scope": "selected"}, {"scope": "all"}, _selection(["bad"]), _selection([0]),
+                     _selection([ids[0]] * 2), _selection(ids), {"scope": "matching", "ticket_id": ids[:1]}):
+            assert client.post("/support/bulk-" + action, data=data).status_code == 400
+    assert temp_db.get_open_tickets_count() == len(ids)
+
+
+def test_only_selected_tickets_receive_forum_and_media_actions(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 5, open_n=4, with_forum=True)
+    client, _, mod = _client(temp_db, monkeypatch)
+    actions = []
+    monkeypatch.setattr(mod, "run_bulk_ticket_followup", lambda **kw: actions.append(kw))
+    result = client.post("/support/bulk-close?status=open&page=2", data=_selection([ids[1], ids[3]]))
+    assert result.location == "/support?status=open&page=2"
+    assert [temp_db.get_ticket(i)["status"] for i in ids] == ["open", "closed", "open", "closed", "closed"]
+    assert {t["ticket_id"] for t in actions[0]["forum_targets"]} == {ids[1], ids[3]}
+    assert actions[0]["media_ticket_ids"] == []
+    client.post("/support/bulk-delete", data=_selection([ids[1]]))
+    assert actions[1]["media_ticket_ids"] == [ids[1]]
+    assert [t["ticket_id"] for t in actions[1]["forum_targets"]] == [ids[1]]
+    assert not temp_db.get_ticket_messages(ids[1]) and temp_db.get_ticket(ids[1]) is None
+    assert all(temp_db.get_ticket_messages(i) for i in ids if i != ids[1])
+
+
+def test_all_matching_across_pages_respects_filter_and_cutoff(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 17, open_n=13)
+    client, _, _ = _client(temp_db, monkeypatch)
+    data = dict(scope="matching", total=13, through=ids[-1], ticket_id=ids[:10])
+    new = temp_db.create_support_ticket(7777)
+    assert client.post("/support/bulk-delete?status=waiting", data=data).status_code == 302
+    assert temp_db.get_all_tickets_count() == 5 and temp_db.get_ticket(new)
+    assert all(temp_db.get_ticket(i) for i in ids[13:])
+    assert not any(temp_db.get_ticket(i) for i in ids[:13])
+
+
+def test_select_all_from_last_page_only_closes_matching_tickets(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 13)
+    temp_db.add_support_message(ids[0], "admin", "Уже ответили")
+    client, _, _ = _client(temp_db, monkeypatch)
+    url = "/support/bulk-close?status=waiting&page=2"
+    data = dict(scope="matching", total=12, through=ids[-1], ticket_id=ids[-1:])
+    assert client.post(url, data=data).status_code == 400
+    assert temp_db.get_open_tickets_count() == 13
+    data["ticket_id"] = ids[-2:]
+    assert client.post(url, data=data).status_code == 302
+    assert temp_db.get_open_tickets_count() == 1
+    assert temp_db.get_ticket(ids[0])["status"] == "open"
+
+
+def test_changed_filter_membership_aborts_the_entire_selection(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 15)
+    client, _, _ = _client(temp_db, monkeypatch)
+    temp_db.set_ticket_status(ids[-1], "closed")
+    for data in (_selection([ids[0], ids[-1]]), dict(scope="matching", total=15, through=ids[-1], ticket_id=ids[:10])):
+        assert client.post("/support/bulk-delete?status=open", data=data).status_code == 302
+        assert temp_db.get_all_tickets_count() == 15
 
 
 def test_followup_paces_forum_calls(temp_db, monkeypatch):

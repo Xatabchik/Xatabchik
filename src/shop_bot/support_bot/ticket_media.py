@@ -9,7 +9,7 @@
 На тикет: не больше 10 файлов и 30 МБ суммарно. При удалении тикета
 каталог ``ticket_files/<ticket_id>/`` снимается вместе со строками БД.
 
-Тип файла определяется по magic bytes (jpeg/png/webp/pdf), не по имени
+Тип файла определяется по magic bytes (jpeg/png/pdf), не по имени
 и не по MIME Telegram. GIF не принимаем. Панель отдаёт MIME и nosniff.
 
 Вложения закрытого тикета хранятся ``TICKET_MEDIA_CLOSED_TTL_DAYS`` суток
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 TICKET_MEDIA_MAX_BYTES = 10 * 1024 * 1024
 TICKET_MEDIA_MAX_FILES = 10
 TICKET_MEDIA_MAX_TOTAL_BYTES = 30 * 1024 * 1024
-TICKET_MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".pdf")
+TICKET_MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".pdf")
 TICKET_MEDIA_CLOSED_TTL_DAYS = 7
 TICKET_MEDIA_PURGE_INTERVAL_SECONDS = 3600
 
@@ -39,15 +39,13 @@ _last_purge_monotonic = 0.0
 
 
 def detect_image_kind_bytes(head: bytes) -> tuple[str, str] | None:
-    """Расширение и MIME по сигнатуре. None — не jpeg/png/webp/pdf."""
+    """Разрешённые при загрузке расширение и MIME по сигнатуре."""
     if not head:
         return None
     if len(head) >= 3 and head.startswith(b"\xff\xd8\xff"):
         return ".jpg", "image/jpeg"
     if len(head) >= 8 and head.startswith(b"\x89PNG\r\n\x1a\n"):
         return ".png", "image/png"
-    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return ".webp", "image/webp"
     if len(head) >= 5 and head.startswith(b"%PDF-"):
         return ".pdf", "application/pdf"
     return None
@@ -59,6 +57,10 @@ def detect_image_kind(path: str) -> tuple[str, str] | None:
             head = fh.read(16)
     except OSError:
         return None
+    # Старые вложения остаются доступны в переписке. Новые файлы до
+    # проверки имеют суффикс .part, независимо от имени у отправителя.
+    if str(path).lower().endswith(".webp") and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp", "image/webp"
     return detect_image_kind_bytes(head)
 
 
@@ -469,7 +471,7 @@ def commit_ticket_image(part_path: str, dest_dir: str, stem: str) -> str | None:
             except OSError:
                 head_hex = "unreadable"
             logger.warning(
-                "Вложение тикета: не jpeg/png/webp/pdf, заголовок %s",
+                "Вложение тикета: не jpeg/png/pdf, заголовок %s",
                 head_hex,
             )
             _unlink_quiet(part_path)
@@ -506,14 +508,14 @@ def document_may_be_ticket_media(doc: Any) -> bool:
     """Документ можно скачать: картинка или PDF. Тип всё равно подтвердит magic."""
     mime = str(getattr(doc, "mime_type", None) or "").lower()
     name = str(getattr(doc, "file_name", None) or "").lower()
-    if mime.startswith("image/"):
+    if mime in ("image/jpeg", "image/png"):
         return True
     if mime in ("application/pdf", "application/x-pdf"):
         return True
     return name.endswith(TICKET_MEDIA_EXTS)
 
 
-def save_ticket_media_bytes(payload: bytes, ticket_id: int) -> str | None:
+def save_ticket_media_bytes(payload: bytes, ticket_id: int, *, purge: bool = True) -> str | None:
     """Сохраняет вложение из WebApp (байты), те же jail/квота/magic, что у бота.
 
     Возвращает ``<ticket_id>/<uuid>.ext`` или None.
@@ -524,7 +526,7 @@ def save_ticket_media_bytes(payload: bytes, ticket_id: int) -> str | None:
         logger.warning("Тикет %s: web-вложение больше лимита (%s)", ticket_id, len(payload))
         return None
     if detect_image_kind_bytes(payload[:16]) is None:
-        logger.warning("Тикет %s: web-вложение не jpeg/png/webp/pdf", ticket_id)
+        logger.warning("Тикет %s: web-вложение не jpeg/png/pdf", ticket_id)
         return None
     try:
         ticket_id = int(ticket_id)
@@ -552,7 +554,10 @@ def save_ticket_media_bytes(payload: bytes, ticket_id: int) -> str | None:
             _unlink_quiet(final_path)
             logger.warning("Тикет %s: квота после записи, файл удалён", ticket_id)
             return None
-        maybe_purge_expired_closed_ticket_media()
+        # The multi-file intake owns a write transaction. TTL cleanup uses
+        # its own SQLite connection and must run outside that transaction.
+        if purge:
+            maybe_purge_expired_closed_ticket_media()
         logger.info("Тикет %s: web-вложение сохранено %s", ticket_id, final_path)
         return f"{ticket_id}/{name}"
     except Exception as e:
@@ -620,7 +625,7 @@ async def save_ticket_media(bot: Any, message: Any, ticket_id: int) -> str | Non
             return None
         name = commit_ticket_image(part_path, folder, stem)
         if not name:
-            logger.warning("Тикет %s: файл отклонён (размер или не jpeg/png/webp/pdf)", ticket_id)
+            logger.warning("Тикет %s: файл отклонён (размер или не jpeg/png/pdf)", ticket_id)
             return None
         final_path = os.path.join(folder, name)
         count, total = ticket_folder_usage(folder)
