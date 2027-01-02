@@ -165,7 +165,9 @@ def _router_handlers(observer: str):
 
 def test_registered_handler_counts(temp_db):
     """Число зарегистрированных хендлеров на каждый тип события."""
-    assert len(_router_handlers("message")) == 27
+    messages = _router_handlers("message")
+    assert len(messages) == 28
+    assert messages.count("payment_support") == 1
     callbacks = _router_handlers("callback_query")
     assert len(callbacks) == 142
     assert callbacks.count("leave_phone_for_menu") == callbacks.count("open_contest") == 1

@@ -1,31 +1,40 @@
+import asyncio
+import json
 import logging
-from aiogram import Bot, Router, F, types, html
-from aiogram.filters import CommandStart
+from dataclasses import asdict
+from html import escape
+from time import time
+from weakref import WeakValueDictionary
+
+from aiogram import Bot, Router, F, types
+from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramBadRequest
 
+from shop_bot import smart_support
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
-    create_support_ticket,
     add_support_message,
     get_user_tickets,
     get_ticket,
     get_ticket_messages,
     set_ticket_status,
-    update_ticket_thread_info,
     get_ticket_by_thread,
-    get_or_create_open_ticket,
     update_ticket_subject,
     delete_ticket,
     is_admin,
-    get_admin_ids,
     get_user,
     ban_user,
     unban_user,
 )
 from shop_bot.support_bot.ticket_media import save_ticket_media
+from . import forum
+from .draft import Draft, FILES
+from .draft_media import read_attachment, validate_attachment
+from .draft_view import screen
+from .ticket_view import actions, button, can_request_refund, keyboard, menu, ticket_history, ticket_list
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +51,29 @@ class AdminDialog(StatesGroup):
 def get_support_router() -> Router:
     router = Router()
 
-    def _user_main_reply_kb() -> types.ReplyKeyboardMarkup:
-        return types.ReplyKeyboardMarkup(
-            keyboard=[
-                [types.KeyboardButton(text="✍️ Новое обращение")],
-                [types.KeyboardButton(text="📨 Мои обращения")],
-            ],
-            resize_keyboard=True
-        )
+    # Диспетчер обрабатывает апдейты параллельно. Два файла альбома и
+    # повторный клик должны видеть уже обновлённое состояние одного диалога.
+    locks = WeakValueDictionary()
+
+    @router.message.outer_middleware()
+    @router.callback_query.outer_middleware()
+    async def serialize_dialog(handler, event, data):
+        message = event.message if isinstance(event, types.CallbackQuery) else event
+        if not message or message.chat.type != "private":
+            return await handler(event, data)
+        async with locks.setdefault(event.from_user.id, asyncio.Lock()):
+            state = data["state"]
+            data["raw_state"] = await state.get_state()
+            if _is_user_banned(event.from_user.id):
+                await state.clear()
+                if isinstance(event, types.CallbackQuery):
+                    await event.answer()
+                await message.answer(
+                    "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота.",
+                    reply_markup=_support_contact_markup(),
+                )
+                return
+            return await handler(event, data)
 
     def _is_user_banned(user_id: int) -> bool:
         if not user_id:
@@ -57,13 +81,14 @@ def get_support_router() -> Router:
         try:
             user = get_user(int(user_id)) or {}
         except Exception:
-            return False
+            logger.exception("Не удалось проверить блокировку пользователя")
+            return True
         return bool(user.get('is_banned'))
 
     def _get_latest_open_ticket(user_id: int) -> dict | None:
         try:
             tickets = get_user_tickets(user_id) or []
-            open_tickets = [t for t in tickets if t.get('status') == 'open']
+            open_tickets = [t for t in tickets if t.get('status') == 'open' and t.get("user_id") == user_id]
             if not open_tickets:
                 return None
             return max(open_tickets, key=lambda t: int(t['ticket_id']))
@@ -114,384 +139,290 @@ def get_support_router() -> Router:
         return types.InlineKeyboardMarkup(inline_keyboard=inline_kb)
 
     async def _is_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
-        is_admin_by_setting = is_admin(user_id)
-        is_admin_in_chat = False
+        if is_admin(user_id):
+            return True
         try:
             member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)
-            is_admin_in_chat = member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR]
+            return member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR]
         except Exception:
-            pass
-        return bool(is_admin_by_setting or is_admin_in_chat)
+            return False
+
+    async def _admin_ticket(callback: types.CallbackQuery, bot: Bot):
+        message = callback.message
+        thread_id = getattr(message, "message_thread_id", None)
+        if not thread_id or message.chat.type != "supergroup":
+            return None
+        try:
+            tid = int(callback.data.rsplit("_", 1)[1])
+        except (IndexError, ValueError):
+            return None
+        if not 0 < tid < 2**63:
+            return None
+        ticket = get_ticket(tid)
+        if (not ticket or str(ticket.get("forum_chat_id")) != str(message.chat.id)
+                or ticket.get("message_thread_id") != thread_id):
+            return None
+        if not await _is_admin(bot, message.chat.id, callback.from_user.id):
+            return None
+        return ticket
+
+    async def _show_draft(send, state, draft, error=None):
+        text, markup = screen(draft)
+        await state.set_data({"draft": asdict(draft)})
+        await state.set_state(SupportDialog.waiting_for_message)
+        if error:
+            text = f"⚠️ {escape(str(error))}\n\n{text}"
+        await send(text, reply_markup=markup)
+
+    async def _begin(send, state, user_id, *, idea=False, payments_only=False):
+        await state.clear()
+        existing = _get_latest_open_ticket(user_id)
+        if existing:
+            tid = existing["ticket_id"]
+            await send(
+                f"У вас уже есть открытый тикет #{tid}. Продолжите переписку или закройте его перед созданием нового.",
+                reply_markup=keyboard(button("Открыть переписку", f"support_view_{tid}"), *actions(existing)),
+            )
+            return
+        draft = Draft(user_id, payments_only=payments_only)
+        if idea:
+            draft.choose_category("idea")
+        await _show_draft(send, state, draft)
+
+    async def _load(state, uid):
+        raw = (await state.get_data()).get("draft")
+        if not raw or raw["user_id"] != uid:
+            return None
+        if raw["expires"] <= time():
+            await state.clear()
+            return None
+        return Draft(**raw)
 
     @router.message(CommandStart(), F.chat.type == "private")
-    async def start_handler(message: types.Message, state: FSMContext, bot: Bot):
-        args = (message.text or "").split(maxsplit=1)
-        arg = None
-        if len(args) > 1:
-            arg = args[1].strip()
-        if arg == "new":
-            existing = _get_latest_open_ticket(message.from_user.id)
-            if existing:
-                await message.answer(
-                    f"У вас уже есть открытый тикет #{existing['ticket_id']}. Пожалуйста, продолжайте переписку в этом тикете. Новый тикет можно создать после его закрытия."
-                )
-            else:
-                await message.answer("📝 Кратко опишите тему обращения (например, 'Проблема с подключением')")
-                await state.set_state(SupportDialog.waiting_for_subject)
+    async def start_handler(message: types.Message, state: FSMContext):
+        arg = (message.text or "").partition(" ")[2].strip()
+        if arg in ("new", "idea", "paysupport"):
+            await _begin(message.answer, state, message.from_user.id,
+                         idea=arg == "idea", payments_only=arg == "paysupport")
             return
-        if _is_user_banned(message.from_user.id):
-            banned_text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            markup = _support_contact_markup()
-            if markup:
-                await message.answer(banned_text, reply_markup=markup)
-            else:
-                await message.answer(banned_text)
-            await state.clear()
-            return
-
-        support_text = get_setting("support_text") or "Раздел поддержки. Вы можете создать обращение или открыть существующее."
+        await state.clear()
         await message.answer(
-            support_text,
-            reply_markup=types.ReplyKeyboardMarkup(
-                keyboard=[
-                    [types.KeyboardButton(text="✍️ Новое обращение")],
-                    [types.KeyboardButton(text="📨 Мои обращения")],
-                ],
-                resize_keyboard=True
-            ),
+            get_setting("support_text") or "Раздел поддержки. Вы можете создать обращение или открыть существующее.",
+            reply_markup=menu(),
         )
 
-    @router.callback_query(F.data == "support_new_ticket")
+    @router.message(Command("paysupport"), F.chat.type == "private")
+    async def payment_support(message: types.Message, state: FSMContext):
+        await _begin(message.answer, state, message.from_user.id, payments_only=True)
+
+    @router.message(Command("cancel"), F.chat.type == "private")
+    async def cancel(message: types.Message, state: FSMContext):
+        await state.clear()
+        await message.answer("Отменено.", reply_markup=menu())
+
+    @router.message(F.text.in_({"▶️ Начать", "✍️ Новое обращение", "💡 Предложить идею"}), F.chat.type == "private")
+    async def new_ticket_text_button(message: types.Message, state: FSMContext):
+        await _begin(message.answer, state, message.from_user.id, idea=message.text == "💡 Предложить идею")
+
+    @router.callback_query(F.data == "support_new_ticket", F.message.chat.type == "private")
     async def support_new_ticket_handler(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer()
-        if _is_user_banned(callback.from_user.id):
-            text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
+        await _begin(callback.message.edit_text, state, callback.from_user.id)
+
+    @router.message(F.text == "📨 Мои обращения", F.chat.type == "private")
+    async def my_tickets_text_button(message: types.Message, state: FSMContext):
+        await state.clear()
+        text, markup = ticket_list(get_user_tickets(message.from_user.id))
+        await message.answer(text, reply_markup=markup)
+
+    def _owned(uid, tid, *, opened=False):
+        ticket = get_ticket(tid) if tid and 0 < tid < 2**63 else None
+        if not ticket or ticket["user_id"] != uid or (opened and ticket["status"] != "open"):
+            return None
+        return ticket
+
+    @router.callback_query(F.data.regexp(r"^support_refund_\d{1,19}$"), F.message.chat.type == "private")
+    async def request_refund(callback: types.CallbackQuery, state: FSMContext):
+        uid, tid = callback.from_user.id, int(callback.data.rsplit("_", 1)[1])
+        ticket = _owned(uid, tid, opened=True)
+        if not ticket or not can_request_refund(ticket):
+            await callback.answer("Запрос возврата недоступен для этого обращения.", show_alert=True)
+            return
+        await callback.answer()
+        draft = Draft(
+            uid, existing_ticket_id=tid, existing_payment_id=ticket.get("payment_id"),
+            receipt_on_file=smart_support.reusable_receipt(uid, tid),
+            data={"category": "refund"}, step="payments",
+        )
+        if ticket.get("payment_id"):
             try:
-                await callback.answer(text, show_alert=True)
-            except Exception:
-                pass
-            markup = _support_contact_markup()
-            if markup:
-                await callback.message.answer(text, reply_markup=markup)
+                payment = json.loads(ticket.get("payment_snapshot") or "{}")
+            except ValueError:
+                payment = {}
+            if isinstance(payment, dict) and payment.get("payment_id") == ticket["payment_id"]:
+                draft.choose_payment(payment)
+                draft.history.clear()
+        await _show_draft(callback.message.edit_text, state, draft)
+
+    async def _submit(bot, message, user, state, draft):
+        if draft.existing_ticket_id:
+            ticket = _owned(user.id, draft.existing_ticket_id, opened=True)
+            if not ticket or not can_request_refund(ticket):
+                await state.clear()
+                await message.answer("Запрос возврата недоступен для этого обращения.", reply_markup=menu())
+                return
+            if draft.reuse_receipt and not smart_support.reusable_receipt(user.id, draft.existing_ticket_id):
+                draft.receipt_on_file = False
+                draft.go("receipt")
+                await _show_draft(message.answer, state, draft, "Чек в обращении больше недоступен.")
+                return
+        try:
+            files = {
+                kind: await read_attachment(bot, file_id, image_only=kind != "receipt" or draft.image_only)
+                for kind, file_id in draft.files.items()
+            }
+            kwargs = {"existing_ticket_id": draft.existing_ticket_id} if draft.existing_ticket_id else {}
+            tid = await asyncio.to_thread(smart_support.submit, user.id, draft.data, files, **kwargs)
+        except ValueError as exc:
+            if not draft.existing_ticket_id and _get_latest_open_ticket(user.id):
+                await _begin(message.answer, state, user.id)
             else:
-                await callback.message.answer(text)
-            await state.clear()
+                await _show_draft(message.answer, state, draft, exc)
             return
-        existing = _get_latest_open_ticket(callback.from_user.id)
-        if existing:
-            await callback.message.edit_text(
-                f"У вас уже есть открытый тикет #{existing['ticket_id']}. Продолжайте переписку в нём. Новый тикет можно создать после закрытия текущего."
-            )
+        except Exception:
+            logger.exception("Ошибка регистрации обращения")
+            await _show_draft(message.answer, state, draft, "Не удалось отправить обращение. Попробуйте ещё раз.")
+            return
+        await state.clear()
+        ticket = _owned(user.id, tid)
+        if not ticket:
+            await message.answer(f"Обращение #{tid} сохранено.", reply_markup=menu())
+            return
+        text = (f"Обращение зарегистрировано. Проверим оплату и условия возврата, затем сообщим решение. Тикет #{tid}."
+                if draft.category == "refund" else f"✅ Обращение создано: #{tid}. Мы ответим вам как можно скорее.")
+        try:
+            await message.answer(text, reply_markup=menu())
+            text, markup = ticket_history(ticket, get_ticket_messages(tid))
+            await message.answer(text, reply_markup=markup)
+        finally:
+            await forum.notify(bot, ticket, user, _admin_actions_kb, draft=draft, files=files)
+
+    @router.callback_query(F.data.startswith("draft:"), F.message.chat.type == "private")
+    async def draft_button(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+        draft = await _load(state, callback.from_user.id)
+        if not draft or callback.data not in draft.buttons:
+            await callback.answer("Кнопка устарела. Используйте последнее сообщение или начните заново.", show_alert=True)
+            return
+        await callback.answer()
+        action, value = draft.buttons[callback.data]
+        if action in ("cancel", "wait"):
+            await state.clear()
+            await callback.message.edit_text("Обращение не отправлено. При необходимости напишите нам снова.")
+        elif action == "submit":
+            await _submit(bot, callback.message, callback.from_user, state, draft)
         else:
-            await callback.message.edit_text("📝 Кратко опишите тему обращения (например, 'Проблема с подключением')")
-            await state.set_state(SupportDialog.waiting_for_subject)
+            try:
+                draft.choose(action, value)
+                await _show_draft(callback.message.edit_text, state, draft)
+            except ValueError as exc:
+                await callback.message.answer(escape(str(exc)))
 
-    @router.message(SupportDialog.waiting_for_subject, F.chat.type == "private")
-    async def support_subject_received(message: types.Message, state: FSMContext):
-        if _is_user_banned(message.from_user.id):
-            banned_text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            markup = _support_contact_markup()
-            if markup:
-                await message.answer(banned_text, reply_markup=markup)
-            else:
-                await message.answer(banned_text)
-            await state.clear()
-            return
-        subject = (message.text or "").strip()
-        await state.update_data(subject=subject)
-        await message.answer("✉️ Опишите проблему максимально подробно одним сообщением.")
-        await state.set_state(SupportDialog.waiting_for_message)
-
-    async def _save_ticket_media(bot: Bot, message: types.Message, ticket_id: int):
-        # Логика и лимит 10 МБ — в ticket_media.save_ticket_media.
-        # Хендлеры магазина не трогаем; отказ по размеру возвращает None,
-        # текст обращения сохраняется как раньше.
+    async def _save_ticket_media(bot, message, ticket_id=None, *, image_only=False):
+        if ticket_id is None:
+            return await validate_attachment(bot, message, image_only=image_only)
         return await save_ticket_media(bot, message, ticket_id)
 
-    @router.message(SupportDialog.waiting_for_message, F.chat.type == "private")
+    @router.message(StateFilter(SupportDialog.waiting_for_subject, SupportDialog.waiting_for_message), F.chat.type == "private")
     async def support_message_received(message: types.Message, state: FSMContext, bot: Bot):
-        if _is_user_banned(message.from_user.id):
-            banned_text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            markup = _support_contact_markup()
-            if markup:
-                await message.answer(banned_text, reply_markup=markup)
+        draft = await _load(state, message.from_user.id)
+        if not draft:
+            await _begin(message.answer, state, message.from_user.id)
+            return
+        text = (message.text or "").strip()
+        try:
+            if draft.step in FILES:
+                _media = await _save_ticket_media(bot, message, image_only=draft.step != "receipt" or draft.image_only)
+                draft.use_file(draft.step, media=_media, caption=(message.caption or "").strip())
+            elif draft.step == "custom":
+                draft.set_field(draft.history[-1][0], text)
+            elif draft.step in ("idea", "review"):
+                if not text or len(text) > 3500 or text.startswith("/"):
+                    raise ValueError("Пришлите непустое текстовое сообщение до 3500 символов.")
+                draft.data["text"] = text
+                if draft.step == "idea":
+                    await _submit(bot, message, message.from_user, state, draft)
+                    return
             else:
-                await message.answer(banned_text)
-            await state.clear()
+                raise ValueError("Выберите вариант кнопкой.")
+        except ValueError as exc:
+            await _show_draft(message.answer, state, draft, exc)
             return
-        user_id = message.from_user.id
-        data = await state.get_data()
-        raw_subject = (data.get("subject") or "").strip()
-        subject = raw_subject if raw_subject else "Обращение без темы"
-        ticket_id, created_new = get_or_create_open_ticket(user_id, subject)
-        if not ticket_id:
-            await message.answer("❌ Не удалось создать обращение. Попробуйте позже.")
-            await state.clear()
-            return
-        _media = await _save_ticket_media(bot, message, ticket_id)
-        add_support_message(
-            ticket_id,
-            sender="user",
-            content=(message.text or message.caption or ""),
-            media=_media,
-        )
-        ticket = get_ticket(ticket_id)
-        support_forum_chat_id = get_setting("support_forum_chat_id")
-        thread_id = None
-        if support_forum_chat_id and not (ticket and ticket.get('message_thread_id')):
-            try:
-                chat_id = int(support_forum_chat_id)
-                author_tag = (
-                    (message.from_user.username and f"@{message.from_user.username}")
-                    or (message.from_user.full_name if message.from_user else None)
-                    or str(user_id)
-                )
-                subj_full = (subject or 'Обращение без темы')
-                is_star = subj_full.strip().startswith('⭐')
-                display_subj = (subj_full.lstrip('⭐️ ').strip() if is_star else subj_full)
-                trimmed_subject = display_subj[:40]
-                important_prefix = '🔴 Важно: ' if is_star else ''
-                topic_name = f"#{ticket_id} {important_prefix}{trimmed_subject} • от {author_tag}"
-                forum_topic = await bot.create_forum_topic(chat_id=chat_id, name=topic_name)
-                thread_id = forum_topic.message_thread_id
-                update_ticket_thread_info(ticket_id, str(chat_id), int(thread_id))
-                subj_display = (subject or '—')
-                header = (
-                    "🆘 Новое обращение\n"
-                    f"Тикет: #{ticket_id}\n"
-                    f"Пользователь: @{message.from_user.username or message.from_user.full_name} (ID: {user_id})\n"
-                    f"Тема: {subj_display} — от @{message.from_user.username or message.from_user.full_name} (ID: {user_id})\n\n"
-                    f"Сообщение:\n{message.text or ''}"
-                )
-                await bot.send_message(chat_id=chat_id, text=header, message_thread_id=thread_id, reply_markup=_admin_actions_kb(ticket_id))
-            except Exception as e:
-                logger.warning(f"Не удалось создать тему форума или отправить сообщение для тикета {ticket_id}: {e}")
-        try:
-            ticket = get_ticket(ticket_id)
-            forum_chat_id = ticket and ticket.get('forum_chat_id')
-            thread_id = ticket and ticket.get('message_thread_id')
-            if forum_chat_id and thread_id:
-                username = (message.from_user.username and f"@{message.from_user.username}") or message.from_user.full_name or str(message.from_user.id)
-                await bot.send_message(
-                    chat_id=int(forum_chat_id),
-                    text=(
-                        f"🆕 Новое обращение от {username} (ID: {message.from_user.id}) по тикету #{ticket_id}:" if created_new
-                        else f"✉️ Новое сообщение по тикету #{ticket_id} от {username} (ID: {message.from_user.id}):"
-                    ),
-                    message_thread_id=int(thread_id)
-                )
-                await bot.copy_message(
-                    chat_id=int(forum_chat_id),
-                    from_chat_id=message.chat.id,
-                    message_id=message.message_id,
-                    message_thread_id=int(thread_id)
-                )
-        except Exception as e:
-            logger.warning(f"Не удалось отзеркалить сообщение пользователя в форум: {e}")
+        await _show_draft(message.answer, state, draft)
+
+    @router.callback_query(F.data.regexp(r"^support_(my_tickets|list_\d{1,8})$"), F.message.chat.type == "private")
+    async def support_my_tickets_handler(callback: types.CallbackQuery, state: FSMContext):
+        await callback.answer()
         await state.clear()
-        if created_new:
-            await message.answer(
-                f"✅ Обращение создано: #{ticket_id}. Мы ответим вам как можно скорее.",
-                reply_markup=_user_main_reply_kb()
-            )
-        else:
-            await message.answer(
-                f"✉️ Сообщение добавлено в ваш открытый тикет #{ticket_id}.",
-                reply_markup=_user_main_reply_kb()
-            )
+        page = 0 if callback.data == "support_my_tickets" else int(callback.data.split("_")[-1])
+        text, markup = ticket_list(get_user_tickets(callback.from_user.id), page)
+        await callback.message.edit_text(text, reply_markup=markup)
 
-        try:
-            for aid in get_admin_ids():
-                try:
-                    await bot.send_message(
-                        int(aid),
-                        (
-                            "🆘 Новое обращение в поддержку\n"
-                            f"ID тикета: #{ticket_id}\n"
-                            f"От пользователя: @{message.from_user.username or message.from_user.full_name} (ID: {user_id})\n"
-                            f"Тема: {subject or '—'}\n\n"
-                            f"Сообщение:\n{message.text or ''}"
-                        )
-                    )
-                except Exception:
-                    pass
-        except Exception as e:
-            logger.warning(f"Не удалось уведомить админов о тикете {ticket_id}: {e}")
-
-    @router.callback_query(F.data == "support_my_tickets")
-    async def support_my_tickets_handler(callback: types.CallbackQuery):
+    @router.callback_query(F.data.regexp(r"^support_view_\d{1,19}(_\d{1,8})?$"), F.message.chat.type == "private")
+    async def support_view_ticket_handler(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer()
-        tickets = get_user_tickets(callback.from_user.id)
-        text = "Ваши обращения:" if tickets else "У вас пока нет обращений."
-        rows = []
-        if tickets:
-            for t in tickets:
-                status_text = "🟢 Открыт" if t.get('status') == 'open' else "🔒 Закрыт"
-                is_star = (t.get('subject') or '').startswith('⭐ ')
-                star = '⭐ ' if is_star else ''
-                title = f"{star}#{t['ticket_id']} • {status_text}"
-                if t.get('subject'):
-                    title += f" • {t['subject'][:20]}"
-                rows.append([types.InlineKeyboardButton(text=title, callback_data=f"support_view_{t['ticket_id']}")])
-        await callback.message.edit_text(text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
-
-    @router.callback_query(F.data.startswith("support_view_"))
-    async def support_view_ticket_handler(callback: types.CallbackQuery):
-        await callback.answer()
-        ticket_id = int(callback.data.split("_")[-1])
-        ticket = get_ticket(ticket_id)
-        if not ticket or ticket.get('user_id') != callback.from_user.id:
+        parts = callback.data.split("_")
+        ticket_id = int(parts[2])
+        ticket = _owned(callback.from_user.id, ticket_id)
+        if not ticket:
             await callback.message.edit_text("Тикет не найден или доступ запрещён.")
             return
-        messages = get_ticket_messages(ticket_id)
-        human_status = "🟢 Открыт" if ticket.get('status') == 'open' else "🔒 Закрыт"
-        is_star = (ticket.get('subject') or '').startswith('⭐ ')
-        star_line = "⭐ Важно" if is_star else "—"
-        parts = [
-            f"🧾 Тикет #{ticket_id} — статус: {human_status}",
-            f"Тема: {ticket.get('subject') or '—'}",
-            f"Важность: {star_line}",
-            ""
-        ]
-        for m in messages:
-            if m.get('sender') == 'note':
-                continue
-            who = "Вы" if m.get('sender') == 'user' else 'Поддержка'
-            created = m.get('created_at')
-            parts.append(f"{who} ({created}):\n{m.get('content','')}\n")
-        final_text = "\n".join(parts)
-        is_open = (ticket.get('status') == 'open')
-        buttons = []
-        if is_open:
-            buttons.append([types.InlineKeyboardButton(text="💬 Ответить", callback_data=f"support_reply_{ticket_id}")])
-            buttons.append([types.InlineKeyboardButton(text="✅ Закрыть", callback_data=f"support_close_{ticket_id}")])
-        buttons.append([types.InlineKeyboardButton(text="⬅️ К списку", callback_data="support_my_tickets")])
-        await callback.message.edit_text(final_text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
+        await state.clear()
+        page = int(parts[3]) if len(parts) == 4 else None
+        text, markup = ticket_history(ticket, get_ticket_messages(ticket_id), page)
+        await callback.message.edit_text(text, reply_markup=markup)
 
-    @router.callback_query(F.data.startswith("support_reply_"))
+    @router.callback_query(F.data.regexp(r"^support_reply_\d{1,19}$"), F.message.chat.type == "private")
     async def support_reply_prompt_handler(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer()
         ticket_id = int(callback.data.split("_")[-1])
-        ticket = get_ticket(ticket_id)
-        if _is_user_banned(callback.from_user.id):
-            text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            try:
-                await callback.answer(text, show_alert=True)
-            except Exception:
-                pass
-            markup = _support_contact_markup()
-            if markup:
-                await callback.message.edit_text(text, reply_markup=markup)
-            else:
-                await callback.message.edit_text(text)
-            await state.clear()
-            return
-        if not ticket or ticket.get('user_id') != callback.from_user.id or ticket.get('status') != 'open':
+        if not _owned(callback.from_user.id, ticket_id, opened=True):
             await callback.message.edit_text("Нельзя ответить на этот тикет.")
             return
-        await state.update_data(reply_ticket_id=ticket_id)
-        await callback.message.edit_text("Напишите ваш ответ одним сообщением.")
+        await state.set_data({"reply_ticket_id": ticket_id})
+        await callback.message.edit_text("Напишите ваш ответ одним сообщением.",
+                                         reply_markup=keyboard(button("Отмена", f"support_view_{ticket_id}")))
         await state.set_state(SupportDialog.waiting_for_reply)
 
     @router.message(SupportDialog.waiting_for_reply, F.chat.type == "private")
     async def support_reply_received(message: types.Message, state: FSMContext, bot: Bot):
-        if _is_user_banned(message.from_user.id):
-            banned_text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            markup = _support_contact_markup()
-            if markup:
-                await message.answer(banned_text, reply_markup=markup)
-            else:
-                await message.answer(banned_text)
-            await state.clear()
-            return
         data = await state.get_data()
         ticket_id = data.get('reply_ticket_id')
-        ticket = get_ticket(ticket_id)
-        if not ticket or ticket.get('user_id') != message.from_user.id or ticket.get('status') != 'open':
+        if not _owned(message.from_user.id, ticket_id, opened=True):
             await message.answer("Нельзя ответить на этот тикет.")
             await state.clear()
             return
         _media = await _save_ticket_media(bot, message, ticket_id)
-        add_support_message(
-            ticket_id,
-            sender='user',
-            content=(message.text or message.caption or ''),
-            media=_media,
-        )
+        await _reply(bot, message, state, ticket_id, media=_media, explicit=True)
+
+    async def _reply(bot, message, state, ticket_id, *, media, explicit=False):
+        content = message.text or message.caption or ""
+        if not content.strip() and not media:
+            await message.answer("Пришлите текст, изображение или PDF до 10 МБ.")
+            return
+        # За время загрузки файла тикет мог быть закрыт в другом канале.
+        ticket = _owned(message.from_user.id, ticket_id, opened=True)
+        if not ticket or not add_support_message(ticket_id, sender="user", content=content, media=media):
+            await state.clear()
+            await message.answer("Не удалось отправить сообщение. Проверьте, что тикет открыт.")
+            return
         await state.clear()
-        await message.answer("Сообщение отправлено.")
+        text = "Сообщение отправлено." if explicit else f"✉️ Сообщение добавлено в ваш открытый тикет #{ticket_id}."
+        if not media and (message.photo or message.document):
+            text += " Не удалось сохранить вложение."
         try:
-            forum_chat_id = ticket.get('forum_chat_id')
-            thread_id = ticket.get('message_thread_id')
-            if not (forum_chat_id and thread_id):
-                support_forum_chat_id = get_setting("support_forum_chat_id")
-                if support_forum_chat_id:
-                    try:
-                        chat_id = int(support_forum_chat_id)
-                        subj_full = (ticket.get('subject') or 'Обращение без темы')
-                        is_star = subj_full.strip().startswith('⭐')
-                        display_subj = (subj_full.lstrip('⭐️ ').strip() if is_star else subj_full)
-                        trimmed_subject = display_subj[:40]
-                        author_tag = (
-                            (message.from_user.username and f"@{message.from_user.username}")
-                            or (message.from_user.full_name if message.from_user else None)
-                            or str(message.from_user.id)
-                        )
-                        important_prefix = '🔴 Важно: ' if is_star else ''
-                        topic_name = f"#{ticket_id} {important_prefix}{trimmed_subject} • от {author_tag}"
-                        forum_topic = await bot.create_forum_topic(chat_id=chat_id, name=topic_name)
-                        thread_id = forum_topic.message_thread_id
-                        forum_chat_id = chat_id
-                        update_ticket_thread_info(ticket_id, str(chat_id), int(thread_id))
-                        subj_display = (ticket.get('subject') or '—')
-                        header = (
-                            "📌 Тред создан автоматически\n"
-                            f"Тикет: #{ticket_id}\n"
-                            f"Пользователь: ID {ticket.get('user_id')}\n"
-                            f"Тема: {subj_display} — от ID {ticket.get('user_id')}"
-                        )
-                        await bot.send_message(chat_id=chat_id, text=header, message_thread_id=thread_id, reply_markup=_admin_actions_kb(ticket_id))
-                    except Exception as e:
-                        logger.warning(f"Не удалось автоматически создать тему форума для тикета {ticket_id}: {e}")
-            if forum_chat_id and thread_id:
-                try:
-                    subj_full = (ticket.get('subject') or 'Обращение без темы')
-                    is_star = subj_full.strip().startswith('⭐')
-                    display_subj = (subj_full.lstrip('⭐️ ').strip() if is_star else subj_full)
-                    trimmed = display_subj[:40]
-                    author_tag = (
-                        (message.from_user.username and f"@{message.from_user.username}")
-                        or (message.from_user.full_name if message.from_user else None)
-                        or str(message.from_user.id)
-                    )
-                    important_prefix = '🔴 Важно: ' if is_star else ''
-                    topic_name = f"#{ticket_id} {important_prefix}{trimmed} • от {author_tag}"
-                    await bot.edit_forum_topic(chat_id=int(forum_chat_id), message_thread_id=int(thread_id), name=topic_name)
-                except Exception as e:
-                    logger.warning(f"Не удалось переименовать существующую тему для тикета {ticket_id}: {e}")
-                username = (message.from_user.username and f"@{message.from_user.username}") or message.from_user.full_name or str(message.from_user.id)
-                await bot.send_message(
-                    chat_id=int(forum_chat_id),
-                    text=f"✉️ Новое сообщение по тикету #{ticket_id} от {username} (ID: {message.from_user.id}):",
-                    message_thread_id=int(thread_id)
-                )
-                await bot.copy_message(chat_id=int(forum_chat_id), from_chat_id=message.chat.id, message_id=message.message_id, message_thread_id=int(thread_id))
-        except Exception as e:
-            logger.warning(f"Не удалось отзеркалить ответ пользователя в форум: {e}")
-        admin_id = get_setting("admin_telegram_id")
-        if admin_id:
-            try:
-                await bot.send_message(
-                    int(admin_id),
-                    (
-                        "📩 Новое сообщение в тикете\n"
-                        f"ID тикета: #{ticket_id}\n"
-                        f"От пользователя: @{message.from_user.username or message.from_user.full_name} (ID: {message.from_user.id})\n\n"
-                        f"Сообщение:\n{message.text or ''}"
-                    )
-                )
-            except Exception as e:
-                logger.warning(f"Не удалось уведомить админа о сообщении тикета #{ticket_id}: {e}")
+            await message.answer(text, reply_markup=keyboard(*actions(ticket)))
+        finally:
+            await forum.notify(bot, ticket, message.from_user, _admin_actions_kb, message=message, media=media)
 
     @router.message(F.is_topic_message == True)
     async def forum_thread_message_handler(message: types.Message, bot: Bot, state: FSMContext):
@@ -503,49 +434,33 @@ def get_support_router() -> Router:
             ticket = get_ticket_by_thread(str(forum_chat_id), int(thread_id))
             if not ticket:
                 return
-            user_id = int(ticket.get('user_id'))
-            try:
-                current_state = await state.get_state()
-                if current_state == AdminDialog.waiting_for_note.state:
-                    note_body = (message.text or message.caption or '').strip()
-                    author_id = message.from_user.id if message.from_user else None
-                    if author_id:
-                        username = None
-                        if message.from_user.username:
-                            username = f"@{message.from_user.username}"
-                        else:
-                            username = message.from_user.full_name or str(author_id)
-                        note_text = f"[Заметка от {username} (ID: {author_id})]\n{note_body}"
-                    else:
-                        note_text = note_body
-                    add_support_message(int(ticket['ticket_id']), sender='note', content=note_text)
-                    await message.answer("📝 Внутренняя заметка сохранена.")
-                    await state.clear()
+            if not message.from_user or message.from_user.id == bot.id:
+                return
+            if not await _is_admin(bot, forum_chat_id, message.from_user.id):
+                return
+            if await state.get_state() == AdminDialog.waiting_for_note.state:
+                if (await state.get_data()).get("note_ticket_id") != ticket["ticket_id"]:
+                    await message.answer("Заметка не сохранена. Вернитесь в тему выбранного тикета.")
                     return
-            except Exception:
-                pass
-            me = await bot.get_me()
-            if message.from_user and message.from_user.id == me.id:
+                await admin_note_receive(message, state)
                 return
-
-            is_admin_by_setting = is_admin(message.from_user.id)
-            is_admin_in_chat = False
-            try:
-                member = await bot.get_chat_member(chat_id=forum_chat_id, user_id=message.from_user.id)
-                is_admin_in_chat = member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR]
-            except Exception:
-                pass
-            if not (is_admin_by_setting or is_admin_in_chat):
+            if ticket["status"] != "open":
+                await message.answer("Тикет закрыт. Чтобы ответить, сначала переоткройте его.")
                 return
+            user_id = int(ticket["user_id"])
             content = (message.text or message.caption or "").strip()
             _media = await _save_ticket_media(bot, message, int(ticket['ticket_id']))
             if content or _media:
-                add_support_message(
+                if not add_support_message(
                     ticket_id=int(ticket['ticket_id']),
                     sender='admin',
                     content=content,
                     media=_media,
-                )
+                ):
+                    await message.answer("Не удалось сохранить ответ. Проверьте статус тикета.")
+                    return
+            else:
+                return
             header = await bot.send_message(
                 chat_id=user_id,
                 text=f"💬 Ответ поддержки по тикету #{ticket['ticket_id']}"
@@ -559,23 +474,42 @@ def get_support_router() -> Router:
                 )
             except Exception:
                 if content:
-                    await bot.send_message(chat_id=user_id, text=content)
+                    await bot.send_message(chat_id=user_id, text=escape(content))
+                else:
+                    await message.answer("Не удалось доставить вложение пользователю.")
         except Exception as e:
             logger.warning(f"Не удалось передать сообщение темы форума: {e}")
+            await message.answer("Не удалось передать ответ пользователю.")
 
-    @router.callback_query(F.data.startswith("support_close_"))
-    async def support_close_ticket_handler(callback: types.CallbackQuery, bot: Bot):
+    @router.callback_query(F.data.regexp(r"^support_(close|confirm)_\d{1,19}$"), F.message.chat.type == "private")
+    async def support_close_ticket_handler(callback: types.CallbackQuery, bot: Bot, state: FSMContext):
         await callback.answer()
         ticket_id = int(callback.data.split("_")[-1])
-        ticket = get_ticket(ticket_id)
-        if not ticket or ticket.get('user_id') != callback.from_user.id:
+        ticket = _owned(callback.from_user.id, ticket_id)
+        if not ticket:
             await callback.message.edit_text("Тикет не найден или доступ запрещён.")
             return
-        if ticket.get('status') == 'closed':
+        if ticket.get('status') != 'open':
             await callback.message.edit_text("Тикет уже закрыт.")
+            return
+        if callback.data.startswith("support_close_"):
+            await state.clear()
+            await state.update_data(confirm_close=ticket_id)
+            await callback.message.edit_text(
+                f"Закрыть тикет #{ticket_id}?",
+                reply_markup=keyboard(button("Да, закрыть", f"support_confirm_{ticket_id}"),
+                                      button("Отмена", f"support_view_{ticket_id}")),
+            )
+            return
+        if (await state.get_data()).get("confirm_close") != ticket_id:
+            await callback.message.edit_text(
+                "Подтверждение устарело. Откройте тикет ещё раз.",
+                reply_markup=keyboard(button("К тикету", f"support_view_{ticket_id}")),
+            )
             return
         ok = set_ticket_status(ticket_id, 'closed')
         if ok:
+            await state.clear()
             try:
                 forum_chat_id = ticket.get('forum_chat_id')
                 thread_id = ticket.get('message_thread_id') or getattr(callback.message, 'message_thread_id', None)
@@ -584,7 +518,7 @@ def get_support_router() -> Router:
                         username = (callback.from_user.username and f"@{callback.from_user.username}") or callback.from_user.full_name or str(callback.from_user.id)
                         await bot.send_message(
                             chat_id=int(forum_chat_id),
-                            text=f"✅ Пользователь {username} закрыл тикет #{ticket_id}.",
+                            text=f"✅ Пользователь {escape(username)} закрыл тикет #{ticket_id}.",
                             message_thread_id=int(thread_id)
                         )
                         await bot.send_message(
@@ -603,7 +537,7 @@ def get_support_router() -> Router:
                 logger.warning(f"Не удалось закрыть тему форума для тикета {ticket_id} из бота: {e}")
             await callback.message.edit_text("✅ Тикет закрыт.", reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="⬅️ К списку", callback_data="support_my_tickets")]]))
             try:
-                await callback.message.answer("Меню поддержки:", reply_markup=_user_main_reply_kb())
+                await callback.message.answer("Меню поддержки:", reply_markup=menu())
             except Exception:
                 pass
         else:
@@ -612,17 +546,10 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_close_"))
     async def admin_close_ticket(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
+        ticket = await _admin_ticket(callback, bot)
+        if not ticket or ticket["status"] != "open":
             return
-        ticket = get_ticket(ticket_id)
-        if not ticket:
-            await callback.message.edit_text("Тикет не найден.")
-            return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id, forum_chat_id = ticket["ticket_id"], callback.message.chat.id
         if set_ticket_status(ticket_id, 'closed'):
             try:
                 thread_id = ticket.get('message_thread_id') or getattr(callback.message, 'message_thread_id', None)
@@ -651,16 +578,12 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_reopen_"))
     async def admin_reopen_ticket(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
+        ticket = await _admin_ticket(callback, bot)
+        if not ticket or ticket["status"] != "closed":
             return
-        ticket = get_ticket(ticket_id)
-        if not ticket:
-            await callback.message.edit_text("Тикет не найден.")
-            return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
+        ticket_id, forum_chat_id = ticket["ticket_id"], callback.message.chat.id
+        if _get_latest_open_ticket(ticket["user_id"]):
+            await callback.message.answer("У пользователя уже есть другое открытое обращение.")
             return
         if set_ticket_status(ticket_id, 'open'):
             try:
@@ -690,21 +613,10 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_delete_"))
     async def admin_delete_ticket(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
-
-            try:
-                await callback.answer("Тикет уже удалён или не найден.", show_alert=False)
-            except Exception:
-                pass
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id, forum_chat_id = ticket["ticket_id"], callback.message.chat.id
 
         try:
             await callback.message.edit_text(
@@ -745,16 +657,10 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_star_"))
     async def admin_toggle_star(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id = ticket["ticket_id"]
         subject = (ticket.get('subject') or '').strip()
         is_starred = subject.startswith("⭐ ")
         if is_starred:
@@ -817,15 +723,8 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_user_"))
     async def admin_show_user(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
-            return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
             return
         user_id = int(ticket.get('user_id'))
         mention_link = f"tg://user?id={user_id}"
@@ -835,12 +734,10 @@ def get_support_router() -> Router:
             username = getattr(user, 'username', None)
         except Exception:
             pass
-        text = (
-            "👤 Пользователь тикета\n"
-            f"ID: `{user_id}`\n"
-            f"Username: @{username}\n" if username else ""
-        ) + f"Ссылка: {mention_link}"
-        await callback.message.answer(text, parse_mode="Markdown")
+        text = f"👤 Пользователь тикета\nID: <code>{user_id}</code>\n"
+        if username:
+            text += f"Username: @{escape(username)}\n"
+        await callback.message.answer(text + f"Ссылка: {mention_link}")
 
     def _support_contact_markup() -> types.InlineKeyboardMarkup | None:
         support = (get_setting("support_bot_username") or get_setting("support_user") or "").strip()
@@ -879,16 +776,10 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_ban_user_"))
     async def admin_ban_user(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id = ticket["ticket_id"]
         try:
             user_id = int(ticket.get('user_id'))
         except Exception:
@@ -896,8 +787,8 @@ def get_support_router() -> Router:
             return
         try:
             ban_user(user_id)
-        except Exception as e:
-            await callback.message.answer(f"❌ Не удалось забанить пользователя: {e}")
+        except Exception:
+            await callback.message.answer("❌ Не удалось забанить пользователя.")
             return
         await callback.message.answer(f"🚫 Пользователь {user_id} забанен.")
 
@@ -910,16 +801,10 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_unban_user_"))
     async def admin_unban_user(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id = ticket["ticket_id"]
         try:
             user_id = int(ticket.get('user_id'))
         except Exception:
@@ -927,8 +812,8 @@ def get_support_router() -> Router:
             return
         try:
             unban_user(user_id)
-        except Exception as e:
-            await callback.message.answer(f"❌ Не удалось разбанить пользователя: {e}")
+        except Exception:
+            await callback.message.answer("❌ Не удалось разбанить пользователя.")
             return
         await callback.message.answer(f"✅ Пользователь {user_id} разбанен.")
 
@@ -944,33 +829,20 @@ def get_support_router() -> Router:
     @router.callback_query(F.data.startswith("admin_note_"))
     async def admin_note_prompt(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
-        await state.update_data(note_ticket_id=ticket_id)
-        await callback.message.answer("📝 Отправьте внутреннюю заметку одним сообщением. Она не будет отправлена пользователю.")
+        await state.update_data(note_ticket_id=ticket["ticket_id"])
         await state.set_state(AdminDialog.waiting_for_note)
+        await callback.message.answer("📝 Отправьте внутреннюю заметку одним сообщением. Она не будет отправлена пользователю.")
 
     @router.callback_query(F.data.startswith("admin_notes_"))
     async def admin_list_notes(callback: types.CallbackQuery, bot: Bot):
         await callback.answer()
-        try:
-            ticket_id = int(callback.data.split("_")[-1])
-        except Exception:
-            return
-        ticket = get_ticket(ticket_id)
+        ticket = await _admin_ticket(callback, bot)
         if not ticket:
             return
-        forum_chat_id = int(ticket.get('forum_chat_id') or callback.message.chat.id)
-        if not await _is_admin(bot, forum_chat_id, callback.from_user.id):
-            return
+        ticket_id = ticket["ticket_id"]
         notes = [m for m in get_ticket_messages(ticket_id) if m.get('sender') == 'note']
         if not notes:
             await callback.message.answer("🗒 Внутренних заметок пока нет.")
@@ -981,9 +853,8 @@ def get_support_router() -> Router:
             content = (m.get('content') or '').strip()
             lines.append(f"— ({created})\n{content}")
         text = "\n\n".join(lines)
-        await callback.message.answer(text)
+        await callback.message.answer(escape(text))
 
-    @router.message(AdminDialog.waiting_for_note, F.is_topic_message == True)
     async def admin_note_receive(message: types.Message, state: FSMContext):
         data = await state.get_data()
         ticket_id = data.get('note_ticket_id')
@@ -1000,144 +871,21 @@ def get_support_router() -> Router:
                 username = message.from_user.full_name or str(author_id)
         note_body = (message.text or message.caption or '').strip()
         note_text = f"[Заметка от {username} (ID: {author_id})]\n{note_body}" if author_id else note_body
-        add_support_message(int(ticket_id), sender='note', content=note_text)
+        if not add_support_message(int(ticket_id), sender='note', content=note_text):
+            await message.answer("Не удалось сохранить заметку. Попробуйте ещё раз.")
+            return
         await message.answer("📝 Внутренняя заметка сохранена.")
         await state.clear()
 
-    @router.message(F.text == "▶️ Начать", F.chat.type == "private")
-    async def start_text_button(message: types.Message, state: FSMContext):
-        existing = _get_latest_open_ticket(message.from_user.id)
-        if existing:
-            await message.answer(
-                f"У вас уже есть открытый тикет #{existing['ticket_id']}. Продолжайте переписку в нём."
-            )
-        else:
-            await message.answer("📝 Кратко опишите тему обращения (например, 'Проблема с подключением')")
-            await state.set_state(SupportDialog.waiting_for_subject)
-
-    @router.message(F.text == "✍️ Новое обращение", F.chat.type == "private")
-    async def new_ticket_text_button(message: types.Message, state: FSMContext):
-        existing = _get_latest_open_ticket(message.from_user.id)
-        if existing:
-            await message.answer(
-                f"У вас уже есть открытый тикет #{existing['ticket_id']}. Продолжайте переписку в нём."
-            )
-        else:
-            await message.answer("📝 Кратко опишите тему обращения (например, 'Проблема с подключением')")
-            await state.set_state(SupportDialog.waiting_for_subject)
-
-    @router.message(F.text == "📨 Мои обращения", F.chat.type == "private")
-    async def my_tickets_text_button(message: types.Message):
-        tickets = get_user_tickets(message.from_user.id)
-        text = "Ваши обращения:" if tickets else "У вас пока нет обращений."
-        rows = []
-        if tickets:
-            for t in tickets:
-                status_text = "🟢 Открыт" if t.get('status') == 'open' else "🔒 Закрыт"
-                title = f"#{t['ticket_id']} • {status_text}"
-                if t.get('subject'):
-                    title += f" • {t['subject'][:20]}"
-                rows.append([types.InlineKeyboardButton(text=title, callback_data=f"support_view_{t['ticket_id']}")])
-        await message.answer(text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
-
     @router.message(F.chat.type == "private")
     async def relay_user_message_to_forum(message: types.Message, bot: Bot, state: FSMContext):
-        current_state = await state.get_state()
-        if current_state is not None:
+        user_id = message.from_user.id
+        ticket = _get_latest_open_ticket(user_id)
+        if not ticket or ticket["user_id"] != user_id:
+            await _begin(message.answer, state, user_id)
             return
-
-        user_id = message.from_user.id if message.from_user else None
-        if not user_id:
-            return
-
-        if _is_user_banned(user_id):
-            banned_text = "🚫 Ваш аккаунт заблокирован. Вы не можете писать в поддержку через этого бота."
-            markup = _support_contact_markup()
-            if markup:
-                await message.answer(banned_text, reply_markup=markup)
-            else:
-                await message.answer(banned_text)
-            await state.clear()
-            return
-
-        content = (message.text or message.caption or '')
-        ticket_id, created_new = get_or_create_open_ticket(user_id, None)
-        if not ticket_id:
-            return
-        # Основной путь после создания тикета: FSM уже сброшен,
-        # фото/PDF раньше сюда приходили и в media не писались.
+        ticket_id = ticket["ticket_id"]
         _media = await _save_ticket_media(bot, message, ticket_id)
-        add_support_message(ticket_id, sender='user', content=content, media=_media)
-        ticket = get_ticket(ticket_id)
-
-        try:
-            forum_chat_id = ticket.get('forum_chat_id')
-            thread_id = ticket.get('message_thread_id')
-            if not (forum_chat_id and thread_id):
-                support_forum_chat_id = get_setting("support_forum_chat_id")
-                if support_forum_chat_id:
-                    try:
-                        chat_id = int(support_forum_chat_id)
-                        subj_full = (ticket.get('subject') or 'Обращение без темы')
-                        is_star = subj_full.strip().startswith('⭐')
-                        display_subj = (subj_full.lstrip('⭐️ ').strip() if is_star else subj_full)
-                        trimmed = display_subj[:40]
-                        author_tag = (
-                            (message.from_user.username and f"@{message.from_user.username}")
-                            or (message.from_user.full_name if message.from_user else None)
-                            or str(message.from_user.id)
-                        )
-                        important_prefix = '🔴 Важно: ' if is_star else ''
-                        topic_name = f"#{ticket_id} {important_prefix}{trimmed} • от {author_tag}"
-                        forum_topic = await bot.create_forum_topic(chat_id=chat_id, name=topic_name)
-                        thread_id = forum_topic.message_thread_id
-                        forum_chat_id = chat_id
-                        update_ticket_thread_info(ticket_id, str(chat_id), int(thread_id))
-                        subj_display = (ticket.get('subject') or '—')
-                        header = (
-                            ("🆘 Новое обращение\n" if created_new else "📌 Тред создан автоматически\n") +
-                            f"Тикет: #{ticket_id}\n" \
-                            f"Пользователь: @{message.from_user.username or message.from_user.full_name} (ID: {message.from_user.id})\n" \
-                            f"Тема: {subj_display} — от @{message.from_user.username or message.from_user.full_name} (ID: {message.from_user.id})"
-                        )
-                        await bot.send_message(chat_id=chat_id, text=header, message_thread_id=thread_id, reply_markup=_admin_actions_kb(ticket_id))
-                    except Exception as e:
-                        logger.warning(f"Не удалось автоматически создать тему форума для тикета {ticket_id}: {e}")
-            if forum_chat_id and thread_id:
-                try:
-                    subj_full = (ticket.get('subject') or 'Обращение без темы')
-                    is_star = subj_full.strip().startswith('⭐')
-                    display_subj = (subj_full.lstrip('⭐️ ').strip() if is_star else subj_full)
-                    trimmed = display_subj[:40]
-                    author_tag = (
-                        (message.from_user.username and f"@{message.from_user.username}")
-                        or (message.from_user.full_name if message.from_user else None)
-                        or str(message.from_user.id)
-                    )
-                    important_prefix = '🔴 Важно: ' if is_star else ''
-                    topic_name = f"#{ticket_id} {important_prefix}{trimmed} • от {author_tag}"
-                    await bot.edit_forum_topic(chat_id=int(forum_chat_id), message_thread_id=int(thread_id), name=topic_name)
-                except Exception as e:
-                    logger.warning(f"Не удалось переименовать тему для тикета свободного сообщения {ticket_id}: {e}")
-                username = (message.from_user.username and f"@{message.from_user.username}") or message.from_user.full_name or str(message.from_user.id)
-                await bot.send_message(
-                    chat_id=int(forum_chat_id),
-                    text=(
-                        f"🆘 Новое обращение от {username} (ID: {message.from_user.id}) по тикету #{ticket_id}:" if created_new
-                        else f"✉️ Новое сообщение по тикету #{ticket_id} от {username} (ID: {message.from_user.id}):"
-                    ),
-                    message_thread_id=int(thread_id)
-                )
-                await bot.copy_message(chat_id=int(forum_chat_id), from_chat_id=message.chat.id, message_id=message.message_id, message_thread_id=int(thread_id))
-        except Exception as e:
-            logger.warning(f"Не удалось отзеркалить свободное сообщение пользователя в форум для тикета {ticket_id}: {e}")
-
-        try:
-            if created_new:
-                await message.answer(f"✅ Обращение создано: #{ticket_id}. Мы ответим вам как можно скорее.")
-            else:
-                await message.answer(f"✉️ Сообщение добавлено в ваш открытый тикет #{ticket_id}.")
-        except Exception:
-            pass
+        await _reply(bot, message, state, ticket_id, media=_media)
 
     return router
