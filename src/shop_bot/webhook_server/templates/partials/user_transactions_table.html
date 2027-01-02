@@ -3,6 +3,10 @@
 {% for tx in transactions %}
 <tr>
   <td class="text-secondary">#{{ tx.transaction_id }}</td>
+  <td>
+    <strong class="text-success">{{ '%.2f'|format(tx.amount_rub or 0) }} RUB</strong>
+    {{ refund_button(tx, labels) }}
+  </td>
   <td class="text-nowrap">{{ tx.created_date or '' }}</td>
   <td class="text-nowrap">
     {% set act = tx.action %}
@@ -45,10 +49,6 @@
     {% else %}
     <span class="text-secondary">—</span>
     {% endif %}
-  </td>
-  <td>
-    <strong class="text-success">{{ '%.2f'|format(tx.amount_rub or 0) }} RUB</strong>
-    {{ refund_button(tx, labels) }}
   </td>
   <td>{{ tx.payment_method or '—' }}</td>
   <td>
