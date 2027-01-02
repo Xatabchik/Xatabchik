@@ -4475,7 +4475,7 @@ def create_webhook_app(bot_controller_instance):
 
     from shop_bot.webhook_server import support_admin, support_refund_admin
 
-    support_refund_admin.register(flask_app, login_required)
+    support_refund_admin.register(flask_app, login_required, get_common_template_data)
     support_admin.register_routes(
         flask_app, login_required, get_common_template_data, _support_bot_controller,
         refund_context=lambda ticket: {"refund": support_refund_admin.context(ticket)},

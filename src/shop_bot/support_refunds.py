@@ -33,6 +33,12 @@ STATES = {
 
 def ensure_schema(cursor):
     # Не использовать executescript: он неявно завершит внешнюю транзакцию миграции.
+    cursor.execute("""CREATE TABLE IF NOT EXISTS support_refund_proofs (
+        ticket_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, payment_id TEXT NOT NULL,
+        actor TEXT NOT NULL, reference TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cursor.execute("""CREATE INDEX IF NOT EXISTS support_ticket_payment
+        ON support_tickets(user_id,payment_id,ticket_id)""")
     cursor.execute("""CREATE TABLE IF NOT EXISTS support_refund_decisions (
         id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL, payment_id TEXT,
         actor TEXT NOT NULL, choice TEXT NOT NULL, ground TEXT NOT NULL, reason TEXT NOT NULL,
@@ -112,8 +118,8 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _case(db, ticket_id):
-    case = payment_case(db, ticket_id)
+def _case(db, ticket_id, *, draft=None):
+    case = payment_case(db, ticket_id, draft=draft)
     # Включаем режим в снимок решения: одобрение в тестовом магазине нельзя
     # использовать для реального перевода или ручного подтверждения и наоборот.
     test_shop = case.get("provider") == "yookassa" and (
@@ -247,30 +253,23 @@ def bind_payment(ticket_id, actor, payment_id):
 
 
 def decide(ticket_id, actor, form):
+    with _db(write=True) as db:
+        return _decide(db, _case(db, ticket_id), actor, form)
+
+
+def _decide(db, case, actor, form):
     if form.get("choice") == "approve" and not authorized(actor):
         raise RefundError("Нет права одобрять возврат.")
-    with _db(write=True) as db:
-        case = _case(db, ticket_id)
-        if str(case["revision"]) != form.get("revision") or case["reserved"]:
-            raise RefundError("Состояние изменилось. Обновите карточку и проверьте журнал.")
-        decision = validate_decision(case, form)
-        db.execute(
-            """INSERT INTO support_refund_decisions
-            (ticket_id,payment_id,actor,choice,ground,reason,version,facts,snapshot,amount)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (
-                ticket_id,
-                case["payment_id"],
-                actor,
-                decision["choice"],
-                decision["ground"],
-                decision["reason"],
-                VERSION,
-                _json(decision["facts"]),
-                case["snapshot"],
-                decision["amount"],
-            ),
-        )
+    if str(case["revision"]) != form.get("revision") or case["reserved"]:
+        raise RefundError("Состояние изменилось. Обновите карточку и проверьте журнал.")
+    decision = validate_decision(case, form)
+    return db.execute(
+        """INSERT INTO support_refund_decisions
+        (ticket_id,payment_id,actor,choice,ground,reason,version,facts,snapshot,amount)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        (case["ticket_id"], case["payment_id"], actor, decision["choice"], decision["ground"],
+         decision["reason"], VERSION, _json(decision["facts"]), case["snapshot"], decision["amount"]),
+    ).lastrowid
 
 
 def _params(op):

@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import json
+import re
 import sqlite3
 from threading import Event
 from unittest.mock import Mock
@@ -137,6 +138,118 @@ def _decision(amount="500", **extra):
 def _approve(tid, amount="500", mode="api", **extra):
     refunds.decide(tid, LOGIN, _decision(amount, revision=str(refunds.details(tid)["revision"]), **extra))
     return refunds.preview(tid, LOGIN, mode, refunds.details(tid)["revision"])
+
+
+@pytest.fixture
+def finance(shop):
+    from shop_bot.webhook_server import app
+
+    panel = app.create_webhook_app(Mock(get_status=lambda: {"is_running": False}))
+    panel.config.update(TESTING=True, WTF_CSRF_ENABLED=True)
+    client = panel.test_client()
+    with client.session_transaction() as session:
+        session.update(logged_in=True, username=LOGIN)
+    return client
+
+
+def _quick(page, ground="4.2"):
+    form = page.split('class="sp-stack sp-prepare"')[1].split("</form>")[0]
+    data = dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', form))
+    assert 'value="500.00"' in form
+    return dict(data, amount="500.00", ground=ground, checked="yes")
+
+
+def test_transaction_buttons_and_direct_refund_without_opening_another_ticket(shop, finance):
+    tid = _ticket(shop)
+    with sqlite3.connect(shop.DB_FILE) as db:
+        db.execute("UPDATE support_tickets SET payment_id='other' WHERE ticket_id=?", (tid,))
+        tx = db.execute("SELECT transaction_id FROM transactions").fetchone()[0]
+        for pid, status, method in [("unpaid", "pending", "YooKassa"), ("withdraw", "paid", "Payout")]:
+            db.execute("""INSERT INTO transactions(payment_id,user_id,status,amount_rub,payment_method)
+                          VALUES (?,7,?,500,?)""", (pid, status, method))
+    url = f"/support/transactions/{tx}/refund"
+    for page in (finance.get("/analytics/transactions").text, finance.get("/dashboard/transactions.partial").text,
+                 finance.get("/users/7/transactions.partial").json["html"]):
+        assert url in page and page.count("/support/transactions/") == 1
+    assert "/support/transactions/" not in finance.get("/analytics/transactions?reconcile=1").text
+    assert finance.get(f"/support/transactions/{tx+1}/refund").status_code == 404
+    page = finance.get(url)
+    assert "no-store" in page.headers["Cache-Control"]
+    form = _quick(page.text)
+    assert finance.post(url, data={}).status_code == 400
+    assert finance.post(url, data=form | {"user_id": 8}).status_code == 400
+    assert finance.post(url, data=form).status_code == 303  # нет чека
+    form["receipt_reference"] = "Выписка №123"
+    for extra in ({"amount": "200"}, {"snapshot": "old"}, {"checked": ""}, {"mode": "manual"}):
+        assert finance.post(url, data=form | extra).status_code == 303
+    with sqlite3.connect(shop.DB_FILE) as db:
+        assert db.execute("SELECT ticket_id,status FROM support_tickets").fetchall() == [(tid, "open")]
+        assert not db.execute("SELECT * FROM support_refund_proofs").fetchall()
+    refund_providers.preview.assert_not_called()
+    result = finance.post(url, data=form)
+    assert result.status_code == 303
+    card = result.location.split("#")[0]
+    assert card != f"/support/{tid}"
+    assert "Шаг 2 из 2" in finance.get(card).text
+    assert finance.get(url).location == result.location
+    assert finance.post(url, data=form, follow_redirects=True).status_code == 200
+    refund_providers.preview.assert_called_once()
+    refund_providers.issue.assert_not_called()
+    with sqlite3.connect(shop.DB_FILE) as db:
+        assert db.execute("SELECT payment_id,status FROM support_tickets ORDER BY ticket_id").fetchall() == [
+            ("other", "open"), ("p1", "closed")]
+        assert db.execute("SELECT payment_id,actor,reference FROM support_refund_proofs").fetchall() == [
+            ("p1", LOGIN, "Выписка №123")]
+    with finance.session_transaction() as session:
+        nonce = session["support_refund_quote"]["nonce"]
+    confirm = dict(csrf_token=form["csrf_token"], nonce=nonce, confirm="yes", password="test")
+    assert finance.post(card + "/refund/execute", data=confirm).status_code == 303
+    assert finance.post(card + "/refund/execute", data=confirm).status_code == 403
+    assert "В обработке · транзакция" in finance.get("/analytics/transactions").text
+    refund_providers.issue.assert_called_once()
+
+
+def test_existing_request_quick_approval_from_review_and_retry(shop, finance, monkeypatch):
+    tid = _ticket(shop)
+    refunds.decide(tid, LOGIN, _decision(choice="review"))
+    monkeypatch.setenv("SUPPORT_REFUNDS_ENABLED", "yookassa_test")
+    shop.update_setting("yookassa_secret_key", "test_example")
+    card = f"/support/{tid}"
+    assert finance.get("/support/transactions/1/refund").location == card + "#refund"
+    page = finance.get(card).text
+    assert "Шаг 1 из 2" in page and 'name="receipt_reference"' not in page
+    form = _quick(page, "4.3")
+    monkeypatch.delenv("SUPPORT_REFUND_ADMINS")
+    assert finance.post(card + "/refund/prepare", data=form).status_code == 403
+    monkeypatch.setenv("SUPPORT_REFUND_ADMINS", LOGIN)
+    refund_providers.preview.return_value = {"state": "unavailable"}
+    page = finance.post(card + "/refund/prepare", data=form, follow_redirects=True).text
+    assert "Возврат одобрен" in page and 'name="nonce"' not in page
+    assert refund_providers.preview.call_args.kwargs["sandbox"] is True
+    assert finance.post(card + "/refund/prepare", data=form).status_code == 303
+    refund_providers.preview.assert_called_once()
+    assert len(refunds.details(tid)["decisions"]) == 2
+    refund_providers.issue.assert_not_called()
+
+
+def test_refund_from_related_open_ticket_uses_debit_and_rechecks_changes(shop, finance):
+    tid = _ticket(shop, method="Balance", meta={}, receipt=None)
+    with sqlite3.connect(shop.DB_FILE) as db:
+        db.execute("UPDATE support_tickets SET category='renewal', refund_requested_at=NULL")
+    url = "/support/transactions/1/refund"
+    page = finance.get(url).text
+    assert 'name="receipt_reference"' not in page
+    form = _quick(page)
+    assert form["mode"] == "manual"
+    with sqlite3.connect(shop.DB_FILE) as db:
+        db.execute("UPDATE support_periods SET disputed=1")
+    finance.post(url, data=form)
+    assert finance.get(url).status_code == 200
+    form = _quick(finance.get(url).text)
+    assert finance.post(url, data=form).location == f"/support/{tid}#refund"
+    assert "Записать возврат 500.00 RUB" in finance.get(f"/support/{tid}").text
+    refund_providers.preview.assert_not_called()
+    refund_providers.issue.assert_not_called()
 
 
 @pytest.mark.parametrize(

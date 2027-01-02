@@ -1,5 +1,7 @@
 {% extends 'analytics/_layout.html' %}
 {% block analytics_content %}
+{% from 'partials/refund_button.html' import refund_button %}
+{% set labels = {} if filters.reconcile else refund_buttons(transactions) %}
 {% set status_labels = {
   'pending': 'Ожидает оплаты', 'paid': 'Оплачено', 'success': 'Успешно',
   'succeeded': 'Платёж прошёл', 'completed': 'Завершено', 'cancelled': 'Отменено',
@@ -110,7 +112,10 @@
               {% if t.username %}{{ t.username }}<br>{% endif %}{{ t.user_id }}
             </a>
           </td>
-          <td><strong>{{ ('%.2f ₽'|format(t.amount_rub)) if t.amount_rub is not none else '—' }}</strong></td>
+          <td>
+            <strong>{{ ('%.2f ₽'|format(t.amount_rub)) if t.amount_rub is not none else '—' }}</strong>
+            {{ refund_button(t, labels) }}
+          </td>
           <td><div>
             {{ t.payment_method or '—' }}
             <details class="small">

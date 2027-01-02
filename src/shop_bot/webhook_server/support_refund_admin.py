@@ -9,9 +9,9 @@ from threading import Lock
 
 import bcrypt
 import pyotp
-from flask import abort, flash, redirect, request, session, url_for
+from flask import abort, flash, redirect, render_template, request, session, url_for
 
-from shop_bot import support_refunds as refunds
+from shop_bot import support_refund_intake as intake, support_refunds as refunds
 from shop_bot.data_manager import database
 from shop_bot.support_refund_policy import DECISIONS, GROUNDS, VERSION, RefundError, money, msk
 
@@ -80,7 +80,13 @@ def context(ticket: dict) -> dict:
     confirmation = _confirmation(ticket["ticket_id"], actor)
     if confirmation and (not case["ready"] or confirmation["quote"]["decision_id"] != case["revision"]):
         confirmation = None
+    return _display(case, actor, confirmation)
+
+
+def _display(case, actor, confirmation=None):
     case.update(
+        fingerprint=intake.fingerprint(case),
+        mode=intake.mode(case),
         choices_labels=DECISIONS,
         grounds=GROUNDS,
         states=refunds.STATES,
@@ -95,9 +101,59 @@ def context(ticket: dict) -> dict:
     return case
 
 
-def register(app, login_required):
+def _preview(ticket_id, actor, mode, revision):
+    session.pop(_QUOTE, None)
+    quote = refunds.preview(ticket_id, actor, mode, revision)
+    # На последнем шаге не читаем из формы ни сумму, ни получателя.
+    session[_QUOTE] = {
+        "quote": quote,
+        "expires": time.time() + _TTL,
+        "nonce": secrets.token_urlsafe(24),
+    }
+
+
+def _prepare(actor, **target):
+    if not refunds.authorized(actor):
+        abort(403)
+    form = request.form
+    fields = {"csrf_token", "revision", "ground", "checked", "amount", "reason", "receipt_reference",
+              "mode", "snapshot"}
+    if any(k not in fields or len(form.getlist(k)) != 1 for k in form):
+        abort(400)
+    ticket_id, revision, mode = intake.prepare(actor, form, **target)
+    try:
+        _preview(ticket_id, actor, mode, revision)
+    except RefundError as exc:
+        flash(f"Решение сохранено. Деньги не отправлены. {exc}", "warning")
+    return ticket_id
+
+
+def register(app, login_required, common_data):
     app.add_template_filter(money, "refund_money")
     app.add_template_filter(msk, "refund_msk")
+    app.jinja_env.globals["refund_buttons"] = intake.buttons
+
+    @app.route("/support/transactions/<int:transaction_id>/refund", methods=["GET", "POST"])
+    @login_required
+    def transaction_refund(transaction_id):
+        actor = _actor()
+        if not 0 < transaction_id < 2**63:
+            abort(404)
+        if request.method == "POST":
+            try:
+                ticket_id = _prepare(actor, transaction_id=transaction_id)
+            except RefundError as exc:
+                flash(str(exc), "warning")
+                return redirect(url_for("transaction_refund", transaction_id=transaction_id), 303)
+        else:
+            try:
+                case = intake.transaction_details(transaction_id)
+            except RefundError:
+                abort(404)
+            ticket_id = case["ticket_id"]
+            if not ticket_id:
+                return render_template("transaction_refund.html", refund=_display(case, actor), **common_data())
+        return redirect(url_for("support_ticket_page", ticket_id=ticket_id, _anchor="refund"), 303)
 
     @app.post("/support/<int:ticket_id>/refund/<action>")
     @login_required
@@ -110,7 +166,7 @@ def register(app, login_required):
             any(len(form.getlist(key)) != 1 for key in form)
             or {"provider_id", "provider", "merchant", "user_id", "currency"} & form.keys()
             or ("payment_id" in form and action != "bind")
-            or ("amount" in form and action != "decision")
+            or ("amount" in form and action not in ("decision", "prepare"))
         ):
             abort(400)
         if (action in ("preview", "execute") or form.get("choice") == "approve") and not refunds.authorized(
@@ -126,16 +182,10 @@ def register(app, login_required):
                 refunds.decide(ticket_id, name, form)
                 session.pop(_QUOTE, None)
                 flash("Решение записано. Деньги не отправлялись.", "success")
+            elif action == "prepare":
+                _prepare(actor, ticket_id=ticket_id)
             elif action == "preview":
-                session.pop(_QUOTE, None)
-                quote = refunds.preview(ticket_id, actor, form.get("mode"), form.get("revision"))
-                # Подписанная сессия Flask содержит только серверную котировку.
-                # На последнем шаге не читаем из формы ни сумму, ни получателя.
-                session[_QUOTE] = {
-                    "quote": quote,
-                    "expires": time.time() + _TTL,
-                    "nonce": secrets.token_urlsafe(24),
-                }
+                _preview(ticket_id, actor, form.get("mode"), form.get("revision"))
             elif action == "execute":
                 data = _confirmation(ticket_id, actor)
                 if not data or data["nonce"] != form.get("nonce") or form.get("confirm") != "yes":

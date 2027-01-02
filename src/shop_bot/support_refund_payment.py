@@ -222,6 +222,9 @@ def _bind(db, ticket, case):
     if period.get("key_id") and ticket.get("key_id") and ticket["key_id"] != period["key_id"]:
         raise RefundError("Подписка не совпадает с оплаченным периодом.")
     first = _first_request(db, owner, pid)
+    if not case["ticket_id"] and not first:
+        # Оценка до подачи из журнала. При записи заново проверим срок по времени БД.
+        first = case["submitted"]
     if first and instant(case["submitted"]) != instant(first):
         case["submitted"] = first
     case.update(
@@ -260,15 +263,18 @@ def _bind(db, ticket, case):
     )
 
 
-def payment_case(db, ticket_id):
-    row = db.execute("SELECT * FROM support_tickets WHERE ticket_id=?", (ticket_id,)).fetchone()
-    ticket = dict(row) if row else {}
+def payment_case(db, ticket_id, *, draft=None):
+    if draft is None:
+        row = db.execute("SELECT * FROM support_tickets WHERE ticket_id=?", (ticket_id,)).fetchone()
+        ticket = dict(row) if row else {}
+    else:
+        ticket = draft
     if not ticket.get("refund_requested_at") or not ticket.get("user_id"):
         raise RefundError("В обращении нет зарегистрированного запроса на возврат.")
     proof = db.execute(
         """SELECT message_id FROM support_messages WHERE ticket_id=? AND sender='user'
            AND attachment_kind='receipt' AND trim(coalesce(media,''))<>'' ORDER BY message_id""",
-        (ticket_id,),
+        (ticket.get("ticket_id"),),
     ).fetchall()
     case = dict(
         ticket_id=ticket_id,
@@ -288,6 +294,13 @@ def payment_case(db, ticket_id):
         reversal=False,
         period={},
     )
+    document = db.execute(
+        """SELECT reference FROM support_refund_proofs
+           WHERE ticket_id=? AND user_id=? AND payment_id=?""",
+        (ticket_id, ticket["user_id"], ticket.get("payment_id")),
+    ).fetchone()
+    if document:
+        case.update(document=True, proof_reference=document["reference"])
     try:
         _bind(db, ticket, case)
     except RefundError as exc:

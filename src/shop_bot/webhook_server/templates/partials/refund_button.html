@@ -1,0 +1,12 @@
+{% macro refund_button(tx, labels) -%}
+  {% set label = labels.get(tx.transaction_id) %}
+  {% if label %}
+    <div class="mt-1">
+      <a class="btn btn-sm btn-outline-{{ 'primary' if label == 'Возврат' else 'secondary' }}"
+         href="{{ url_for('transaction_refund', transaction_id=tx.transaction_id) }}"
+         aria-label="{{ label }} · транзакция №{{ tx.transaction_id }}">
+        <i class="ti ti-receipt-refund me-1" aria-hidden="true"></i>{{ label }}
+      </a>
+    </div>
+  {% endif %}
+{%- endmacro %}

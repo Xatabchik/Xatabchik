@@ -1,0 +1,79 @@
+{% if r.sandbox %}
+  <p class="sp-refund-notice">Тестовый магазин ЮKassa · реальные деньги не переводятся.</p>
+{% endif %}
+{% if r.blocked %}
+  <p class="text-warning">{{ r.blocked }}</p>
+{% elif r.changed %}
+  <p class="text-warning">Данные после решения изменились. Проверьте их повторно.</p>
+{% endif %}
+{% if not r.reserved and (not r.paid or r.available) %}
+  {% if not r.allowed %}
+    <p class="text-warning">
+      {% if r.needs_login %}Для одобрения и исполнения войдите заново под действующим логином панели.
+      {% else %}Нет права одобрять и исполнять возвраты. Логин панели должен быть указан в <code>SUPPORT_REFUND_ADMINS</code>.{% endif %}
+    </p>
+  {% endif %}
+  {% if r.api_block and r.api_block != r.blocked %}
+    <p class="text-warning">{{ r.api_block }}</p>
+  {% endif %}
+  {% if r.mode == 'manual' and not r.blocked %}
+    <p class="sp-refund-notice">Только учёт уже выполненного возврата. Панель не отправит деньги.</p>
+  {% endif %}
+  {% if r.confirmation %}
+    <strong>Шаг 2 из 2 · Подтверждение</strong> · действует 5 минут
+  {% elif r.ready %}
+    <strong>Возврат одобрен. Осталось подтвердить операцию.</strong>
+  {% elif r.allowed and r.paid and not r.blocked %}
+    <form class="sp-stack sp-prepare" method="post"
+          action="{{ url_for('transaction_refund', transaction_id=r.transaction_id) if r.transaction_id else url_for('support_refund_action', ticket_id=r.ticket_id, action='prepare', **(queue_args or {})) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="revision" value="{{ r.revision }}">
+      <input type="hidden" name="snapshot" value="{{ r.fingerprint }}">
+      <input type="hidden" name="mode" value="{{ r.mode }}">
+      <div>
+        <strong>Шаг 1 из 2 · Основание и сумма</strong>
+        <div class="sp-meta">{{ r.method }} · пользователь {{ r.user_id }} · оплачено {{ r.total|refund_money(r.currency) }}
+          {% if r.returned %} · возвращено {{ r.returned|refund_money(r.currency) }}{% endif %}
+        </div>
+        {% if r.attachments %}
+          {% for id in r.attachments %}
+            <a href="{{ url_for('support_ticket_file', message_id=id) }}" target="_blank" rel="noopener">Открыть чек{% if r.attachments|length > 1 %} №{{ loop.index }}{% endif %}</a>
+          {% endfor %}
+        {% elif r.proof_reference %}Документ: {{ r.proof_reference }}
+        {% elif r.document %}Списание с баланса подтверждено{% endif %}
+      </div>
+      {% if not r.document %}
+        <label>Номер чека или запись из выписки о прямой оплате сервису
+          <input class="form-control" name="receipt_reference" minlength="4" maxlength="255" required placeholder="Без реквизитов карты">
+        </label>
+      {% endif %}
+      <div class="sp-reasons">
+        {% if r.subscription and not r.automatic and not r.disputed and not r.awaiting_delivery and r.window.eligible %}
+          <label><input type="radio" name="ground" value="4.3" required>
+            <span>Доступ предоставлен, одобряю исключение в пределах 24 часов (§ 4.3)</span>
+          </label>
+        {% elif r.subscription %}
+          <div class="sp-meta">Исключение за первые 24 часа недоступно: {{ 'нужна проверка доступа' if r.disputed or r.awaiting_delivery else r.window.label }}.</div>
+        {% endif %}
+        {% if r.subscription %}
+          <label><input type="radio" name="ground" value="4.2" required>
+            <span>Доступ не предоставлен по нашей вине и не может быть предоставлен в разумный срок. Вернуть весь остаток (§ 4.2)</span>
+          </label>
+        {% endif %}
+        <label><input type="radio" name="ground" value="law" required><span>Возврат по закону</span></label>
+        <label class="sp-law">Основание по закону
+          <textarea class="form-control" name="reason" rows="2" maxlength="2000"></textarea>
+        </label>
+      </div>
+      <label>К возврату, {{ r.currency }}
+        <input class="form-control" name="amount" inputmode="decimal" required maxlength="37"
+               value="{{ (r.available|refund_money(r.currency)).split()[0] }}">
+      </label>
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" name="checked" value="yes" required>
+        <span class="form-check-label">Я проверил прямую оплату, § 4.2 и права по закону. Последствия для срока доступа, чека и начислений согласованы. Ключ автоматически не отключится.</span>
+      </label>
+      <button type="submit" class="btn btn-primary">{{ 'Перейти к записи возврата' if r.mode == 'manual' else 'Одобрить и проверить у провайдера' }}</button>
+    </form>
+  {% endif %}
+{% endif %}

@@ -119,16 +119,29 @@
 .sp-note { margin-top: 16px; border-top: 1px solid var(--border-1); padding-top: 14px; }
 .sp-note summary { color: var(--text-1); }
 #refund { scroll-margin-top: 90px; }
-.sp-refund-guide, .sp-refund-notice {
+.sp-transaction { max-width: 740px; }
+.sp-reasons { display: grid; gap: 8px; }
+.sp-reasons > label:not(.sp-law) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  cursor: pointer;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-sm);
+}
+.sp-reasons input { flex: none; width: 18px; height: 18px; }
+.sp-reasons label:is(:hover, :has(:checked)) { background: var(--surface-1); }
+.sp-reasons:not(:has([value="law"]:checked)) .sp-law { display: none; }
+.sp-refund-notice {
   display: grid;
   gap: 6px;
   margin-bottom: 16px;
   padding: 14px 16px;
-  background: var(--surface-1);
+  background: var(--warning-bg);
+  color: var(--warning);
   border-radius: var(--radius-sm);
 }
-.sp-refund-guide span { font-size: 14px; color: var(--text-1); }
-.sp-refund-notice { background: var(--warning-bg); color: var(--warning); }
 
 @container settings (max-width: 820px) {
   .sp-panel .settings-nav { display: none; }

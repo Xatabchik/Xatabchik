@@ -1,3 +1,5 @@
+{% from 'partials/refund_button.html' import refund_button %}
+{% set labels = refund_buttons(transactions) %}
 {% for tx in transactions %}
 <tr>
   <td class="text-secondary">#{{ tx.transaction_id }}</td>
@@ -44,11 +46,14 @@
     <span class="text-secondary">—</span>
     {% endif %}
   </td>
-  <td><strong class="text-success">{{ '%.2f'|format(tx.amount_rub or 0) }} RUB</strong></td>
+  <td>
+    <strong class="text-success">{{ '%.2f'|format(tx.amount_rub or 0) }} RUB</strong>
+    {{ refund_button(tx, labels) }}
+  </td>
   <td>{{ tx.payment_method or '—' }}</td>
   <td>
     {% set st = (tx.status or '')|lower %}
-    {% if st == 'paid' or st == 'success' or st == 'completed' %}
+    {% if st in ('paid', 'success', 'succeeded', 'completed') %}
       <span class="badge bg-green">{{ tx.status }}</span>
     {% elif st == 'pending' %}
       <span class="badge bg-yellow">{{ tx.status }}</span>

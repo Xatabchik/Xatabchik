@@ -16,7 +16,7 @@
   </label>
 {% endmacro %}
 <section id="refund" class="sp-card">
-  <h2 class="sp-line">Решение о возврате
+  <h2 class="sp-line">Возврат средств
     {% if refund.status %}<span class="sp-state">{{ refund.status }}</span>{% endif %}
   </h2>
   {% if not refund or refund.error %}
@@ -25,40 +25,9 @@
     {% set r = refund %}
     {% set p = r.period %}
     {% set can_approve = r.allowed and not r.blocked and r.paid and r.document and r.available %}
-    {% if r.sandbox %}
-      <p class="sp-refund-notice"><strong>Тестовый магазин ЮKassa.</strong> Возврат будет зарегистрирован у провайдера без перевода реальных денег. Другие способы отключены.</p>
-    {% endif %}
-    {% if not r.reserved and (not r.paid or r.available) %}
-      <div class="sp-refund-guide">
-        {% if r.confirmation %}
-          <strong>Шаг 3 из 3 · Подтвердите операцию</strong>
-          <span>Сверьте сумму и получателя. Подтверждение действует 5 минут.</span>
-        {% elif r.ready %}
-          <strong>Шаг 2 из 3 · Проверьте возврат</strong>
-          <span>Решение одобрено. Деньги ещё не отправлены.</span>
-        {% else %}
-          <strong>Шаг 1 из 3 · Примите решение</strong>
-          <span>Для возврата выберите «Одобрить», укажите основание и сумму. После сохранения проверьте операцию и отдельно подтвердите её.</span>
-        {% endif %}
-        {% if not r.allowed %}
-          <span class="text-warning">
-            {% if r.needs_login %}
-              Для одобрения и исполнения войдите заново под действующим логином панели.
-            {% else %}
-              Нет права одобрять и исполнять возвраты. Логин панели должен быть указан в <code>SUPPORT_REFUND_ADMINS</code>.
-            {% endif %}
-          </span>
-        {% endif %}
-        {% if r.paid and not r.document %}
-          <span class="text-warning">Для одобрения нужно подтверждение прямой оплаты.</span>
-        {% endif %}
-        {% if r.api_block and r.api_block != r.blocked %}
-          <span class="text-warning">{{ r.api_block }}</span>
-        {% elif not r.api_block and not r.enabled and not r.sandbox %}
-          <span class="text-warning">Отправка через API выключена. Вручную можно записать только уже выполненный возврат.</span>
-        {% endif %}
-      </div>
-    {% endif %}
+    {% include 'partials/refund_prepare.html' %}
+    <details class="mt-3">
+    <summary>Суммы, оплаченный период и сроки возврата</summary>
     <dl class="sp-fields">
       {{ refund_field('Решение', r.choices_labels.get(r.decision.choice, 'Не принято')) }}
       {{ refund_field('Первый запрос', r.submitted|refund_msk) }}
@@ -75,7 +44,7 @@
           {{ refund_field('Магазин', r.merchant or 'Не установлен') }}
         {% endif %}
         {{ refund_field('Поступление / списание', p.paid_at|refund_msk) }}
-        {{ refund_field('Подтверждение', 'Документ приложен' if r.attachments else ('Запись списания' if r.document else 'Нужно запросить')) }}
+        {{ refund_field('Подтверждение', r.proof_reference or ('Документ приложен' if r.attachments else ('Запись списания' if r.document else 'Нужно запросить'))) }}
         {% if r.automatic %}
           {{ refund_field('Согласие', p.consent_at|refund_msk) }}
           {{ refund_field('Отключение', p.disabled_at|refund_msk) }}
@@ -90,8 +59,7 @@
         {% endfor %}
       </dl>
     {% endif %}
-    {% if r.blocked %}<p class="text-warning mt-2 mb-0">{{ r.blocked }}</p>{% endif %}
-    {% if r.changed %}<p class="text-warning mt-2">Данные после решения изменились. Проверьте их повторно.</p>{% endif %}
+    </details>
     {% if not r.payment_id %}
       <details class="mt-3">
         <summary>Сверить документ с оплатой пользователя</summary>
@@ -191,8 +159,8 @@
       </div>
     </details>
     {% if not r.reserved and not r.confirmation and (not r.paid or r.available) %}
-      <details class="mt-3" {% if not r.decision or r.decision.choice in ('review', 'request') or r.changed %}open{% endif %}>
-        <summary>{{ 'Изменить решение' if r.decision else 'Рассмотреть запрос' }}</summary>
+      <details class="mt-3">
+        <summary>Другие действия: запросить сведения, передать на проверку, отказать или изменить решение</summary>
         {% call refund_form('decision', 'sp-stack mt-3') %}
           <div class="sp-fields">
             <label>Решение

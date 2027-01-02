@@ -47,6 +47,9 @@
   </header>
   <div class="sp-columns">
     <div class="sp-stack">
+      {% if has_refund %}
+        {% include 'partials/support_refund.html' %}
+      {% endif %}
       {% if ticket.category == 'connection' or ticket.region or ticket.operator or ticket.program %}
         <section class="sp-card">
           <h2>Подключение на момент обращения</h2>
@@ -93,9 +96,6 @@
             {% for doc in documents %}{{ attachment(doc) }}{% endfor %}
           </div>
         </section>
-      {% endif %}
-      {% if has_refund %}
-        {% include 'partials/support_refund.html' %}
       {% endif %}
       <section class="sp-card">
         <h2>{{ 'Идея и переписка' if ticket.category == 'idea' else 'Переписка' }}</h2>

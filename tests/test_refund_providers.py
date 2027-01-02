@@ -349,13 +349,13 @@ def test_panel_test_shop_from_review_to_provider_confirmation(api, temp_db, monk
     assert client.post(url + "decision", data=form).status_code == 403
     monkeypatch.setenv("SUPPORT_REFUND_ADMINS", "finance")
     page = client.post(url + "decision", data=form, follow_redirects=True).text
-    assert "Шаг 2 из 3" in page and 'value="yookassa_test"' in page
+    assert "Возврат одобрен" in page and 'value="yookassa_test"' in page
     assert 'value="manual"' not in page and 'value="api"' not in page
     assert not api.calls
     api.replies.extend([payment(test=True), EMPTY])
     args = dict(csrf_token=csrf, revision=support_refunds.details(tid)["revision"], mode="yookassa_test")
     page = client.post(url + "preview", data=args, follow_redirects=True).text
-    assert "Шаг 3 из 3" in page and "Тестовый возврат 30.01 RUB" in page
+    assert "Шаг 2 из 2" in page and "Тестовый возврат 30.01 RUB" in page
     assert all(c.method == "GET" for c in api.calls)
     with client.session_transaction() as session:
         operation_id = session["support_refund_quote"]["quote"]["operation_id"]
