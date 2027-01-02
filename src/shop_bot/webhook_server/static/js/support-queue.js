@@ -26,7 +26,7 @@
         form.elements.scope.value = matching ? 'matching' : 'selected';
         if (matchAll) matchAll.hidden = matching;
         clear.hidden = !count;
-        close.disabled = !matching && !selected.some(box => box.dataset.status === 'open');
+        close.disabled = matching ? form.dataset.closed === 'yes' : !selected.some(box => box.dataset.status === 'open');
         remove.disabled = !count;
         summary.textContent = count ? `Выбрано: ${count} · ${matching ? 'все страницы' : 'эта страница'}`
             : 'Отметьте тикеты в списке';

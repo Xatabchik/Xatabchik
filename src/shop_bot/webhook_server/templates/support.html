@@ -104,7 +104,7 @@
             </div>
           </div>
         </form>
-        <form method="post" id="sp-bulk" class="sp-bulk" hidden>
+        <form method="post" id="sp-bulk" class="sp-bulk" data-closed="{{ 'yes' if filters.status == 'closed' or not counts.open else 'no' }}" hidden>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="scope" value="selected">
           <input type="hidden" name="total" value="{{ total }}">

@@ -113,15 +113,19 @@ def apply_bulk_action(action):
     if len(set(ids)) != len(ids) or not all(0 < tid < 2**63 for tid in ids):
         abort(400)
     scope = request.form["scope"]
+    args = _queue_args()
     through = total = None
     if scope == "matching":
         through = request.form.get("through", type=int)
         total = request.form.get("total", type=int)
         if not through or not total or not max(ids) <= through < 2**63 or total <= PER_PAGE:
             abort(400)
+        remaining = total - (args.get("page", 1) - 1) * PER_PAGE
+        if len(ids) != min(remaining, PER_PAGE):
+            abort(400)
     elif scope != "selected":
         abort(400)
-    return support_queue.bulk_action(action, _queue_args(), ids, through=through, total=total)
+    return support_queue.bulk_action(action, args, ids, through=through, total=total)
 
 
 def user_profile(user_id):

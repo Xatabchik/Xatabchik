@@ -226,8 +226,9 @@ def bulk_action(action: str, filters: Mapping, ids: list[int], *, through=None, 
         raise ValueError("Проверьте выбранные тикеты.")
     where, params = _where(filters)
     where += " AND " if where else " WHERE "
+    placeholders = ",".join("?" for _ in ids)
     if through is None:
-        where += "q.ticket_id IN (" + ",".join("?" for _ in ids) + ")"
+        where += f"q.ticket_id IN ({placeholders})"
         params.extend(ids)
         total = len(ids)
     else:
@@ -239,10 +240,12 @@ def bulk_action(action: str, filters: Mapping, ids: list[int], *, through=None, 
         # раз до записи. Для всех страниц не передаём список ID в браузер.
         conn.execute("CREATE TEMP TABLE chosen(ticket_id INTEGER PRIMARY KEY)")
         size = conn.execute("INSERT INTO chosen SELECT q.ticket_id FROM support_tickets q" + where, params).rowcount
-        if size != total or (through is not None and conn.execute(
-            "SELECT count(*) FROM chosen WHERE ticket_id IN (" + ",".join("?" for _ in ids) + ")", ids
-        ).fetchone()[0] != len(ids)):
+        if size != total:
             raise ValueError("Список обращений изменился. Проверьте выбор и повторите действие.")
+        if through is not None:
+            visible = conn.execute(f"SELECT count(*) FROM chosen WHERE ticket_id IN ({placeholders})", ids)
+            if visible.fetchone()[0] != len(ids):
+                raise ValueError("Состав страницы изменился. Обновите список и повторите действие.")
         selected = "ticket_id IN (SELECT ticket_id FROM chosen)"
         if action == "close":
             sql = f"UPDATE support_tickets SET status='closed', updated_at=CURRENT_TIMESTAMP WHERE status='open' AND {selected}"

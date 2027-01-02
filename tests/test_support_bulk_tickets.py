@@ -216,6 +216,20 @@ def test_all_matching_across_pages_respects_filter_and_cutoff(temp_db, monkeypat
     assert not any(temp_db.get_ticket(i) for i in ids[:13])
 
 
+def test_select_all_from_last_page_only_closes_matching_tickets(temp_db, monkeypatch):
+    ids = _make_tickets(temp_db, 13)
+    temp_db.add_support_message(ids[0], "admin", "Уже ответили")
+    client, _, _ = _client(temp_db, monkeypatch)
+    url = "/support/bulk-close?status=waiting&page=2"
+    data = dict(scope="matching", total=12, through=ids[-1], ticket_id=ids[-1:])
+    assert client.post(url, data=data).status_code == 400
+    assert temp_db.get_open_tickets_count() == 13
+    data["ticket_id"] = ids[-2:]
+    assert client.post(url, data=data).status_code == 302
+    assert temp_db.get_open_tickets_count() == 1
+    assert temp_db.get_ticket(ids[0])["status"] == "open"
+
+
 def test_changed_filter_membership_aborts_the_entire_selection(temp_db, monkeypatch):
     ids = _make_tickets(temp_db, 15)
     client, _, _ = _client(temp_db, monkeypatch)
