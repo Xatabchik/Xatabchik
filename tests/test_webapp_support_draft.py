@@ -145,6 +145,7 @@ async function start(category, existing) {
     assert.ok(!requests[5].receipt && !requests[5].receipt_on_file);
     assert.equal(requests.length, 6);
 
+    delete opts.selected_payment;
     draft = await start('connection');
     field('program').change('1');
     click('Всё верно');

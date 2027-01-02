@@ -90,9 +90,7 @@ def test_six_categories(browser, temp_db, category, fields, files):
     assert not duplicate["ok"] and len(temp_db.get_user_tickets(UID)) == 1
 
 
-def test_skip_ping_only_by_choice_and_only_for_connection(browser, temp_db):
-    options = browser.post("/api/support/options", json={}).json()
-    assert {"uxway", "dodo app", "incy", "happ", "default"} <= options["ping_guides"].keys()
+def test_reject_missing_or_conflicting_ping_evidence(browser, temp_db):
     data = {"category": "connection", "region": "Москва", "operator": "МТС", "program": "Happ"}
     assert not browser.post("/api/support/create", data=data, files={"settings": PNG}).json()["ok"]
     data["skip_ping"] = "true"
@@ -100,6 +98,12 @@ def test_skip_ping_only_by_choice_and_only_for_connection(browser, temp_db):
         assert not browser.post("/api/support/create", data=data, files=files).json()["ok"]
     assert not browser.post("/api/support/create", data={"category": "missing", "skip_ping": "true"}).json()["ok"]
     assert not temp_db.get_user_tickets(UID)
+
+
+def test_skip_ping_with_settings_only(browser, temp_db):
+    options = browser.post("/api/support/options", json={}).json()
+    assert {"uxway", "dodo app", "incy", "happ", "default"} <= options["ping_guides"].keys()
+    data = {"category": "connection", "region": "Москва", "operator": "МТС", "program": "Happ", "skip_ping": "true"}
     result = browser.post("/api/support/create", data=data, files={"settings": PNG}).json()
     assert result["ok"], result
     message, settings = temp_db.get_ticket_messages(result["ticket_id"])
