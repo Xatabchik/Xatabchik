@@ -76,11 +76,18 @@
             <button class="btn btn-primary" type="submit">Найти</button>
           </div>
           <small class="text-secondary d-block mt-2" id="sp-query-help">Номер тикета, Telegram ID, имя, ID платежа или возврата</small>
-          <details class="settings-block sp-filters" data-options="{{ url_for('support_filter_options') }}"
-               {% if filters.region or filters.operator or filters.program
+          {% set expanded = filters.region or filters.operator or filters.program
                or filters.category and section != filters.category or filters.status and section != filters.status
-               or filters.sort and filters.sort != 'queue' or filters.dir == 'desc' %}open{% endif %}>
-            <summary><span><i class="ti ti-adjustments-horizontal me-1"></i> Фильтры и сортировка</span><i class="ti ti-chevron-down"></i></summary>
+               or filters.sort and filters.sort != 'queue' or filters.dir == 'desc' %}
+          <div class="sp-toolbar">
+            <button type="button" class="btn btn-outline-secondary" aria-controls="sp-filters" aria-expanded="{{ 'true' if expanded else 'false' }}">
+              <i class="ti ti-adjustments-horizontal" aria-hidden="true"></i><span>Фильтры<span class="sp-sort-label"> и сортировка</span></span>
+            </button>
+            <button type="button" class="btn btn-outline-secondary" aria-controls="sp-bulk" aria-expanded="false" {% if not tickets %}disabled{% endif %}>
+              <i class="ti ti-list-check" aria-hidden="true"></i> Массовые действия
+            </button>
+          </div>
+          <div id="sp-filters" class="sp-filters" data-options="{{ url_for('support_filter_options') }}" {% if not expanded %}hidden{% endif %}>
             <div class="settings-body">
               <div class="sp-fields">
                 {{ select('status', 'Статус', {'waiting': 'Ожидают ответа', 'open': 'Открытые', 'closed': 'Закрытые'}) }}
@@ -95,30 +102,32 @@
                 <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page') }}">Сбросить всё</a>
               </div>
             </div>
-          </details>
-        </form>
-        <details class="settings-block sp-bulk">
-          <summary>
-            <span><strong>Массовые действия</strong><small>Для всех тикетов, независимо от фильтров и страницы</small></span>
-            <i class="ti ti-chevron-down"></i>
-          </summary>
-          <div class="settings-body sp-line">
-            <form method="post" action="{{ url_for('support_bulk_close_route') }}" data-busy-on-submit
-                  data-confirm="Закрыть все открытые тикеты ({{ counts.open }}) без учёта фильтров? Личных уведомлений не будет.">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="btn btn-outline-secondary" title="Закрыть все открытые тикеты" {% if not counts.open %}disabled{% endif %}>Закрыть все тикеты</button>
-            </form>
-            <form method="post" action="{{ url_for('support_bulk_delete_route') }}" data-busy-on-submit
-                  data-confirm="Удалить ВСЕ тикеты ({{ counts.all }}) без учёта фильтров? Переписка и файлы будут удалены безвозвратно.">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="btn btn-outline-danger" {% if not counts.all %}disabled{% endif %}>Удалить все тикеты</button>
-            </form>
           </div>
-        </details>
+        </form>
+        <form method="post" id="sp-bulk" class="sp-bulk" hidden>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="scope" value="selected">
+          <input type="hidden" name="total" value="{{ total }}">
+          <input type="hidden" name="through" value="{{ tickets[0].latest_ticket_id if tickets else 0 }}">
+          <div class="sp-line">
+            <span id="sp-selection" role="status">Отметьте тикеты в списке</span>
+            {% if total > tickets|length %}
+              <button type="button" id="sp-match-all" class="btn btn-sm btn-outline-secondary">Выбрать все найденные ({{ total }})</button>
+            {% endif %}
+            <button type="button" id="sp-clear" class="btn btn-sm btn-outline-secondary" hidden>Снять выбор</button>
+          </div>
+          <div class="sp-line">
+            <button type="submit" class="btn btn-outline-secondary" data-action="close" disabled
+                    formaction="{{ url_for('support_bulk_close_route', **queue_args) }}">Закрыть выбранные</button>
+            <button type="submit" class="btn btn-outline-danger" data-action="delete" disabled
+                    formaction="{{ url_for('support_bulk_delete_route', **queue_args) }}">Удалить выбранные</button>
+          </div>
+        </form>
         <div id="support-tbody">
           {% include 'partials/support_table.html' %}
         </div>
-        <script defer src="{{ url_for('static', filename='js/support-filters.js') }}"></script>
+        <script defer src="{{ url_for('static', filename='js/support-filters.js', v=2) }}"></script>
+        <script defer src="{{ url_for('static', filename='js/support-queue.js') }}"></script>
       {% endblock %}
     </div>
   </div>

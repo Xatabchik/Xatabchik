@@ -1,10 +1,11 @@
 (() => {
     const filters = document.querySelector('.sp-filters[data-options]');
     const status = filters.querySelector('[role="status"]');
-    let loading = false;
+    const toggle = document.querySelector('[aria-controls="sp-filters"]');
+    let loaded = false, loading = false;
 
     async function loadOptions() {
-        if (!filters.open || loading) return;
+        if (filters.hidden || loading || loaded) return;
         loading = true;
         status.textContent = 'Загрузка вариантов…';
         try {
@@ -20,7 +21,7 @@
                 select.value = selected;
             }
             status.textContent = '';
-            filters.removeEventListener('toggle', loadOptions);
+            loaded = true;
         } catch {
             status.textContent = 'Не удалось загрузить варианты. Закройте и откройте фильтры ещё раз.';
         } finally {
@@ -28,6 +29,10 @@
         }
     }
 
-    filters.addEventListener('toggle', loadOptions);
+    toggle.addEventListener('click', () => {
+        filters.hidden = !filters.hidden;
+        toggle.setAttribute('aria-expanded', String(!filters.hidden));
+        loadOptions();
+    });
     loadOptions();
 })();

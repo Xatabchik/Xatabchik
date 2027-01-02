@@ -1,5 +1,15 @@
-<div class="sp-results">Найдено: {{ total }}{% if total %} · Показано {{ (current_page - 1) * per_page + 1 }}–{{ (current_page - 1) * per_page + tickets|length }}{% endif %}</div>
+<div class="sp-results sp-line">
+  {% if tickets %}
+    <label class="sp-select"><input id="sp-page-all" type="checkbox"> Все на странице</label>
+  {% endif %}
+  <span>Найдено: {{ total }}{% if total %} · Показано {{ (current_page - 1) * per_page + 1 }}–{{ (current_page - 1) * per_page + tickets|length }}{% endif %}</span>
+</div>
 {% for t in tickets %}
+<div class="sp-row">
+  <label class="sp-select">
+    <input type="checkbox" name="ticket_id" value="{{ t.ticket_id }}" form="sp-bulk"
+           data-status="{{ t.status }}" aria-label="Выбрать тикет №{{ t.ticket_id }}">
+  </label>
   <a class="sp-ticket" id="ticket-{{ t.ticket_id }}" href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id, **queue_args) }}">
     <div class="sp-line">
       <span class="sp-number">#{{ t.ticket_id }}</span>
@@ -22,6 +32,7 @@
     {% if not t.category or t.category == 'legacy' %}<div class="sp-preview">{{ t.subject or 'Без темы' }}</div>{% endif %}
     <div class="sp-preview text-secondary">{{ t.last_message or ('Вложение' if t.has_media else 'Нет сообщений') }}</div>
   </a>
+</div>
 {% else %}
   <div class="text-center py-5">
     <i class="ti ti-inbox-off fs-1"></i>

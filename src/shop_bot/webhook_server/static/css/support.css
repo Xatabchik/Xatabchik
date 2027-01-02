@@ -32,15 +32,63 @@
   grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: 14px;
 }
-.sp-panel .sp-filters { border-bottom: 1px solid var(--border-1); }
-.sp-panel .sp-filters summary { color: var(--text-1); }
-.sp-results { color: var(--text-1); font-size: 13px; margin: 16px 0 5px; }
+.sp-toolbar { display: flex; gap: 8px; margin: 16px 0 10px; }
+.sp-toolbar .btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 40px;
+}
+.sp-toolbar .btn[aria-expanded="true"] { color: var(--success); border-color: currentColor; }
+.sp-panel .sp-filters { margin-top: 16px; border-bottom: 1px solid var(--border-1); }
+.sp-bulk:not([hidden]) { display: grid; gap: 12px; padding: 10px 0 14px; }
+.sp-bulk [hidden] { display: none; }
+#sp-selection { font-size: 14px; }
+.sp-results { color: var(--text-1); font-size: 13px; margin: 12px 0 0; justify-content: space-between; }
+.sp-select {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 10px;
+  margin: 0;
+  min-height: 36px;
+}
+.sp-select input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--success);
+  color-scheme: dark;
+}
+.sp-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--border-1);
+}
+.sp-row .sp-select { margin-top: 7px; }
+.sp-row:has(input:checked) { background: var(--success-bg); border-radius: var(--radius-sm); }
+@container settings (max-width: 570px) {
+  .sp-toolbar { gap: 6px; }
+  .sp-toolbar .btn { flex: 1 0 auto; padding-inline: 5px; font-size: 13px; }
+  .sp-sort-label { display: none; }
+  .sp-results { row-gap: 0; }
+  .sp-bulk .btn { flex-grow: 1; }
+}
+@container settings (max-width: 340px) {
+  .sp-toolbar .btn i { display: none; }
+  .sp-toolbar .btn { font-size: 12px; }
+  .sp-row { grid-template-columns: 27px minmax(0, 1fr); }
+}
 .sp-ticket {
   display: block;
   color: var(--text-0);
-  padding: 14px 10px;
-  margin-inline: -10px;
-  border-bottom: 1px solid var(--border-1);
+  padding: 14px 0;
   scroll-margin-top: 90px;
 }
 .sp-ticket:hover, .sp-ticket:target {
