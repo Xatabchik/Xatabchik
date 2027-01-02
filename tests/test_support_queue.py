@@ -196,7 +196,8 @@ def test_queue_page_limit_and_indexed_wait_after_reopen(temp_db):
     with sqlite3.connect(database.DB_FILE) as conn:
         conn.executemany("INSERT INTO support_tickets(user_id, payment_snapshot) VALUES (?, 'private')",
                          [(i,) for i in range(38)])
-        conn.execute("INSERT INTO support_messages(ticket_id,sender,content) VALUES(1,'admin','Ответ')")
+        conn.execute("""INSERT INTO support_messages(ticket_id,sender,content,created_at)
+                        VALUES(1,'admin','Ответ','2024-12-31 23:59:59')""")
         conn.execute("""INSERT INTO support_messages(ticket_id,sender,content,created_at)
                         VALUES(1,'user',?,'2025-01-01 00:00:00')""", ("а" * 4000,))
         conn.execute("UPDATE support_tickets SET status='closed' WHERE ticket_id=1")
