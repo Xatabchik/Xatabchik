@@ -1,0 +1,13 @@
+<div class="col-12">
+  <div class="border-top pt-3">
+    <div class="fw-semibold mb-2">Последние данные подключения</div>
+    <div class="row g-2">
+      {% for key, label in [('region', 'Регион'), ('operator', 'Оператор'), ('program', 'Программа')] %}
+        <div class="col-12 col-sm-4">
+          <div class="text-secondary small">{{ label }}</div>
+          <div class="fw-semibold text-break" data-ud-support="{{ key }}">—</div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>

@@ -1,139 +1,181 @@
 {% extends 'base.html' %}
 {% block title %}Тикет #{{ ticket.ticket_id }} — Поддержка{% endblock %}
+{% macro field(label, value) %}
+  <div><dt>{{ label }}</dt><dd>{{ value or '—' }}</dd></div>
+{% endmacro %}
+{% macro attachment(m, preview=true) %}
+  {% set label = m.attachment_label or 'Вложение' %}
+  {% if m.has_media %}
+    <a class="sp-attachment" href="{{ url_for('support_ticket_file', message_id=m.message_id) }}" target="_blank" rel="noopener">
+      <span><i class="ti ti-paperclip"></i> {{ label }}{% if m.media_kind == 'pdf' %} · PDF{% endif %}</span>
+      {% if preview and m.media_kind == 'image' %}
+        <img loading="lazy" src="{{ url_for('support_ticket_file', message_id=m.message_id) }}" alt="{{ label }}">
+      {% endif %}
+    </a>
+  {% elif m.attachment_label %}
+    <span class="text-secondary">{{ label }} · файл недоступен</span>
+  {% endif %}
+{% endmacro %}
 
 {% block content %}
-<div id="ticket-root" data-ticket-id="{{ ticket.ticket_id }}">
-  <div class="page-header d-print-none mb-4">
-    <div class="row align-items-center">
-      <div class="col">
-        <h1 class="page-title mb-1">Тикет #{{ ticket.ticket_id }}</h1>
-        <div class="text-secondary">
-          <i class="ti ti-user me-1"></i>
-          Пользователь: {{ ticket.user_id }} • 
-          <i class="ti ti-message me-1"></i>
-          Тема: {{ ticket.subject or 'Без темы' }}
-        </div>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/support.css') }}">
+{% set is_open = ticket.status == 'open' %}
+{% set payment = ticket_payment %}
+<div id="ticket-root" class="sp-panel" data-ticket-id="{{ ticket.ticket_id }}">
+  <header class="sp-head">
+    <div>
+      <h1 class="page-title">Тикет #{{ ticket.ticket_id }} · {{ categories.get(ticket.category, 'Без категории') }}</h1>
+      <div class="sp-line sp-meta">
+        <span id="ticket-status">{{ 'Открыт' if is_open else 'Закрыт' }}</span>
+        <span id="ticket-wait" {% if not is_open %}hidden{% endif %}>{{ ticket|support_wait }}</span>
+        <span>Подан {{ ticket.created_at|support_msk }}</span>
+        {% if (ticket.subject or '').startswith('⭐') %}<span>⭐ Важно</span>{% endif %}
       </div>
-      <div class="col-auto ms-auto d-print-none">
-        <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page') }}">
-          <i class="ti ti-arrow-left me-1"></i>
-          К списку
-        </a>
-      </div>
+      {% if not ticket.category or ticket.category == 'legacy' %}
+        <div class="mt-2">{{ ticket.subject or 'Без темы' }}</div>
+      {% endif %}
     </div>
-  </div>
-
-  <div class="card mb-3">
-    <div class="card-header">
-      <h3 class="card-title mb-0">
-        <i class="ti ti-info-circle me-2"></i>
-        Информация о тикете
-      </h3>
-    </div>
-    <div class="card-body">
-      <div class="mb-3">
-        <strong class="me-2">Статус:</strong>
-        <span id="ticket-status">
-          {% if ticket.status == 'open' %}
-            <span class="status-dot status-dot-animated bg-green"></span>
-            <span class="badge bg-green ms-1">Открыт</span>
-          {% else %}
-            <span class="status-dot"></span>
-            <span class="badge ms-1">Закрыт</span>
+    <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', _anchor='ticket-' ~ ticket.ticket_id, **queue_args) }}">
+      <i class="ti ti-arrow-left me-1"></i>К списку
+    </a>
+  </header>
+  <div class="sp-columns">
+    <div class="sp-stack">
+      {% if ticket.category == 'connection' or ticket.region or ticket.operator or ticket.program %}
+        <section class="sp-card">
+          <h2>Подключение на момент обращения</h2>
+          <dl class="sp-fields">
+            {% for key, item in catalogs.items() %}{{ field(item[1], ticket[key]) }}{% endfor %}
+          </dl>
+        </section>
+      {% endif %}
+      {% if ticket.category in ('missing', 'renewal', 'balance', 'refund') or ticket.refund_requested_at %}
+        <section class="sp-card">
+          <h2>Оплата на момент обращения</h2>
+          {% if payment.provider_id %}
+            <div class="text-secondary small">ID платежа у провайдера</div>
+            <div class="sp-line mb-3">
+              <code id="sp-provider-id">{{ payment.provider_id }}</code>
+              <button id="sp-copy" class="btn btn-sm btn-outline-secondary" type="button">
+                <i class="ti ti-copy me-1"></i>Скопировать
+              </button>
+            </div>
+          {% elif not payment.internal %}
+            <p class="text-warning">ID провайдера не указан. Требует проверки.</p>
           {% endif %}
-        </span>
-      </div>
-
-    </div>
-  </div>
-
-  <div class="card mb-3">
-    <div class="card-header">
-      <h3 class="card-title mb-0">
-        <i class="ti ti-messages me-2"></i>
-        Переписка
-      </h3>
-    </div>
-    <div class="card-body">
-      <div class="chat-box" id="chat-box">
-        {% for m in messages %}
-          <div class="chat-message {% if m.sender == 'admin' %}from-admin{% else %}from-user{% endif %}">
-            <div class="meta">
-              <span class="sender">
-                <i class="ti ti-{% if m.sender == 'admin' %}shield{% else %}user{% endif %} me-1"></i>
-                {{ 'Админ' if m.sender == 'admin' else 'Пользователь' }}
-              </span>
-              <span class="time">
-                <i class="ti ti-clock me-1"></i>
-                {{ m.created_at }}
-              </span>
-            </div>
-            <div class="content">{{ m.content }}</div>
-            {% if m.has_media and m.message_id %}
-            <div class="ticket-attachment mt-2">
-              {% if m.media_kind == 'image' %}
-              <a href="{{ url_for('support_ticket_file', message_id=m.message_id) }}" target="_blank" rel="noopener">
-                <img src="{{ url_for('support_ticket_file', message_id=m.message_id) }}"
-                     alt="Вложение" loading="lazy"
-                     style="max-width: 320px; max-height: 320px; border-radius: 8px; display: block;">
-              </a>
-              {% else %}
-              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('support_ticket_file', message_id=m.message_id) }}" target="_blank" rel="noopener">
-                {{ 'PDF' if m.media_kind == 'pdf' else 'Вложение' }}
-              </a>
-              {% endif %}
-            </div>
+          <dl class="sp-fields">
+            {{ field('Сумма', payment.amount) }}
+            {{ field('Способ', payment.method) }}
+            {{ field('Назначение', payment.action) }}
+            {{ field('Состояние', payment.status or 'Требует проверки') }}
+            {{ field('Дата операции', payment.date) }}
+            {{ field('Внутренний ID операции', payment.payment_id) }}
+            {% if payment.key_id %}{{ field('Ключ', '#' ~ payment.key_id) }}{% endif %}
+            {% if payment.internal %}{{ field('Списание', 'Подтверждено записью' if payment.verified_debit else 'Требует проверки') }}{% endif %}
+            {% if ticket.category == 'refund' or ticket.refund_requested_at %}
+              {{ field('Причина возврата', reasons.get(ticket.refund_reason, ticket.refund_reason)) }}
+              {{ field('Запрос на возврат', ticket.refund_requested_at|support_msk) }}
             {% endif %}
+          </dl>
+        </section>
+      {% endif %}
+      {% set documents = messages|selectattr('attachment_label')|list %}
+      {% if documents %}
+        <section class="sp-card">
+          <h2>Вложения к обращению</h2>
+          <div class="sp-documents">
+            {% for doc in documents %}{{ attachment(doc) }}{% endfor %}
           </div>
-        {% else %}
-          <p class="no-messages text-center text-secondary py-4">
-            <i class="ti ti-message-off" style="font-size: 2rem; opacity: 0.5;"></i>
-            <br>Сообщений пока нет.
-          </p>
-        {% endfor %}
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h3 class="card-title mb-0">
-        <i class="ti ti-edit me-2"></i>
-        Ответить
-      </h3>
-    </div>
-    <div class="card-body">
-      <form method="post" id="reply-form">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-        <div class="mb-3">
-          <textarea id="reply-text" name="message" class="form-control" rows="4" placeholder="Введите ответ администратора..." {% if ticket.status == 'closed' %}disabled{% endif %}></textarea>
+        </section>
+      {% endif %}
+      {% if ticket.category == 'refund' %}
+        {% include 'partials/support_refund.html' %}
+      {% endif %}
+      <section class="sp-card">
+        <h2>{{ 'Идея и переписка' if ticket.category == 'idea' else 'Переписка' }}</h2>
+        <div id="chat-box" class="chat-box">
+          {% for m in messages %}
+            <div class="chat-message from-{{ m.sender }}">
+              <div class="meta">
+                <span>{{ {'admin': 'Поддержка', 'note': 'Внутренняя заметка'}.get(m.sender, 'Пользователь') }}</span>
+                <span>{{ m.time_msk }}</span>
+              </div>
+              <div class="content">{{ m.content or '' }}</div>
+              {{ attachment(m, not m.attachment_label) }}
+            </div>
+          {% else %}
+            <p class="text-secondary text-center mb-0">Сообщений пока нет.</p>
+          {% endfor %}
         </div>
-      </form>
-      <div class="d-flex gap-2 flex-wrap">
-        <button form="reply-form" id="reply-btn" type="submit" name="action" value="reply" class="btn btn-primary" {% if ticket.status == 'closed' %}disabled{% endif %}>
-          <i class="ti ti-send me-1"></i>
-          Ответить
-        </button>
-        {% if ticket.status == 'open' %}
-          <button form="reply-form" id="toggle-status-btn" type="submit" name="action" value="close" class="btn btn-danger">
-            <i class="ti ti-lock me-1"></i>
-            Закрыть тикет
-          </button>
-        {% else %}
-          <button form="reply-form" id="toggle-status-btn" type="submit" name="action" value="open" class="btn btn-success">
-            <i class="ti ti-lock-open me-1"></i>
-            Открыть тикет
-          </button>
-        {% endif %}
-        <form id="delete-ticket-form" method="post" action="{{ url_for('delete_support_ticket_route', ticket_id=ticket.ticket_id) }}" onsubmit="return confirm('Удалить тикет #{{ ticket.ticket_id }}? Это действие необратимо.');" class="ms-auto">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <button type="submit" class="btn btn-outline-danger">
-            <i class="ti ti-trash me-1"></i>
-            Удалить тикет
-          </button>
+        <form method="post" id="reply-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="reply-text" class="form-label">Ответ пользователю</label>
+          <textarea id="reply-text" name="message" class="form-control" rows="3" maxlength="3500" required {% if not is_open %}disabled{% endif %}></textarea>
         </form>
-      </div>
+        <div class="sp-line mt-2">
+          <button form="reply-form" id="reply-btn" type="submit" name="action" value="reply" class="btn btn-primary" {% if not is_open %}disabled{% endif %}>
+            <i class="ti ti-send me-1"></i>Ответить
+          </button>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button id="toggle-status-btn" name="action" class="btn btn-outline-secondary" value="{{ 'close' if is_open else 'open' }}">
+              {{ 'Закрыть тикет' if is_open else 'Открыть тикет' }}
+            </button>
+          </form>
+        </div>
+        <details class="sp-note">
+          <summary>Добавить внутреннюю заметку</summary>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <textarea name="message" class="form-control my-2" rows="2" maxlength="3500" required
+                      aria-label="Внутренняя заметка" placeholder="Только для поддержки"></textarea>
+            <button name="action" value="note" class="btn btn-outline-secondary">Сохранить заметку</button>
+          </form>
+        </details>
+      </section>
+      <form id="delete-ticket-form" method="post" action="{{ url_for('delete_support_ticket_route', ticket_id=ticket.ticket_id, **queue_args) }}"
+            data-confirm="Удалить тикет #{{ ticket.ticket_id }} с перепиской и файлами? Это действие необратимо.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-outline-danger btn-sm">Удалить тикет</button>
+      </form>
     </div>
+    <aside class="sp-stack">
+      <details class="sp-card" open>
+        <summary>Пользователь</summary>
+        <dl>
+          {{ field('Telegram ID', ticket.user_id) }}
+          {{ field('Имя', '@' ~ owner.username if owner.username else none) }}
+          {% if owner %}
+            {{ field('Статус', 'Заблокирован' if owner.is_banned else 'Активен') }}
+            {{ field('Баланс', '%.2f ₽'|format(owner.balance or 0)) }}
+          {% endif %}
+        </dl>
+        {% if owner %}
+          <a class="btn btn-outline-secondary btn-sm mt-2" href="{{ url_for('users_page', open=ticket.user_id) }}" id="sp-owner"
+             data-user-id="{{ ticket.user_id }}">Карточка пользователя</a>
+        {% endif %}
+      </details>
+      {% if ticket.category != 'idea' %}
+        <details class="sp-card" open>
+          <summary>Последние данные подключения</summary>
+          <dl>{% for key, item in catalogs.items() %}{{ field(item[1], profile[key]) }}{% endfor %}</dl>
+        </details>
+      {% endif %}
+      <details class="sp-card" open>
+        <summary>Другие обращения · {{ history|length }}</summary>
+        <div class="sp-history">
+          {% for t in history %}
+            <a href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id, **queue_args) }}">
+              #{{ t.ticket_id }} · {{ categories.get(t.category, t.subject or 'Без категории') }}
+              <small>{{ 'Открыт' if t.status == 'open' else 'Закрыт' }} · {{ t.created_at|support_msk }}</small>
+            </a>
+          {% else %}
+            <span class="text-secondary">Других обращений нет</span>
+          {% endfor %}
+        </div>
+      </details>
+    </aside>
   </div>
 </div>
+<script src="{{ url_for('static', filename='js/support-ticket.js') }}"></script>
 {% endblock %}

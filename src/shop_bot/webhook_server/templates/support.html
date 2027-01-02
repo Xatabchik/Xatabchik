@@ -1,187 +1,118 @@
 {% extends 'base.html' %}
 {% block title %}Поддержка — Панель{% endblock %}
+{% macro section_url(key) -%}
+  {%- if key in catalogs -%}{{ url_for('support_catalog_page', kind=key) }}
+  {%- elif key in ('refund', 'idea') -%}{{ url_for('support_list_page', category=key) }}
+  {%- elif key == 'all' -%}{{ url_for('support_list_page') }}
+  {%- else -%}{{ url_for('support_list_page', status=key) }}{%- endif -%}
+{%- endmacro %}
+{% macro select(key, label, values, default='') %}
+  <label><span class="form-label">{{ label }}</span>
+    <select name="{{ key }}" class="form-select">
+      {% if not default %}<option value="">Все</option>{% endif %}
+      {% if key in catalogs and filters.get(key) and filters[key] not in values %}
+        <option value="{{ filters[key] }}" selected>{{ filters[key] }}</option>
+      {% endif %}
+      {% for value in values %}
+        <option value="{{ value }}" {% if filters.get(key, default) == value %}selected{% endif %}>
+          {{ values[value] if values is mapping else value }}
+        </option>
+      {% endfor %}
+    </select>
+  </label>
+{% endmacro %}
 
 {% block content %}
-<div class="page-header d-print-none mb-4">
-  <div class="row align-items-center">
-    <div class="col">
-      <h1 class="page-title mb-1">
-        <i class="ti ti-headset me-2"></i>
-        Поддержка
-      </h1>
-      <div class="text-secondary mt-1">Управление обращениями пользователей</div>
-    </div>
-    <div class="col-auto ms-auto d-print-none">
-      <div class="d-flex gap-2 flex-wrap justify-content-end">
-        <form method="post"
-              action="{{ url_for('support_bulk_close_route') }}"
-              class="support-bulk-form"
-              data-confirm="Закрыть все открытые тикеты ({{ open_count }})? Пользователям в личку не пишем — темы форума закроются в фоне."
-              data-busy-on-submit>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <button type="submit" class="btn btn-outline-secondary" {% if not open_count %}disabled{% endif %} title="Закрыть все открытые тикеты">
-            <i class="ti ti-lock me-1"></i>
-            Закрыть все тикеты
-          </button>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/support.css') }}">
+<div class="sp-panel">
+  <header class="settings-header">
+    <h1 class="page-title">Поддержка</h1>
+    {% if section in sections %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('support_list_page', **queue_args) }}"
+         onclick="location.reload(); return false">
+        <i class="ti ti-refresh me-1"></i> Обновить
+      </a>
+    {% endif %}
+  </header>
+  <div class="settings-layout">
+    <aside class="settings-nav">
+      {% for heading, items in [('Обращения', sections), ('Справочники', catalogs)] %}
+        <div class="settings-nav-head">{{ heading }}</div>
+        <nav aria-label="{{ heading }}">
+          {% for key, item in items.items() %}
+            <a href="{{ section_url(key) }}" {% if section == key %}aria-current="page"{% endif %}>
+              <i class="ti ti-{{ item[-1] }}" aria-hidden="true"></i>
+              <span>{{ item[0] }}</span>
+              {% if key in sections %}<span class="sp-count">{{ counts[key] }}</span>{% endif %}
+            </a>
+          {% endfor %}
+        </nav>
+      {% endfor %}
+    </aside>
+    <select class="form-select sp-picker" aria-label="Раздел поддержки" onchange="location.assign(this.value)">
+      {% for heading, items in [('Обращения', sections), ('Справочники', catalogs)] %}
+        <optgroup label="{{ heading }}">
+          {% for key, item in items.items() %}
+            <option value="{{ section_url(key) }}" {% if section == key %}selected{% endif %}>
+              {{ item[0] }}{% if key in sections %} · {{ counts[key] }}{% endif %}
+            </option>
+          {% endfor %}
+        </optgroup>
+      {% endfor %}
+    </select>
+    <div class="settings-workspace">
+      {% block workspace %}
+        <h2>{{ sections[section][0] }}</h2>
+        <form method="get" action="{{ url_for('support_list_page') }}">
+          <div class="sp-line">
+            <input class="form-control" type="search" name="q" value="{{ filters.q }}" maxlength="256"
+                   placeholder="Поиск в очереди" aria-label="Поиск по всем обращениям" aria-describedby="sp-query-help">
+            <button class="btn btn-primary" type="submit">Найти</button>
+          </div>
+          <small class="text-secondary d-block mt-2" id="sp-query-help">Номер тикета, Telegram ID, имя, ID платежа или возврата</small>
+          <details class="settings-block sp-filters" {% if filters.region or filters.operator or filters.program
+               or filters.category and section != filters.category or filters.status and section != filters.status
+               or filters.sort and filters.sort != 'queue' or filters.dir == 'desc' %}open{% endif %}>
+            <summary><span><i class="ti ti-adjustments-horizontal me-1"></i> Фильтры и сортировка</span><i class="ti ti-chevron-down"></i></summary>
+            <div class="settings-body">
+              <div class="sp-fields">
+                {{ select('status', 'Статус', {'waiting': 'Ожидают ответа', 'open': 'Открытые', 'closed': 'Закрытые'}) }}
+                {{ select('category', 'Категория', categories) }}
+                {% for key, item in catalogs.items() %}{{ select(key, item[1], options[key]) }}{% endfor %}
+                {{ select('sort', 'Сортировка', sorts, 'queue') }}
+                {{ select('dir', 'Направление', {'asc': 'По возрастанию', 'desc': 'По убыванию'}, 'asc') }}
+              </div>
+              <div class="sp-line mt-3">
+                <button type="submit" class="btn btn-primary">Применить</button>
+                <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page') }}">Сбросить всё</a>
+              </div>
+            </div>
+          </details>
         </form>
-        <form method="post"
-              action="{{ url_for('support_bulk_delete_route') }}"
-              class="support-bulk-form"
-              data-confirm="Удалить ВСЕ тикеты ({{ all_count }})? Это необратимо: переписка и вложения будут удалены."
-              data-busy-on-submit>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <button type="submit" class="btn btn-outline-danger" {% if not all_count %}disabled{% endif %} title="Удалить все тикеты">
-            <i class="ti ti-trash me-1"></i>
-            Удалить все тикеты
-          </button>
-        </form>
-      </div>
+        <div id="support-tbody" data-fetch-url="{{ url_for('support_table_partial', **queue_args) }}" data-fetch-interval="10000">
+          {% include 'partials/support_table.html' %}
+        </div>
+        <details class="settings-block sp-bulk">
+          <summary>
+            <span><strong>Массовые действия</strong><small>Для всех тикетов, независимо от фильтров и страницы</small></span>
+            <i class="ti ti-chevron-down"></i>
+          </summary>
+          <div class="settings-body sp-line">
+            <form method="post" action="{{ url_for('support_bulk_close_route') }}" data-busy-on-submit
+                  data-confirm="Закрыть все открытые тикеты ({{ counts.open }}) без учёта фильтров? Личных уведомлений не будет.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-outline-secondary" title="Закрыть все открытые тикеты" {% if not counts.open %}disabled{% endif %}>Закрыть все тикеты</button>
+            </form>
+            <form method="post" action="{{ url_for('support_bulk_delete_route') }}" data-busy-on-submit
+                  data-confirm="Удалить ВСЕ тикеты ({{ counts.all }}) без учёта фильтров? Переписка и файлы будут удалены безвозвратно.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-outline-danger" {% if not counts.all %}disabled{% endif %}>Удалить все тикеты</button>
+            </form>
+          </div>
+        </details>
+      {% endblock %}
     </div>
   </div>
 </div>
-
-<!-- Статистика -->
-<div class="row mb-4">
-  <div class="col-md-4 mb-3">
-    <div class="card support-stats-card">
-      <div class="card-body">
-        <div class="d-flex align-items-center">
-          <div class="support-stats-icon bg-blue-lt">
-            <i class="ti ti-inbox"></i>
-          </div>
-          <div class="ms-3">
-            <div class="text-secondary small">Всего обращений</div>
-            <h3 class="mb-0">{{ all_count }}</h3>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-4 mb-3">
-    <div class="card support-stats-card">
-      <div class="card-body">
-        <div class="d-flex align-items-center">
-          <div class="support-stats-icon bg-green-lt">
-            <i class="ti ti-circle-check"></i>
-          </div>
-          <div class="ms-3">
-            <div class="text-secondary small">Открытые</div>
-            <h3 class="mb-0 text-success">{{ open_count }}</h3>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-4 mb-3">
-    <div class="card support-stats-card">
-      <div class="card-body">
-        <div class="d-flex align-items-center">
-          <div class="support-stats-icon bg-gray-lt">
-            <i class="ti ti-circle-x"></i>
-          </div>
-          <div class="ms-3">
-            <div class="text-secondary small">Закрытые</div>
-            <h3 class="mb-0">{{ closed_count }}</h3>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Фильтры -->
-<div class="card mb-4 support-filters-card">
-  <div class="card-body">
-    <div class="d-flex align-items-center gap-3 flex-wrap">
-      <div class="d-flex align-items-center gap-2">
-        <div class="text-secondary">
-          <i class="ti ti-filter me-1"></i>
-          Фильтр:
-        </div>
-        <div class="support-btn-group">
-          <a class="support-filter-btn {% if not filter_status %}active{% endif %}" href="{{ url_for('support_list_page') }}">
-            <i class="ti ti-list me-1"></i>
-            Все
-          </a>
-          <a class="support-filter-btn {% if filter_status == 'open' %}active{% endif %}" href="{{ url_for('support_list_page', status='open') }}">
-            <i class="ti ti-circle-check me-1"></i>
-            Открытые
-          </a>
-          <a class="support-filter-btn {% if filter_status == 'closed' %}active{% endif %}" href="{{ url_for('support_list_page', status='closed') }}">
-            <i class="ti ti-circle-x me-1"></i>
-            Закрытые
-          </a>
-        </div>
-      </div>
-      <div class="ms-auto support-search-box">
-        <div class="input-group">
-          <span class="input-group-text">
-            <i class="ti ti-search"></i>
-          </span>
-          <input type="text" 
-                 class="form-control" 
-                 id="support-search" 
-                 placeholder="Поиск по ID, теме, пользователю..."
-                 autocomplete="off">
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-{% if tickets %}
-<!-- Список обращений -->
-<div class="support-tickets-grid" id="support-tbody"
-     data-fetch-url="{{ url_for('support_table_partial', status=filter_status, page=current_page) }}"
-     data-fetch-interval="10000">
-  {% include 'partials/support_table.html' %}
-</div>
-
-{% if total_pages > 1 %}
-<div class="card mt-4">
-  <div class="card-body">
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
-      <div class="text-secondary">
-        <i class="ti ti-file-text me-1"></i>
-        Страница <strong>{{ current_page }}</strong> из <strong>{{ total_pages }}</strong>
-      </div>
-      <ul class="pagination m-0">
-        <li class="page-item {% if current_page == 1 %}disabled{% endif %}">
-          <a class="page-link" href="{{ url_for('support_list_page', status=filter_status, page=current_page-1) }}">
-            <i class="ti ti-chevron-left me-1"></i>
-            Назад
-          </a>
-        </li>
-        <li class="page-item {% if current_page == total_pages %}disabled{% endif %}">
-          <a class="page-link" href="{{ url_for('support_list_page', status=filter_status, page=current_page+1) }}">
-            Вперед
-            <i class="ti ti-chevron-right ms-1"></i>
-          </a>
-        </li>
-      </ul>
-    </div>
-  </div>
-</div>
-{% endif %}
-
-{% else %}
-<div class="card support-empty-state">
-  <div class="card-body text-center py-5">
-    <div class="support-empty-icon mb-3">
-      <i class="ti ti-inbox-off"></i>
-    </div>
-    <h3 class="mb-2">Обращений пока нет</h3>
-    <p class="text-secondary mb-0">
-      {% if filter_status == 'open' %}
-        Нет открытых обращений в поддержку
-      {% elif filter_status == 'closed' %}
-        Нет закрытых обращений в поддержку
-      {% else %}
-        Когда пользователи обратятся в поддержку, их сообщения появятся здесь
-      {% endif %}
-    </p>
-  </div>
-</div>
-{% endif %}
-
 {% endblock %}

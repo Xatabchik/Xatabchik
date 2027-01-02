@@ -1,0 +1,237 @@
+"""Flask integration: queue state, private notes, snapshots and catalog forms."""
+from __future__ import annotations
+
+import html
+import json
+import re
+import sqlite3
+from concurrent.futures import Future
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from conftest import insert_user
+
+
+class _Panel:
+    def get_status(self):
+        return {"is_running": False}
+
+    def get_loop(self):
+        return None
+
+    def get_bot_instance(self):
+        return None
+
+
+@pytest.fixture
+def client(temp_db, monkeypatch):
+    from shop_bot.webhook_server import app
+
+    monkeypatch.setattr(app, "_support_bot_controller", _Panel())
+    panel = app.create_webhook_app(_Panel())
+    panel.config.update(TESTING=True, WTF_CSRF_ENABLED=True)
+    client = panel.test_client()
+    with client.session_transaction() as session:
+        session["logged_in"] = True
+        session["username"] = "admin"
+    return client
+
+
+def _csrf(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    return re.search('name="csrf_token" value="([^"]+)"', response.text).group(1)
+
+
+def _ticket(db, user_id, category, **fields):
+    tid = db.create_support_ticket(user_id, "Тема обращения")
+    with sqlite3.connect(db.DB_FILE) as conn:
+        assignments = ", ".join(f"{key} = ?" for key in ("category", *fields))
+        conn.execute(f"UPDATE support_tickets SET {assignments} WHERE ticket_id = ?",
+                     (category, *fields.values(), tid))
+    return tid
+
+
+def test_panel_authentication_and_csrf(client, temp_db):
+    tid = _ticket(temp_db, 7001, "idea")
+    card = f"/support/{tid}"
+    catalog = "/support/catalog/region"
+    assert client.post(card, data={"action": "close"}).status_code == 400
+    assert client.post(catalog, data={"action": "add", "name": "Казань"}).status_code == 400
+    token = _csrf(client, card)
+    with client.session_transaction() as session:
+        session.pop("logged_in")
+    for url in ("/support", "/support/table.partial", card, f"{card}/messages.json", catalog):
+        response = client.get(url)
+        assert response.status_code == 302 and "/login" in response.location
+    for path, action in ((card, "close"), (catalog, "add")):
+        response = client.post(path, data={"action": action, "name": "Казань", "csrf_token": token})
+        assert response.status_code == 302 and "/login" in response.location
+    assert temp_db.get_ticket(tid)["status"] == "open"
+
+
+def test_queue_preserves_filters_page_and_return_anchor(client, temp_db):
+    from shop_bot.webhook_server.support_admin import PER_PAGE
+
+    fields = dict(region="Свой регион", operator="Оператор", program="Программа")
+    for index in range(PER_PAGE + 1):
+        tid = _ticket(temp_db, 7100 + index, "connection", **fields)
+        temp_db.add_support_message(tid, "user", f"Вопрос {index}")
+    temp_db.add_support_message(tid, "note", "Скрытая заметка")
+    _ticket(temp_db, 7299, "idea")
+    params = dict(fields, category="connection", status="waiting", sort="region", dir="asc", page="2")
+    for path in ("/support", "/support/table.partial"):
+        response = client.get(path, query_string=params)
+        assert response.status_code == 200
+        assert "Скрытая заметка" not in response.text
+        assert f"Вопрос {PER_PAGE}" in response.text
+        card = html.unescape(re.search(rf'href="(/support/{tid}\?[^"]+)"', response.text).group(1))
+        assert parse_qs(urlsplit(card).query) == {k: [v] for k, v in params.items()}
+    assert f"#ticket-{tid}" in client.get(card).text
+    result = client.post(card + "&next=https://example.org", data={
+        "csrf_token": _csrf(client, card), "action": "note", "message": "Ещё заметка",
+    })
+    assert result.location == card
+    assert "Ещё заметка" in client.get(card).text
+    assert f"#{tid}" in client.get("/support", query_string={"q": f"#{tid}"}).text
+
+
+def test_profile_and_diagnostic_snapshot_are_distinct(client, temp_db):
+    uid = 7300
+    insert_user(temp_db.DB_FILE, uid, username="test_username")
+    old = _ticket(temp_db, uid, None)
+    temp_db.set_ticket_status(old, "closed")
+    tid = _ticket(temp_db, uid, "connection", region="Старый регион", operator="Провод", program="Клиент")
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("INSERT INTO support_profiles(user_id,region,operator,program) VALUES(?,?,?,?)",
+                     (uid, "Новый регион", "<script>evil()</script>", "Свой клиент"))
+        for kind in ("settings", "ping"):
+            conn.execute("INSERT INTO support_messages(ticket_id,sender,content,media,attachment_kind) "
+                         "VALUES(?, 'user', '', ?, ?)", (tid, f"{tid}/private_{kind}.png", kind))
+    response = client.get(f"/support/{tid}")
+    assert "Старый регион" in response.text and "Новый регион" in response.text
+    assert "<script>evil()" not in response.text and "&lt;script&gt;evil()" in response.text
+    assert "private_" not in response.text
+    assert f'href="/support/{old}"' in response.text
+    assert 'alt="Пинг"' in response.text and 'alt="Настройки программы"' in response.text
+    messages = client.get(f"/support/{tid}/messages.json").json["messages"]
+    assert [m["attachment_label"] for m in messages] == ["Настройки программы", "Пинг"]
+    assert all("media" not in m for m in messages)
+    profile = client.get(f"/users/{uid}/details.json").json["user"]["support_profile"]
+    assert profile == {"region": "Новый регион", "operator": "<script>evil()</script>", "program": "Свой клиент"}
+    for page in (response.text, client.get("/users").text):
+        for key in profile:
+            assert page.count(f'data-ud-support="{key}"') == 1
+        assert "el.textContent = u.support_profile" in page
+
+
+def test_card_uses_snapshot_and_never_labels_internal_id_as_provider(client, temp_db):
+    provider_id = "remote-" + "9" * 170
+    payment = dict(amount="720.00 ₽", method="ЮKassa", status="Оплачен", date="11.01.2025 12:30 МСК",
+                   action="Продление", key_id=42, provider_id=provider_id)
+    tid = _ticket(temp_db, 7400, "renewal", payment_id="internal-123", payment_snapshot=json.dumps(payment))
+    response = client.get(f"/support/{tid}")
+    assert f'id="sp-provider-id">{provider_id}</code>' in response.text
+    for key in ("amount", "method", "status", "date", "action"):
+        assert payment[key] in response.text
+    assert "internal-123" in response.text and "#42" in response.text
+    tid = _ticket(temp_db, 7401, "missing", payment_id="internal-only", payment_snapshot="{")
+    response = client.get(f"/support/{tid}")
+    assert "Требует проверки" in response.text and 'id="sp-provider-id"' not in response.text
+    assert "internal-only" in response.text
+
+
+def test_refund_context_precedes_chat_and_preserves_queue_filter(client, temp_db):
+    tid = _ticket(temp_db, 7402, "refund", refund_requested_at="2026-01-16 11:30:00",
+                  refund_reason="no_access")
+    response = client.get(f"/support/{tid}?category=refund")
+    assert "Доступ не предоставлен" in response.text
+    assert "16.01.2026 14:30 МСК" in response.text
+    assert response.text.index('id="refund"') < response.text.index('id="chat-box"')
+    assert f'/support/{tid}/refund/decision?category=refund' in response.text
+    assert "Деньги:" in client.get("/support?category=refund").text
+
+
+def test_telegram_reply_is_mirrored_and_partial_failure_is_reported(client, temp_db, monkeypatch):
+    from shop_bot.webhook_server import support_admin
+
+    tid = _ticket(temp_db, 7499, "balance")
+    temp_db.update_ticket_thread_info(tid, "-112233", 36)
+    bot, loop = Mock(), Mock()
+    monkeypatch.setattr(_Panel, "get_bot_instance", lambda self: bot)
+    monkeypatch.setattr(_Panel, "get_loop", lambda self: loop)
+    delivered, failed = Future(), Future()
+    delivered.set_result(True)
+    failed.set_exception(RuntimeError("Telegram unavailable"))
+    monkeypatch.setattr(support_admin.asyncio, "run_coroutine_threadsafe", Mock(side_effect=[delivered, failed]))
+    card = f"/support/{tid}"
+    token = _csrf(client, card)
+    client.post(card, data={"csrf_token": token, "action": "note", "message": "Скрыто"})
+    bot.send_message.assert_not_called()
+    client.post(card, data={"csrf_token": token, "action": "reply", "message": "Проверяем <ID>"})
+    public, forum = bot.send_message.call_args_list
+    assert public.kwargs["chat_id"] == 7499 and public.kwargs["parse_mode"] is None
+    assert forum.kwargs["chat_id"] == -112233 and forum.kwargs["message_thread_id"] == 36
+    assert "Проверяем <ID>" in forum.kwargs["text"] and forum.kwargs["parse_mode"] is None
+    with client.session_transaction() as session:
+        assert any(level == "warning" and "форум" in msg for level, msg in session["_flashes"])
+
+
+def test_reply_failure_notes_and_reopen_conflict(client, temp_db):
+    tid = _ticket(temp_db, 7500, "idea")
+    temp_db.add_support_message(tid, "user", "Хочу тёмную тему")
+    card = f"/support/{tid}"
+    token = _csrf(client, card)
+
+    def post(action, message=""):
+        return client.post(card, data={"action": action, "message": message, "csrf_token": token})
+
+    assert "Оплата на момент обращения" not in client.get(card).text
+    post("note", "На обсуждение")
+    assert temp_db.get_ticket(tid)["waiting_since"]
+    assert "На обсуждение" not in client.get("/support").text
+    post("reply", "Спасибо!")
+    assert not temp_db.get_ticket(tid)["waiting_since"]
+    with client.session_transaction() as session:
+        assert any(category == "warning" and "Telegram" in message for category, message in session["_flashes"])
+    post("close")
+    post("reply", "Нельзя отправить")
+    assert [m["sender"] for m in temp_db.get_ticket_messages(tid)] == ["user", "note", "admin"]
+    other = _ticket(temp_db, 7500, "idea")
+    post("open")
+    assert temp_db.get_ticket(tid)["status"] == "closed"
+    temp_db.set_ticket_status(other, "closed")
+    post("open")
+    assert temp_db.get_ticket(tid)["status"] == "open"
+
+
+def test_catalog_search_order_state_and_validation(client, temp_db):
+    from shop_bot import support_queue
+
+    path = "/support/catalog/region"
+    token = _csrf(client, path)
+
+    def edit(action, **params):
+        return client.post(path, data={"csrf_token": token, "action": action, **params})
+
+    assert client.get("/support/catalog/unknown").status_code == 404
+    assert edit("unexpected").status_code == 400
+    assert edit("delete", entry_id=-1).status_code == 400
+    for name in ("Север", "Юг", "  сЕВЕР "):
+        assert edit("add", name=name).status_code == 302
+    entries = support_queue.catalog("region")
+    assert [entry["name"] for entry in entries] == ["Север", "Юг"]
+    assert not support_queue.catalog("operator")
+    key = entries[0]["id"]
+    edit("down", entry_id=key)
+    assert support_queue.catalog("region")[1]["id"] == key
+    edit("up", entry_id=key)
+    edit("rename", entry_id=key, name="Северо-Запад")
+    edit("toggle", entry_id=key)
+    response = client.get(path, query_string={"q": "запад"})
+    assert "Северо-Запад" in response.text and "Юг" not in response.text
+    assert "Отключено" in response.text and 'data-confirm="Удалить' in response.text
+    edit("delete", entry_id=key)
+    assert [entry["name"] for entry in support_queue.catalog("region")] == ["Юг"]

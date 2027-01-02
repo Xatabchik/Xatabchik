@@ -256,7 +256,11 @@
         const data = await resp.json();
         if (!data || !data.ok) throw new Error('bad response');
 
+        if (uid !== currentUserId) return;
         const u = data.user || {};
+        modalEl.querySelectorAll('[data-ud-support]').forEach(el => {
+          el.textContent = u.support_profile?.[el.dataset.udSupport] || '—';
+        });
         document.getElementById('ud-username').textContent = u.username ? `@${u.username}` : 'N/A';
         document.getElementById('ud-status').innerHTML = u.is_banned
           ? '<span class="badge bg-red">Забанен</span>'

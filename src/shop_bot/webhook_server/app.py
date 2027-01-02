@@ -64,8 +64,7 @@ from shop_bot.data_manager.remnawave_repository import (
     find_and_complete_pending_transaction,
     cancel_pending_transaction,
     prepare_pending_for_fulfillment,
-    get_tickets_paginated, get_open_tickets_count, get_ticket, get_ticket_messages,
-    add_support_message, set_ticket_status, delete_ticket,
+    get_open_tickets_count, get_ticket, delete_ticket,
     bulk_close_open_tickets, bulk_delete_all_tickets, cleanup_ticket_media_ids,
     get_closed_tickets_count, get_all_tickets_count, update_host_subscription_url,
     update_host_url, update_host_name, update_host_ssh_settings,
@@ -172,6 +171,16 @@ def _parse_decimal_amount(value, *, log_prefix: str) -> Decimal | None:
 
 def _setting_flag_enabled(raw) -> bool:
     return str(raw or "").strip().lower() in ("true", "1", "on", "yes", "y")
+
+
+def _store_crypto_amount(payment_id, asset, amount):
+    """Retain the original paid units for manual review, never a wallet address."""
+    if not isinstance(asset, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", asset):
+        return
+    if not isinstance(amount, str) or not re.fullmatch(r"[0-9]{1,18}(?:\.[0-9]{1,18})?", amount):
+        return
+    if Decimal(amount) > 0:
+        rw_repo.patch_pending_metadata(payment_id, {"paid_asset": asset, "paid_amount": amount})
 
 
 def _pending_method_allowed(pending_meta: dict | None, *allowed: str) -> bool:
@@ -1036,7 +1045,9 @@ def create_webhook_app(bot_controller_instance):
                 # Panel admin session flag — intentionally isolated from webapp user
                 # auth_token / database.get_user_by_auth_token. A stolen user token
                 # cannot set session['logged_in']; only this password login path can.
+                session.pop("support_refund_quote", None)
                 session['logged_in'] = True
+                session["username"] = stored_user
                 session.permanent = bool(request.form.get('remember_me'))
                 return redirect(url_for('dashboard_page'))
             else:
@@ -1047,6 +1058,8 @@ def create_webhook_app(bot_controller_instance):
     @login_required
     def logout_page():
         session.pop('logged_in', None)
+        session.pop("username", None)
+        session.pop("support_refund_quote", None)
         flash('Вы успешно вышли.', 'success')
         return redirect(url_for('login_page'))
 
@@ -2625,15 +2638,6 @@ def create_webhook_app(bot_controller_instance):
             return jsonify({"ok": False, "error": str(e)}), 500
 
 
-    @flask_app.route('/support/table.partial')
-    @login_required
-    def support_table_partial():
-        status = request.args.get('status') or None
-        page = request.args.get('page', 1, type=int)
-        per_page = 12
-        tickets, total = get_tickets_paginated(page=page, per_page=per_page, status=status)
-        return render_template('partials/support_table.html', tickets=tickets)
-
     @flask_app.route('/support/open-count.partial')
     @login_required
     def support_open_count_partial():
@@ -2982,6 +2986,7 @@ def create_webhook_app(bot_controller_instance):
                 "keys_count": keys_count,
                 "active_keys_count": active_keys_count,
                 "transactions_count": transactions_count,
+                "support_profile": support_admin.user_profile(user_id),
                 "phone": str(user.get("phone") or "").strip(),
                 "auth_email": str(user.get("auth_email") or "").strip(),
                 "telegram_phone_url": telegram_phone_link(user_id, user.get("phone")),
@@ -4468,29 +4473,21 @@ def create_webhook_app(bot_controller_instance):
         common_data = get_common_template_data()
         return render_template('admin_balance.html', user=user, balance=balance, referrals=referrals, **common_data)
 
-    @flask_app.route('/support')
-    @login_required
-    def support_list_page():
-        status = request.args.get('status')
-        page = request.args.get('page', 1, type=int)
-        per_page = 12
-        tickets, total = get_tickets_paginated(page=page, per_page=per_page, status=status if status in ['open', 'closed'] else None)
-        total_pages = ceil(total / per_page) if per_page else 1
-        open_count = get_open_tickets_count()
-        closed_count = get_closed_tickets_count()
-        all_count = get_all_tickets_count()
-        common_data = get_common_template_data()
-        return render_template(
-            'support.html',
-            tickets=tickets,
-            current_page=page,
-            total_pages=total_pages,
-            filter_status=status,
-            open_count=open_count,
-            closed_count=closed_count,
-            all_count=all_count,
-            **common_data
-        )
+    from shop_bot.webhook_server import support_admin, support_refund_admin
+
+    support_refund_admin.register(flask_app, login_required)
+    support_admin.register_routes(
+        flask_app, login_required, get_common_template_data, _support_bot_controller,
+        refund_context=lambda ticket: {"refund": support_refund_admin.context(ticket)},
+    )
+
+    @flask_app.after_request
+    def private_support_response(response):
+        if request.path == "/support" or request.path.startswith("/support/"):
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+        return response
 
     def _schedule_bulk_ticket_followup(
         *,
@@ -4562,125 +4559,6 @@ def create_webhook_app(bot_controller_instance):
         )
         return redirect(dest)
 
-    @flask_app.route('/support/<int:ticket_id>', methods=['GET', 'POST'])
-    @login_required
-    def support_ticket_page(ticket_id):
-        ticket = get_ticket(ticket_id)
-        if not ticket:
-            flash('Тикет не найден.', 'danger')
-            return redirect(url_for('support_list_page'))
-
-        if request.method == 'POST':
-            message = (request.form.get('message') or '').strip()
-            action = request.form.get('action')
-            if action == 'reply':
-                if not message:
-                    flash('Сообщение не может быть пустым.', 'warning')
-                else:
-                    add_support_message(ticket_id, sender='admin', content=message)
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        user_chat_id = ticket.get('user_id')
-                        if bot and loop and loop.is_running() and user_chat_id:
-                            text = f"Ответ по тикету #{ticket_id}:\n\n{message}"
-                            asyncio.run_coroutine_threadsafe(bot.send_message(user_chat_id, text), loop)
-                        else:
-                            logger.error("Ответ поддержки: support-бот или цикл событий недоступны; сообщение пользователю не отправлено.")
-                    except Exception as e:
-                        logger.error(f"Ответ поддержки: не удалось отправить сообщение пользователю {ticket.get('user_id')} через support-бота: {e}", exc_info=True)
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        forum_chat_id = ticket.get('forum_chat_id')
-                        thread_id = ticket.get('message_thread_id')
-                        if bot and loop and loop.is_running() and forum_chat_id and thread_id:
-                            text = f"💬 Ответ админа из панели по тикету #{ticket_id}:\n\n{message}"
-                            asyncio.run_coroutine_threadsafe(
-                                bot.send_message(chat_id=int(forum_chat_id), text=text, message_thread_id=int(thread_id)),
-                                loop
-                            )
-                    except Exception as e:
-                        logger.warning(f"Ответ поддержки: не удалось отзеркалить сообщение в тему форума для тикета {ticket_id}: {e}")
-                    flash('Ответ отправлен.', 'success')
-                return redirect(url_for('support_ticket_page', ticket_id=ticket_id))
-            elif action == 'close':
-                if ticket.get('status') != 'closed' and set_ticket_status(ticket_id, 'closed'):
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        forum_chat_id = ticket.get('forum_chat_id')
-                        thread_id = ticket.get('message_thread_id')
-                        if bot and loop and loop.is_running() and forum_chat_id and thread_id:
-                            asyncio.run_coroutine_threadsafe(
-                                bot.close_forum_topic(chat_id=int(forum_chat_id), message_thread_id=int(thread_id)),
-                                loop
-                            )
-                    except Exception as e:
-                        logger.warning(f"Закрытие тикета: не удалось закрыть тему форума для тикета {ticket_id}: {e}")
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        user_chat_id = ticket.get('user_id')
-                        if bot and loop and loop.is_running() and user_chat_id:
-                            text = f"✅ Ваш тикет #{ticket_id} был закрыт администратором. Вы можете создать новое обращение при необходимости."
-                            asyncio.run_coroutine_threadsafe(bot.send_message(int(user_chat_id), text), loop)
-                    except Exception as e:
-                        logger.warning(f"Закрытие тикета: не удалось уведомить пользователя {ticket.get('user_id')} о закрытии тикета #{ticket_id}: {e}")
-                    flash('Тикет закрыт.', 'success')
-                else:
-                    flash('Не удалось закрыть тикет.', 'danger')
-                return redirect(url_for('support_ticket_page', ticket_id=ticket_id))
-            elif action == 'open':
-                if ticket.get('status') != 'open' and set_ticket_status(ticket_id, 'open'):
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        forum_chat_id = ticket.get('forum_chat_id')
-                        thread_id = ticket.get('message_thread_id')
-                        if bot and loop and loop.is_running() and forum_chat_id and thread_id:
-                            asyncio.run_coroutine_threadsafe(
-                                bot.reopen_forum_topic(chat_id=int(forum_chat_id), message_thread_id=int(thread_id)),
-                                loop
-                            )
-                    except Exception as e:
-                        logger.warning(f"Открытие тикета: не удалось переоткрыть тему форума для тикета {ticket_id}: {e}")
-
-                    try:
-                        bot = _support_bot_controller.get_bot_instance()
-                        loop = _support_bot_controller.get_loop()
-                        user_chat_id = ticket.get('user_id')
-                        if bot and loop and loop.is_running() and user_chat_id:
-                            text = f"🔓 Ваш тикет #{ticket_id} снова открыт. Вы можете продолжить переписку."
-                            asyncio.run_coroutine_threadsafe(bot.send_message(int(user_chat_id), text), loop)
-                    except Exception as e:
-                        logger.warning(f"Открытие тикета: не удалось уведомить пользователя {ticket.get('user_id')} об открытии тикета #{ticket_id}: {e}")
-                    flash('Тикет открыт.', 'success')
-                else:
-                    flash('Не удалось открыть тикет.', 'danger')
-                return redirect(url_for('support_ticket_page', ticket_id=ticket_id))
-
-        from shop_bot.support_bot.ticket_media import public_support_message
-
-        messages = [public_support_message(m) for m in (get_ticket_messages(ticket_id) or [])]
-        common_data = get_common_template_data()
-        return render_template('ticket.html', ticket=ticket, messages=messages, **common_data)
-
-    @flask_app.route('/support/<int:ticket_id>/messages.json')
-    @login_required
-    def support_ticket_messages_api(ticket_id):
-        from shop_bot.support_bot.ticket_media import public_support_message
-
-        ticket = get_ticket(ticket_id)
-        if not ticket:
-            return jsonify({"error": "not_found"}), 404
-        items = [public_support_message(m) for m in (get_ticket_messages(ticket_id) or [])]
-        return jsonify({
-            "ticket_id": ticket_id,
-            "status": ticket.get('status'),
-            "messages": items
-        })
-
     @flask_app.route('/ticket_files', defaults={'rest': ''}, methods=['GET', 'HEAD', 'POST'])
     @flask_app.route('/ticket_files/<path:rest>', methods=['GET', 'HEAD', 'POST'])
     def block_ticket_files_dir(rest: str):
@@ -4701,7 +4579,7 @@ def create_webhook_app(bot_controller_instance):
             expire_ticket_media_if_closed_ttl,
         )
 
-        if 'logged_in' not in session:
+        if session.get("logged_in") is not True or not 0 < message_id < 2**63:
             abort(404)
 
         msg = get_support_message(message_id)
@@ -4723,7 +4601,8 @@ def create_webhook_app(bot_controller_instance):
 
         # значение из БД не считаем доверенным: путь вида "../../users.db"
         # иначе отдал бы наружу саму базу
-        if not full.startswith(base + os.sep) or not os.path.isfile(full):
+        folder = os.path.join(base, str(int(msg["ticket_id"])))
+        if os.path.dirname(full) != folder or not os.path.isfile(full):
             abort(404)
 
         kind = detect_image_kind(full)
@@ -4734,7 +4613,9 @@ def create_webhook_app(bot_controller_instance):
             full,
             mimetype=mimetype,
             download_name=os.path.basename(full),
+            as_attachment=mimetype == "application/pdf",
         )
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "private, no-store"
@@ -4776,7 +4657,7 @@ def create_webhook_app(bot_controller_instance):
             logger.warning(f"Не удалось обработать удаление темы форума для тикета {ticket_id} перед удалением: {e}")
         if delete_ticket(ticket_id):
             flash(f"Тикет #{ticket_id} удалён.", 'success')
-            return redirect(url_for('support_list_page'))
+            return redirect(support_admin.queue_url())
         else:
             flash(f"Не удалось удалить тикет #{ticket_id}.", 'danger')
             return redirect(url_for('support_ticket_page', ticket_id=ticket_id))
@@ -6278,6 +6159,9 @@ def create_webhook_app(bot_controller_instance):
                         and isinstance(data.get('metadata'), dict)):
                     expected = _parse_decimal_amount(original.get('value'), log_prefix='YooKassa payment')
                     refunded = _parse_decimal_amount(returned.get('value'), log_prefix='YooKassa refund')
+                    if refunded and refunded.is_finite() and refunded > 0:
+                        from shop_bot.support_refunds import reconcile_provider
+                        reconcile_provider("yookassa", provider_payment_id)
                     if expected and expected.is_finite() and expected > 0 and refunded == expected:
                         from shop_bot.contest_payments import provider_refund
                         provider_refund(data['metadata'].get('payment_id'), 'yookassa_payment_id', provider_payment_id)
@@ -6488,6 +6372,9 @@ def create_webhook_app(bot_controller_instance):
                 )
                 return 'OK', 200
             
+            operation_id = (form.get("operation_id") or "").strip()
+            if operation_id:
+                rw_repo.patch_pending_metadata(payment_id, {"yoomoney_operation_id": operation_id})
             logger.info(f"💰 Обрабатываем платеж: {payment_id}")
             metadata = find_and_complete_pending_transaction(payment_id)
             if not metadata:
@@ -6544,6 +6431,14 @@ def create_webhook_app(bot_controller_instance):
 
             if not payment_id:
                 return 'OK', 200
+
+            if status_raw in ("CHARGEBACKED", "PARTIALLY_REFUNDED") or payload.get("refundStatus"):
+                # The merchant and secret were checked above. A callback can
+                # trigger a read-only cross-check, never create a refund or key.
+                from shop_bot.support_refunds import platega_event
+                platega_event(json.loads(request.get_data(), parse_float=Decimal))
+                if status_raw != "CHARGEBACKED":
+                    return 'OK', 200
 
             if normalize_platega_status(status_raw) == "canceled":
                 rec = None
@@ -6892,6 +6787,10 @@ def create_webhook_app(bot_controller_instance):
                     )
                     return 'OK', 200
 
+                if (isinstance(invoice, dict) and invoice.get("payload") == internal_payment_id
+                        and _pending_method_allowed(pending_meta, "CryptoBot")
+                        and str(pending_meta.get("cryptobot_invoice_id")) == str(invoice_id_int)):
+                    _store_crypto_amount(internal_payment_id, invoice.get("paid_asset"), invoice.get("paid_amount"))
                 metadata = find_and_complete_pending_transaction(internal_payment_id)
                 if not metadata:
                     return 'OK', 200
@@ -7004,6 +6903,9 @@ def create_webhook_app(bot_controller_instance):
                     )
                     return 'OK', 200
 
+                if (data.get("is_final") is True and data.get("uuid")
+                        and data["uuid"] == pending_meta.get("heleket_uuid")):
+                    _store_crypto_amount(order_id, data.get("payer_currency"), data.get("payment_amount"))
                 metadata = find_and_complete_pending_transaction(order_id)
                 if not metadata:
                     return 'OK', 200
@@ -7069,7 +6971,7 @@ def create_webhook_app(bot_controller_instance):
                     amount_nano = 0
                 amount_ton = float(amount_nano / 1_000_000_000)
 
-                metadata = find_and_complete_ton_transaction(payment_id, amount_ton)
+                metadata = find_and_complete_ton_transaction(payment_id, amount_ton, tx_hash=tx.get("hash"))
                 if not metadata:
                     continue
 

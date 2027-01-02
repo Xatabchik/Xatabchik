@@ -1,0 +1,312 @@
+"""Очередь поддержки, карточки и справочники панели управления."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from concurrent.futures import wait
+from datetime import datetime, timedelta, timezone
+
+from flask import abort, flash, jsonify, redirect, render_template, request, url_for
+
+from shop_bot import support_queue
+from shop_bot.data_manager import database as db
+from shop_bot.smart_support import CATEGORIES, REASONS
+from shop_bot.support_bot.ticket_media import public_support_message
+
+
+log = logging.getLogger(__name__)
+MSK = timezone(timedelta(hours=3))
+PER_PAGE = 20
+SECTIONS = {
+    "all": ("Все", "inbox"),
+    "waiting": ("Ожидают ответа", "clock"),
+    "open": ("Открытые", "lock-open"),
+    "closed": ("Закрытые", "lock"),
+    "refund": ("Возвраты", "receipt-refund"),
+    "idea": ("Идеи", "bulb"),
+}
+CATALOGS = {
+    "region": ("Регионы", "Регион", "map-pin"),
+    "operator": ("Операторы", "Оператор", "antenna-bars-5"),
+    "program": ("Программы", "Программа", "apps"),
+}
+SORTS = {
+    "queue": "По очереди",
+    "updated_at": "По обновлению",
+    "category": "По категории",
+    "region": "По региону",
+    "operator": "По оператору",
+}
+ATTACHMENTS = {"receipt": "Подтверждение оплаты", "ping": "Пинг", "settings": "Настройки программы"}
+
+
+def _utc(value):
+    if not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _msk(value):
+    stamp = _utc(value)
+    return stamp.astimezone(MSK).strftime("%d.%m.%Y %H:%M МСК") if stamp else "—"
+
+
+def _wait_label(ticket):
+    if ticket["status"] == "closed":
+        return "Закрыт"
+    if not ticket.get("waiting_since"):
+        return "Ждём пользователя"
+    stamp = _utc(ticket["waiting_since"])
+    if not stamp:
+        return "Ждёт ответа"
+    minutes = max(0, int((datetime.now(timezone.utc) - stamp).total_seconds() // 60))
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        duration = f"{days} д {hours} ч"
+    elif hours:
+        duration = f"{hours} ч {minutes} мин"
+    else:
+        duration = f"{minutes} мин" if minutes else "< 1 мин"
+    return f"Ждёт {duration}"
+
+
+def _queue_args():
+    """Only forward known queue parameters, never a raw redirect URL."""
+    args = {}
+    for key, allowed in (
+        ("status", ("waiting", "open", "closed")),
+        ("category", (*CATEGORIES, "legacy")),
+        ("sort", SORTS),
+        ("dir", ("asc", "desc")),
+    ):
+        value = request.args.get(key)
+        if value in allowed:
+            args[key] = value
+    for key in ("q", *CATALOGS):
+        value = request.args.get(key, "").strip()
+        if value:
+            args[key] = value[:256]
+    page = request.args.get("page", 1, type=int)
+    if 1 < page <= 1_000_000:
+        args["page"] = page
+    return args
+
+
+def queue_url():
+    return url_for("support_list_page", **_queue_args())
+
+
+def user_profile(user_id):
+    profile = support_queue.profile(user_id) or {}
+    return {key: profile.get(key) for key in CATALOGS}
+
+
+def _navigation():
+    return dict(sections=SECTIONS, catalogs=CATALOGS, counts=support_queue.counts())
+
+
+def _messages(ticket_id):
+    result = []
+    for row in db.get_ticket_messages(ticket_id):
+        message = public_support_message(row)
+        message["attachment_label"] = ATTACHMENTS.get(row.get("attachment_kind"))
+        message["time_msk"] = _msk(row.get("created_at"))
+        result.append(message)
+    return result
+
+
+def _payment(ticket):
+    try:
+        data = json.loads(ticket.get("payment_snapshot") or "{}")
+    except (ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    for field in ("provider_id", "payment_id", "key_id"):
+        if ticket.get(field):
+            data[field] = ticket[field]
+    return data
+
+
+def _telegram(controller, ticket, action, message):
+    """Delivery to Telegram is separate from saving the answer in the account."""
+    ticket_id = ticket["ticket_id"]
+    notify_user = not db.is_email_only_user(ticket["user_id"])
+    has_topic = ticket.get("forum_chat_id") and ticket.get("message_thread_id")
+    if not notify_user and not has_topic:
+        return
+    try:
+        bot = controller.get_bot_instance()
+        loop = controller.get_loop()
+    except Exception:
+        log.exception("Не удалось получить бота поддержки для тикета #%s", ticket_id)
+        bot = None
+    if not bot or not loop or not loop.is_running():
+        flash("Изменения сохранены. Бот поддержки недоступен, Telegram не уведомлён.", "warning")
+        return
+
+    deliveries = {}
+    if notify_user:
+        try:
+            if action == "reply":
+                text = f"Ответ по тикету #{ticket_id}:\n\n{message}"
+            elif action == "close":
+                text = f"✅ Ваш тикет #{ticket_id} закрыт администратором. При необходимости создайте новое обращение."
+            else:
+                text = f"🔓 Ваш тикет #{ticket_id} снова открыт. Вы можете продолжить переписку."
+            task = bot.send_message(chat_id=int(ticket["user_id"]), text=text, parse_mode=None)
+            deliveries["пользователю"] = asyncio.run_coroutine_threadsafe(task, loop)
+        except Exception:
+            log.exception("Не удалось отправить уведомление по тикету #%s", ticket_id)
+            flash("Изменения сохранены, но уведомление в Telegram не отправлено.", "warning")
+    if has_topic:
+        try:
+            topic = dict(chat_id=int(ticket["forum_chat_id"]), message_thread_id=int(ticket["message_thread_id"]))
+            if action == "reply":
+                task = bot.send_message(**topic, text=f"💬 Ответ из панели по тикету #{ticket_id}:\n\n{message}", parse_mode=None)
+            elif action == "close":
+                task = bot.close_forum_topic(**topic)
+            else:
+                task = bot.reopen_forum_topic(**topic)
+            deliveries["в тему форума"] = asyncio.run_coroutine_threadsafe(task, loop)
+        except Exception:
+            log.exception("Не удалось обновить тему форума по тикету #%s", ticket_id)
+            flash("Не удалось обновить тему форума.", "warning")
+    wait(deliveries.values(), timeout=5)
+    for recipient, delivery in deliveries.items():
+        try:
+            delivery.result(timeout=0)
+        except Exception:
+            log.warning("Telegram не подтвердил отправку по тикету #%s", ticket_id, exc_info=True)
+            flash(f"Изменения сохранены, но доставка {recipient} в Telegram не подтверждена.", "warning")
+
+
+def _ticket_action(ticket, controller, action):
+    ticket_id = ticket["ticket_id"]
+    message = request.form.get("message", "").strip()
+    if action in ("reply", "note"):
+        if not 1 <= len(message) <= 3500:
+            flash("Введите сообщение длиной от 1 до 3500 символов.", "warning")
+            return
+        if action == "reply" and ticket["status"] != "open":
+            flash("Нельзя ответить в закрытом тикете. Сначала откройте его.", "warning")
+            return
+        sender = "note" if action == "note" else "admin"
+        if not db.add_support_message(ticket_id, sender=sender, content=message):
+            flash("Не удалось сохранить сообщение. Оно не отправлено.", "danger")
+            return
+        if action == "note":
+            flash("Внутренняя заметка сохранена.", "success")
+            return
+        flash("Ответ сохранён в переписке.", "success")
+    else:
+        status = "closed" if action == "close" else "open"
+        if ticket["status"] == status or not db.set_ticket_status(ticket_id, status):
+            flash("Не удалось открыть тикет. Проверьте, нет ли уже открытого обращения."
+                  if action == "open" else "Не удалось закрыть тикет.", "danger")
+            return
+        flash("Тикет закрыт." if action == "close" else "Тикет открыт.", "success")
+    _telegram(controller, ticket, action, message)
+
+
+def register_routes(app, login_required, get_common_template_data, controller, refund_context=None):
+    app.add_template_filter(_msk, "support_msk")
+    app.add_template_filter(_wait_label, "support_wait")
+
+    @app.get("/support", endpoint="support_list_page")
+    @app.get("/support/table.partial", endpoint="support_table_partial")
+    @login_required
+    def queue():
+        args = _queue_args()
+        current = args.pop("page", 1)
+        tickets, total = support_queue.page(args, page=current, per_page=PER_PAGE)
+        pages = max(1, (total + PER_PAGE - 1) // PER_PAGE)
+        if current > pages:
+            current = pages
+            tickets, total = support_queue.page(args, page=current, per_page=PER_PAGE)
+        categories = {**CATEGORIES, "legacy": "Без категории"}
+        context = dict(
+            tickets=tickets, total=total, current_page=current, total_pages=pages,
+            filters=args, categories=categories, queue_args={**args, "page": current},
+        )
+        if request.endpoint == "support_table_partial":
+            return render_template("partials/support_table.html", **context)
+        category = args.get("category")
+        section = category if category in ("refund", "idea") else args.get("status", "all")
+        return render_template(
+            "support.html", section=section, sorts=SORTS, options=support_queue.filter_options(),
+            **context, **_navigation(), **get_common_template_data(),
+        )
+
+    @app.route("/support/catalog/<kind>", methods=["GET", "POST"])
+    @login_required
+    def support_catalog_page(kind):
+        if kind not in CATALOGS:
+            abort(404)
+        search = request.args.get("q", "").strip()[:256]
+        if request.method == "POST":
+            action = request.form.get("action")
+            entry_id = request.form.get("entry_id", type=int)
+            if action not in ("add", "rename", "up", "down", "toggle", "delete"):
+                abort(400)
+            if action != "add" and (not entry_id or not 0 < entry_id < 2**63):
+                abort(400)
+            try:
+                support_queue.edit_catalog(kind, action, entry_id=entry_id, name=request.form.get("name"))
+            except ValueError as exc:
+                flash(str(exc), "warning")
+            else:
+                flash("Справочник обновлён.", "success")
+                if action in ("add", "rename"):
+                    search = ""
+            return redirect(url_for("support_catalog_page", kind=kind, q=search or None))
+        entries = support_queue.catalog(kind)
+        if search:
+            entries = [e for e in entries if search.casefold() in e["name"].casefold()]
+        return render_template(
+            "support_catalog.html", section=kind, entries=entries, search=search,
+            **_navigation(), **get_common_template_data(),
+        )
+
+    @app.route("/support/<int:ticket_id>", methods=["GET", "POST"])
+    @login_required
+    def support_ticket_page(ticket_id):
+        if not 0 < ticket_id < 2**63:
+            abort(404)
+        ticket = support_queue.ticket(ticket_id)
+        if not ticket:
+            abort(404)
+        args = _queue_args()
+        if request.method == "POST":
+            action = request.form.get("action")
+            if action in ("reply", "note", "open", "close"):
+                _ticket_action(ticket, controller, action)
+                return redirect(url_for("support_ticket_page", ticket_id=ticket_id, **args))
+
+        user_id = ticket["user_id"]
+        history = [t for t in db.get_user_tickets(user_id) if t["ticket_id"] != ticket_id]
+        messages = _messages(ticket_id)
+        extra = {}
+        if ticket.get("category") == "refund" and refund_context:
+            extra = refund_context(ticket)
+        return render_template(
+            "ticket.html", ticket=ticket, messages=messages, categories=CATEGORIES, reasons=REASONS,
+            ticket_payment=_payment(ticket), catalogs=CATALOGS, profile=user_profile(user_id),
+            owner=db.get_user(user_id), history=history, queue_args=args,
+            **extra, **get_common_template_data(),
+        )
+
+    @app.get("/support/<int:ticket_id>/messages.json")
+    @login_required
+    def support_ticket_messages_api(ticket_id):
+        ticket = support_queue.ticket(ticket_id) if 0 < ticket_id < 2**63 else None
+        if not ticket:
+            return jsonify(error="not_found"), 404
+        return jsonify(ticket_id=ticket_id, status=ticket["status"], messages=_messages(ticket_id),
+                       wait_label=_wait_label(ticket))
