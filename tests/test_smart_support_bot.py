@@ -205,7 +205,7 @@ def test_connection_search_requires_explicit_choice(bot):
     bot.click("Проблема с подключением")
     bot.click("Найти регион")
     assert bot.draft()["step"] == "region_search"
-    bot.click("Назад")
+    bot.click("⬅️ Назад")
     assert "Алтайский край" in bot.buttons
     bot.click("Найти регион")
     bot.send("абвгд")
