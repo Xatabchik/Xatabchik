@@ -8,7 +8,6 @@
 .sp-panel :is(.form-control, .form-select) {
   min-width: 0;
   min-height: 40px;
-  border-radius: var(--radius-sm) !important;
 }
 .sp-panel .form-select { appearance: auto; padding: 8px 12px !important; color-scheme: dark; }
 .sp-panel .btn { white-space: normal; max-width: 100%; }
@@ -55,14 +54,7 @@
   margin: 0;
   min-height: 36px;
 }
-.sp-select input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--success);
-  color-scheme: dark;
-}
+.sp-select input { margin: 0; }
 .sp-row {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr);
