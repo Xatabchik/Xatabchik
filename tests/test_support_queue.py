@@ -192,6 +192,24 @@ def test_combined_filters_search_and_stable_sort(temp_db):
         assert [queue.page(args, i, 1)[0][0]["user_id"] for i in range(1, 4)] == expected
 
 
+def test_first_page_does_not_walk_closed_archive(temp_db, monkeypatch):
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.executemany("INSERT INTO support_tickets(user_id,status) VALUES (?, 'closed')",
+                         ((i,) for i in range(10000)))
+    connect = sqlite3.connect
+
+    def bounded_connect(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        # Достаточно для схемы, счётчиков и десяти превью. Повторный проход
+        # по архиву во внешнем JOIN потребовал бы > 50 000 инструкций SQLite.
+        conn.set_progress_handler(lambda: 1, 20000)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", bounded_connect)
+    rows, total, counts = queue.admin_page({}, 1)
+    assert len(rows) == 10 and total == counts["closed"] == 10000
+
+
 def test_queue_page_limit_and_indexed_wait_after_reopen(temp_db):
     with sqlite3.connect(database.DB_FILE) as conn:
         conn.executemany("INSERT INTO support_tickets(user_id, payment_snapshot) VALUES (?, 'private')",

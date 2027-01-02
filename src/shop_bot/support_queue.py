@@ -177,6 +177,8 @@ def _page(conn, filters, page, per_page, *, navigation=None, clamp=False):
         offset = ((total - 1) // per_page) * per_page
     # Только идентификаторы до LIMIT: ни снимки платежа, ни текст сообщений
     # не участвуют в сортировке. Связанные данные — только для этой страницы.
+    # CROSS JOIN фиксирует порядок обхода в SQLite: при LIMIT ? планировщик
+    # иначе может повторно обойти индекс всей очереди для внешнего ORDER BY.
     order = _order(filters)
     rows = conn.execute(f"""
         WITH visible AS (
@@ -192,7 +194,7 @@ def _page(conn, filters, page, per_page, *, navigation=None, clamp=False):
                EXISTS (SELECT 1 FROM support_messages m
                        WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
                          AND m.media IS NOT NULL AND m.media != '') AS has_media
-        FROM visible v JOIN support_tickets q ON q.ticket_id = v.ticket_id
+        FROM visible v CROSS JOIN support_tickets q ON q.ticket_id = v.ticket_id
         LEFT JOIN users u ON u.telegram_id = q.user_id
         LEFT JOIN support_refund_decisions d ON d.id = (
             SELECT r.id FROM support_refund_decisions r
@@ -220,7 +222,7 @@ def admin_page(filters: Mapping, page: int, *, partial=False):
 def filter_options() -> dict:
     """Только снимки из тикетов, включая ручные и уже удалённые из справочников."""
     query = " UNION ALL ".join(
-        f"SELECT DISTINCT '{kind}', {kind} FROM support_tickets WHERE {kind} IS NOT NULL"
+        f"SELECT '{kind}', {kind} FROM (SELECT DISTINCT {kind} FROM support_tickets WHERE {kind} IS NOT NULL)"
         for kind in _KINDS
     )
     values = {kind: {} for kind in _KINDS}
