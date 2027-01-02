@@ -29,6 +29,8 @@
   --radius-md: 14px;
   --radius-lg: 20px;
   --radius-pill: 999px;
+  --control-radius: var(--radius-sm);
+  --check-size: 18px;
 
   --ease: 220ms cubic-bezier(.2, .8, .2, 1);
   --font-display: 'Unbounded', sans-serif;
@@ -349,8 +351,41 @@ pre,
 }
 
 /* -------------------------------------------------------------------------
-   Buttons
+   Controls. Layered important rules take precedence over the legacy
+   per-page !important radii, including the standalone login stylesheet.
    ------------------------------------------------------------------------- */
+@layer panel-controls {
+  :where(
+    form, .login-container, dialog, .modal-content, .input-group, .soft-select-menu, .dropdown-menu,
+    .topbar .bot-control, .topbar .user-session-controls, .settings-block, .settings-nav nav a,
+    .card:has(> form, > .card-body > form), .sp-card:has(> form), .ct-block:has(form),
+    .form-control, .form-select, .form-selectgroup-label, .soft-select-toggle,
+    textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]),
+    button, .btn, .button, .button-primary, .btn-glass, .button-item, .bc-btn, .grid-button, .constructor-button,
+    .page-link, .nav-link, .filter-chip, .support-filter-chip, .ct-tabs a, .ct-sections a
+  ) {
+    border-radius: var(--control-radius) !important;
+  }
+
+  /* The group clips the entire outline; never round its internal seams. */
+  :where(.input-group > .form-control, .input-group > .form-select,
+         .input-group > .input-group-text, .input-group > .btn,
+         .input-group > .soft-select .soft-select-toggle) {
+    border-radius: 0 !important;
+  }
+
+  /* Connected buttons may have a hidden radio between their labels. */
+  :where(.btn-group:not(.flex-wrap, .card-actions .btn-group) > .btn ~ .btn) {
+    border-start-start-radius: 0 !important;
+    border-end-start-radius: 0 !important;
+  }
+  :where(.btn-group:not(.flex-wrap, .card-actions .btn-group) > .btn:has(~ .btn)) {
+    border-start-end-radius: 0 !important;
+    border-end-end-radius: 0 !important;
+  }
+}
+
+/* Buttons */
 .btn,
 .button,
 .btn-glass,
@@ -359,7 +394,6 @@ pre,
   font-weight: 600 !important;
   font-size: 13.5px !important;
   letter-spacing: 0.01em !important;
-  border-radius: var(--radius-lg) !important;
   transition:
     background var(--ease),
     color var(--ease),
@@ -372,7 +406,6 @@ pre,
 
 .btn-sm,
 .btn.btn-sm {
-  border-radius: var(--radius-md) !important;
   font-size: 12.5px !important;
 }
 
@@ -492,7 +525,6 @@ textarea.form-control,
 .login-container input[type='password'] {
   background: var(--surface-0) !important;
   border: 1px solid var(--border-1) !important;
-  border-radius: var(--radius-lg) !important;
   color: var(--text-0) !important;
   font-family: var(--font-body) !important;
   font-size: 13.5px !important;
@@ -562,7 +594,6 @@ textarea.form-control,
 }
 
 .input-group {
-  border-radius: var(--radius-lg) !important;
   overflow: hidden;
   border: 1px solid var(--border-1);
   background: var(--surface-0);
@@ -573,7 +604,6 @@ textarea.form-control,
 .input-group > .input-group-text,
 .input-group > .btn,
 .input-group > .soft-select .soft-select-toggle {
-  border-radius: 0 !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
@@ -587,11 +617,6 @@ textarea.form-control,
   background: var(--surface-1) !important;
   color: var(--text-1) !important;
   border-color: transparent !important;
-}
-
-.input-group.pill,
-.input-group.pill-md {
-  border-radius: var(--radius-pill) !important;
 }
 
 .form-select,
@@ -613,39 +638,55 @@ select option:checked {
   color: var(--text-0) !important;
 }
 
-.form-check-input {
-  background-color: var(--surface-0) !important;
-  border: 1px solid var(--border-2) !important;
-  box-shadow: none !important;
+/* Native support-queue marks, including partial selection. Leave hidden
+   menu triggers and radio inputs behind segmented controls alone. */
+@layer panel-controls {
+  input:is([type="checkbox"], [type="radio"]):not(:where(#burger, .btn-check, .form-selectgroup-input, .form-switch input)) {
+    appearance: auto !important;
+    width: var(--check-size) !important;
+    height: var(--check-size) !important;
+    flex-shrink: 0;
+    padding: 0 !important;
+    background: revert !important;
+    border: revert !important;
+    box-shadow: none !important;
+    color-scheme: dark;
+    accent-color: var(--success);
+    cursor: pointer !important;
+  }
+  input:is([type="checkbox"], [type="radio"]):focus-visible {
+    outline: 2px solid var(--success) !important;
+    outline-offset: 2px;
+  }
+  input:is([type="checkbox"], [type="radio"]):disabled {
+    cursor: not-allowed !important;
+  }
 }
 
-.form-check-input:checked {
-  background-color: var(--ink) !important;
-  border-color: var(--ink) !important;
-  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23111' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e") !important;
-}
-
-.form-check-input:focus {
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.07) !important;
-  border-color: var(--border-2) !important;
-}
-
+/* Use Tabler's sliding thumb for switches, not a checkbox glyph. */
 .form-switch .form-check-input:checked {
-  background-color: var(--success) !important;
-  border-color: var(--success) !important;
+  background-color: var(--success);
+  border-color: var(--success);
+}
+.form-selectgroup-input:checked + .form-selectgroup-label {
+  border-color: var(--success);
+  background: var(--success-bg);
+  color: var(--text-0);
+}
+.form-selectgroup-input:checked + .form-selectgroup-label .form-selectgroup-check {
+  background-color: var(--success);
+  border-color: var(--success);
 }
 
 .soft-select .soft-select-toggle {
   background: var(--surface-0) !important;
   border: 1px solid var(--border-1) !important;
-  border-radius: var(--radius-lg) !important;
   color: var(--text-0) !important;
 }
 
 .soft-select-menu {
   background: var(--surface-0) !important;
   border: 1px solid var(--border-1) !important;
-  border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-soft) !important;
   overflow: hidden;
 }
@@ -690,6 +731,14 @@ select option:checked {
 .table-hover tbody tr:hover,
 .table tbody tr:hover {
   background: var(--surface-1) !important;
+}
+
+.table tbody tr:has(> td:first-child input[type="checkbox"]:checked) {
+  background: var(--success-bg) !important;
+}
+.ct-ticket-row:has(input[type="checkbox"]:checked) {
+  background: var(--success-bg);
+  border-radius: var(--control-radius);
 }
 
 .table td code,
@@ -820,7 +869,6 @@ select option:checked {
 .modal-content {
   background: var(--surface-0) !important;
   border: 1px solid var(--border-1) !important;
-  border-radius: var(--radius-lg) !important;
   box-shadow: var(--shadow-soft) !important;
   color: var(--text-0) !important;
 }
@@ -1038,7 +1086,6 @@ select option:checked {
 
   .modal .modal-content {
     max-height: calc(100dvh - 1rem);
-    border-radius: var(--radius-md) !important;
   }
 
   .modal .modal-header,
@@ -1106,7 +1153,6 @@ select option:checked {
 .nav-tabs .nav-link {
   color: var(--text-1) !important;
   border: none !important;
-  border-radius: var(--radius-md) !important;
   background: transparent !important;
   transition: background var(--ease), color var(--ease) !important;
 }
@@ -1123,7 +1169,6 @@ select option:checked {
 }
 
 .nav-pills .nav-link {
-  border-radius: var(--radius-pill) !important;
   color: var(--text-1) !important;
 }
 
@@ -1265,7 +1310,6 @@ body.login-page .login-container {
     width: 100%;
     margin: 4vh auto !important;
     padding: 28px 22px 24px !important;
-    border-radius: 16px !important;
   }
 
   .login-container h1 {
@@ -1585,12 +1629,6 @@ a:not(.btn):not(.nav-link):not(.dropdown-item):not(.page-link):hover {
 .card .badge {
   font-family: var(--font-mono);
   font-weight: 500 !important;
-}
-
-/* Keep pill utility groups truly pill-shaped */
-.btn-group-pill .btn,
-.btn.rounded-pill {
-  border-radius: var(--radius-pill) !important;
 }
 
 /* Disabled / loading affordances */
