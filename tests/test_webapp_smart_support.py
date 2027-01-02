@@ -160,6 +160,34 @@ def test_payment_options_and_ownership(browser, temp_db):
     assert not denied["ok"] and "debit" not in str(denied)
 
 
+def test_web_ticket_gets_a_forum_card_with_refund_action(browser, temp_db, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from shop_bot.webapp import handlers
+
+    temp_db.update_setting("support_bot_token", "local")
+    temp_db.update_setting("support_forum_chat_id", "-100123")
+    bot = AsyncMock()
+    bot.get_chat.return_value = SimpleNamespace(username="web")
+    bot.create_forum_topic.return_value = SimpleNamespace(message_thread_id=33)
+    monkeypatch.setattr(handlers, "Bot", Mock(return_value=bot))
+    result = browser.post("/api/support/create", data={"category": "missing"}, files={"receipt": PDF}).json()
+    tid = result["ticket_id"]
+    assert temp_db.get_ticket(tid)["message_thread_id"] == 33
+    card = bot.send_message.await_args.kwargs
+    assert card["chat_id"] == -100123 and card["message_thread_id"] == 33
+    assert any(b.callback_data == f"admin_refund_{tid}" for row in card["reply_markup"].inline_keyboard for b in row)
+    assert smart_support.invite_refund(temp_db.get_ticket(tid), "telegram:1")
+    result = browser.post("/api/support/create", data={
+        "category": "refund", "existing_ticket_id": tid, "reason": "no_access",
+    }, files={"receipt": PDF}).json()
+    assert result["ok"]
+    bot.create_forum_topic.assert_awaited_once()
+    assert bot.send_message.await_count == 2
+    card = bot.send_message.await_args.kwargs
+    assert not any(b.callback_data == f"admin_refund_{tid}" for row in card["reply_markup"].inline_keyboard for b in row)
+
+
 def test_request_refund_inside_own_ticket_only(browser, temp_db):
     own = temp_db.create_support_ticket(UID, "Старый тикет")
     other = temp_db.create_support_ticket(OTHER, "Чужой тикет")
