@@ -200,6 +200,24 @@ def test_session_guards_and_no_note_attachments(browser, temp_db, tmp_path):
     assert browser.post("/api/support/upload", data={"ticket_id": tid}, files={"file": PNG}).status_code == 401
 
 
+def test_close_during_upload_does_not_leave_orphan(browser, temp_db, tmp_path, monkeypatch):
+    from shop_bot.support_bot import ticket_media
+
+    tid = temp_db.create_support_ticket(UID, "Вложение")
+    save = ticket_media.save_ticket_media_bytes
+
+    def save_then_close(payload, ticket_id):
+        result = save(payload, ticket_id)
+        assert result and temp_db.set_ticket_status(ticket_id, "closed")
+        return result
+
+    monkeypatch.setattr(ticket_media, "save_ticket_media_bytes", save_then_close)
+    response = browser.post("/api/support/upload", data={"ticket_id": tid}, files={"file": PNG})
+    assert response.json()["ok"] is False
+    assert not temp_db.get_ticket_messages(tid)
+    assert not list((tmp_path / "files").rglob("*"))
+
+
 def test_cookie_post_without_origin_requires_ajax_header(app_client, temp_db):
     insert_user(temp_db.DB_FILE, UID)
     app_client.cookies.set("auth_token", issue_auth_token(UID))

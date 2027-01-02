@@ -221,6 +221,7 @@ let lastTicketListKey = '';
 let supportDraft = null;
 let supportVersion = 0;
 let supportIdeasOnly = false;
+let supportUploadAfter = 0;
 
 function startSupportPolling() {
     if (supportPollInterval) clearInterval(supportPollInterval);
@@ -522,6 +523,8 @@ async function sendSupportMessage() {
     try {
         const data = await supportRequest('send', { ticket_id: currentTicketId, message: text });
         if (data.ok) {
+            // Text and attachments share the server's 1.5-second cooldown.
+            supportUploadAfter = Date.now() + 1500;
             input.value = '';
             input.style.height = '';
             lastMessageCount = 0;
@@ -545,14 +548,19 @@ async function uploadSupportFile(file) {
     if (btn) btn.disabled = true;
     try {
         const fd = new FormData();
+        const target = currentTicketId;
         fd.append('file', file);
-        fd.append('ticket_id', String(currentTicketId));
+        fd.append('ticket_id', String(target));
         const caption = (document.getElementById('support-message-input')?.value || '').trim();
         if (caption) fd.append('caption', caption);
+        const remaining = supportUploadAfter - Date.now();
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        if (currentTicketId !== target) return;
         const data = await supportRequest('upload', fd);
+        if (currentTicketId !== target) return;
         if (data.ok) {
             const input = document.getElementById('support-message-input');
-            if (input) {
+            if (input && input.value.trim() === caption) {
                 input.value = '';
                 input.style.height = '';
             }

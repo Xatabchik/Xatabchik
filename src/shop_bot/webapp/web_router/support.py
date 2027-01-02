@@ -399,7 +399,8 @@ async def api_support_send(req: SupportMessageSendRequest, request: Request):
         if len(get_ticket_messages(req.ticket_id) or []) >= SUPPORT_MAX_MESSAGES_PER_TICKET:
             return {"ok": False, "error": "В тикете слишком много сообщений. Откройте новое обращение."}
 
-        add_support_message(req.ticket_id, sender="user", content=text)
+        if not add_support_message(req.ticket_id, sender="user", content=text):
+            return {"ok": False, "error": "Сообщение не сохранено. Проверьте, что обращение открыто."}
         try:
             await _notify_webapp_support(
                 user_id,
@@ -476,7 +477,7 @@ async def api_support_close(req: SupportTicketRequest, request: Request):
 async def api_support_ticket_file(message_id: int, request: Request):
     """Вложение только владельцу. Без сессии и при чужом id — тот же 404, что у несуществующего URL."""
     user = _require_authenticated_user(request)
-    if not user:
+    if not user or not 0 < message_id < 2**63:
         return _hidden_not_found()
     user_id = int(user["telegram_id"])
     from shop_bot.data_manager.database import get_support_message, get_ticket, get_ticket_media_root
@@ -510,6 +511,7 @@ async def api_support_ticket_file(message_id: int, request: Request):
         filename=f"ticket-{message_id}.pdf" if mimetype == "application/pdf" else None,
         content_disposition_type="attachment",
         headers={
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Cache-Control": "private, no-store",
@@ -523,7 +525,7 @@ async def api_support_ticket_file(message_id: int, request: Request):
 async def api_support_upload(
     request: Request,
     file: UploadFile = File(...),
-    ticket_id: int = Form(...),
+    ticket_id: int = Form(..., gt=0, lt=2**63),
     token: str | None = Form(None),
     caption: str = Form(""),
     init_data: str | None = Form(None),
@@ -559,7 +561,18 @@ async def api_support_upload(
         if not rel:
             return {"ok": False, "error": "Можно прикрепить jpeg, png, webp или PDF до 10 МБ"}
         text = _clip_support_text(caption, SUPPORT_CAPTION_MAX_LEN)
-        add_support_message(int(ticket_id), sender="user", content=text, media=rel)
+        if not add_support_message(int(ticket_id), sender="user", content=text, media=rel):
+            from shop_bot.data_manager.database import get_ticket_media_root
+            from shop_bot.support_bot.ticket_media import remove_empty_ticket_folder
+
+            # Only the fresh, server-generated file, never earlier attachments.
+            path = os.path.join(get_ticket_media_root(), rel)
+            try:
+                os.unlink(path)
+                remove_empty_ticket_folder(os.path.dirname(path))
+            except FileNotFoundError:
+                pass
+            return {"ok": False, "error": "Файл не отправлен. Проверьте, что обращение открыто."}
         try:
             await _notify_webapp_support(
                 user_id,

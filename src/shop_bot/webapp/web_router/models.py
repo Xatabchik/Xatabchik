@@ -35,7 +35,7 @@ class SupportTicketCreateRequest(SupportStatusRequest):
 
 
 class SupportTicketRequest(SupportStatusRequest):
-    ticket_id: int
+    ticket_id: int = Field(gt=0, lt=2**63)
 
 
 class SupportMessageSendRequest(SupportTicketRequest):
