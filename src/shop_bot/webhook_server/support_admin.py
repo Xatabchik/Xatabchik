@@ -328,4 +328,6 @@ def register_routes(app, login_required, get_common_template_data, controller, r
         if not ticket:
             return jsonify(error="not_found"), 404
         return jsonify(ticket_id=ticket_id, status=ticket["status"], messages=_messages(ticket_id),
-                       wait_label=_wait_label(ticket))
+                       wait_label=_wait_label(ticket),
+                       refund_invited=smart_support.can_request_refund(ticket),
+                       refund_requested=bool(ticket.get("refund_requested_at") or ticket.get("category") == "refund"))

@@ -589,6 +589,15 @@ document.addEventListener('DOMContentLoaded', function () {
                     wait.hidden = data.status !== 'open';
                     wait.textContent = data.wait_label || '';
                 }
+                // The forum can invite the user while the panel is open. Keep unsent replies intact.
+                const invite = document.getElementById('refund-invite');
+                const waiting = document.getElementById('refund-waiting');
+                const received = document.getElementById('refund-received');
+                const direct = document.getElementById('refund-direct');
+                if (invite) invite.hidden = data.status !== 'open' || data.refund_invited || data.refund_requested;
+                if (waiting) waiting.hidden = !data.refund_invited;
+                if (received) received.hidden = !data.refund_requested;
+                if (direct) direct.hidden = !!data.refund_requested;
                 const items = Array.isArray(data.messages) ? data.messages : [];
                 const key = JSON.stringify({ len: items.length, last: items[items.length - 1] || null, status: data.status });
                 if (key === lastKey) return;

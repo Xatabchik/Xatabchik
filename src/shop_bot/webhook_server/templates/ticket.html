@@ -38,10 +38,11 @@
     </div>
     <div class="sp-line">
       {% if can_invite_refund %}
-        {% if ticket.refund_invited_at %}
+        <span id="refund-waiting" {% if not ticket.refund_invited_at %}hidden{% endif %}>
           <span class="sp-state">Форма возврата открыта · ждём данные</span>
-        {% else %}
-          <form method="post">
+        </span>
+        {% if not ticket.refund_invited_at %}
+          <form id="refund-invite" method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-primary" name="action" value="invite_refund"
                     title="Открыть пользователю форму в этом тикете без одобрения выплаты">
@@ -49,11 +50,14 @@
             </button>
           </form>
         {% endif %}
+        <div id="refund-received" hidden>
+          <a class="btn btn-primary" href="{{ url_for('support_ticket_page', ticket_id=ticket.ticket_id, view='refund', _anchor='refund', **queue_args) }}">Открыть заявку на возврат</a>
+        </div>
       {% endif %}
       {% if has_refund %}
         <a class="btn btn-primary" href="#refund"><i class="ti ti-receipt-refund me-1"></i>Возврат средств</a>
       {% elif refund_transaction %}
-        <a class="btn btn-outline-secondary" href="{{ url_for('transaction_refund', transaction_id=refund_transaction) }}"><i class="ti ti-receipt-refund me-1"></i>Вернуть по платежу</a>
+        <div id="refund-direct"><a class="btn btn-outline-secondary" href="{{ url_for('transaction_refund', transaction_id=refund_transaction) }}"><i class="ti ti-receipt-refund me-1"></i>Вернуть по платежу</a></div>
       {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', _anchor='ticket-' ~ ticket.ticket_id, **queue_args) }}">
         <i class="ti ti-arrow-left me-1"></i>К списку

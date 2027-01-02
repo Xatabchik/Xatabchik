@@ -182,6 +182,13 @@ def test_panel_invites_once_without_approving_a_refund(client, temp_db, monkeypa
     assert forum.kwargs["message_thread_id"] == 36
     assert "Форма возврата открыта" in client.get(card).text
     assert "Пользователь хочет возврат" not in client.get(card).text
+    poll = client.get(f"{card}/messages.json").json
+    assert poll["refund_invited"] and not poll["refund_requested"]
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("UPDATE support_tickets SET category='refund', refund_requested_at=refund_invited_at "
+                     "WHERE ticket_id=?", (tid,))
+    poll = client.get(f"{card}/messages.json").json
+    assert not poll["refund_invited"] and poll["refund_requested"]
     idea = _ticket(temp_db, 7489, "idea")
     client.post(f"/support/{idea}", data=data)
     assert not temp_db.get_ticket(idea)["refund_invited_at"]
