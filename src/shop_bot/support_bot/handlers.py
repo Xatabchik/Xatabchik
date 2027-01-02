@@ -492,7 +492,7 @@ def get_support_router() -> Router:
                         )
                         await bot.send_message(
                             chat_id=int(forum_chat_id),
-                            text="Панель управления тикетом:",
+                            text=await asyncio.to_thread(forum.card_text, "Панель управления тикетом:", ticket["user_id"]),
                             message_thread_id=int(thread_id),
                             reply_markup=forum.admin_actions(ticket_id)
                         )
@@ -548,7 +548,7 @@ def get_support_router() -> Router:
                 pass
             try:
                 await callback.message.edit_text(
-                    f"✅ Тикет #{ticket_id} закрыт.",
+                    await asyncio.to_thread(forum.card_text, f"✅ Тикет #{ticket_id} закрыт.", ticket["user_id"]),
                     reply_markup=forum.admin_actions(ticket_id)
                 )
             except TelegramBadRequest as e:
@@ -583,7 +583,7 @@ def get_support_router() -> Router:
                 pass
             try:
                 await callback.message.edit_text(
-                    f"🔓 Тикет #{ticket_id} переоткрыт.",
+                    await asyncio.to_thread(forum.card_text, f"🔓 Тикет #{ticket_id} переоткрыт.", ticket["user_id"]),
                     reply_markup=forum.admin_actions(ticket_id)
                 )
             except TelegramBadRequest as e:
@@ -726,7 +726,7 @@ def get_support_router() -> Router:
         text = f"👤 Пользователь тикета\nID: <code>{user_id}</code>\n"
         if username:
             text += f"Username: @{escape(username)}\n"
-        await callback.message.answer(text + f"Ссылка: {mention_link}")
+        await callback.message.answer(await asyncio.to_thread(forum.card_text, text + f"Ссылка: {mention_link}", user_id))
 
     def _support_contact_markup() -> types.InlineKeyboardMarkup | None:
         support = (get_setting("support_bot_username") or get_setting("support_user") or "").strip()

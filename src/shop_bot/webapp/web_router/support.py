@@ -202,10 +202,11 @@ async def _notify_webapp_support(
 
                 if not thread_id:
                     thread_id = await forum.create_topic(bot, forum_chat_id, ticket, username_display)
+                card = await asyncio.to_thread(forum.card_text, notification_text, user_id)
                 await bot.send_message(
                     chat_id=int(forum_chat_id),
                     message_thread_id=int(thread_id),
-                    text=notification_text,
+                    text=card,
                     reply_markup=forum.admin_actions(ticket["ticket_id"]),
                 )
                 return

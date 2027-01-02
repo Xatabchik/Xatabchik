@@ -49,6 +49,21 @@ def _date(value):
         return None
 
 
+def display_status(status: str) -> str:
+    if status in _PAID:
+        return "Оплачен"
+    return {
+        "refunded": "Возвращен", "partially_refunded": "Частично возвращен",
+        "canceled": "Отменён", "cancelled": "Отменён", "expired": "Срок истёк",
+        "failed": "Ошибка", "pending": "Ожидает оплаты", "processing": "В обработке",
+        "chargeback": "Оспорено",
+    }.get(status, "Требует проверки")
+
+
+def display_method(method: str) -> str:
+    return _LABELS.get(method.casefold(), method)
+
+
 def _payment(conn, uid, row):
     meta = database._tx_meta_dict(row["invoice"])
     meta.update(database._tx_meta_dict(row["metadata"]))
@@ -88,17 +103,12 @@ def _payment(conn, uid, row):
         "SELECT 1 FROM vpn_keys WHERE key_id=? AND user_id=?", (key_id, uid)
     ).fetchone()):
         key_id = None
-    label = "Оплачен" if paid else {
-        "refunded": "Возвращен", "canceled": "Отменён", "cancelled": "Отменён",
-        "expired": "Срок истёк", "failed": "Ошибка", "pending": "Ожидает оплаты",
-    }.get(status, "Требует проверки")
-    if paid and record["refund_status"] == "partially_refunded":
-        label = "Частично возвращен"
+    label = display_status(record["refund_status"] if paid and record["refund_status"] else status)
     return {
         "payment_id": row["payment_id"],
         "provider_id": action["provider_transaction_id"],
         "amount": f"{row['amount_rub']:.2f} ₽",
-        "method": _LABELS.get(method.casefold(), method),
+        "method": display_method(method),
         "date": stamp.astimezone(_MSK).strftime("%d.%m.%Y %H:%M МСК") if stamp else "Дата неизвестна",
         "status": label,
         "action": "Автопродление" if auto else str(action["action_label"] or "Платёж"),

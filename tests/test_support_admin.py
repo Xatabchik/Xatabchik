@@ -127,6 +127,33 @@ def test_profile_and_diagnostic_snapshot_are_distinct(client, temp_db):
         assert "el.textContent = u.support_profile" in page
 
 
+def test_card_shows_latest_key_and_three_journal_rows_for_ticket_owner(client, temp_db):
+    tid = _ticket(temp_db, 7373, "connection")
+    path = f"/support/{tid}"
+    empty = client.get(path).text
+    assert "Ключей нет" in empty and "Транзакций нет" in empty
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("""
+            INSERT INTO vpn_keys (user_id, host_name, user_key_name, created_at, expire_at, subscription_url)
+            VALUES (?, ?, 'Мой <ключ>', ?, '2025-10-10 23:30', 'vless://hidden')
+        """, [(7373, "Последний сервер", "2025-02-02"), (7373, "Старый сервер", "2025-02-01"),
+              (7374, "Чужой сервер", "2025-02-03")])
+        conn.executemany("""
+            INSERT INTO transactions (user_id, payment_id, amount_rub, status, created_date, payment_method, metadata)
+            VALUES (?, ?, ?, ?, ?, 'Balance', '{"action":"extend","private":"hidden-metadata"}')
+        """, [(7373, "A", 111, "paid", "2025-03-01"), (7373, "B", 222, "pending", "2025-03-02"),
+              (7373, "C", 333, "refunded", "2025-03-02"), (7373, "D", 444, "paid", "2025-01-01"),
+              (7374, "E", 555, "paid", "2025-03-03")])
+    card = client.get(path).text
+    assert "Последний сервер" in card and "Мой &lt;ключ&gt;" in card
+    assert "Истёк 11.10.2025 02:30 МСК" in card
+    assert card.index("333.00 ₽") < card.index("222.00 ₽") < card.index("111.00 ₽")
+    assert "Возвращен" in card and "Ожидает оплаты" in card and "Оплачен" in card
+    assert "Продление ключа" in card and "02.03.2025 03:00 МСК" in card
+    for hidden in ("444.00 ₽", "555.00 ₽", "Старый сервер", "Чужой сервер", "vless://hidden", "hidden-metadata"):
+        assert hidden not in card
+
+
 def test_card_uses_snapshot_and_never_labels_internal_id_as_provider(client, temp_db):
     provider_id = "remote-" + "9" * 170
     payment = dict(amount="720.00 ₽", method="ЮKassa", status="Оплачен", date="11.01.2025 12:30 МСК",

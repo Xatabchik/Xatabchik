@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
 
-from shop_bot import smart_support, support_queue, support_refund_intake
+from shop_bot import smart_support, support_activity, support_queue, support_refund_intake
 from shop_bot.data_manager import database as db
 from shop_bot.smart_support import CATEGORIES, REASONS
 from shop_bot.support_bot.ticket_media import public_support_message
@@ -177,9 +177,10 @@ def _telegram(controller, ticket, action, message):
             if action == "reply":
                 task = bot.send_message(**topic, text=f"💬 Ответ из панели по тикету #{ticket_id}:\n\n{message}", parse_mode=None)
             elif action == "invite_refund":
-                from shop_bot.support_bot.forum import admin_actions
+                from shop_bot.support_bot.forum import admin_actions, card_text
 
-                task = bot.send_message(**topic, text=f"По тикету #{ticket_id} открыта форма возврата.",
+                text = card_text(f"По тикету #{ticket_id} открыта форма возврата.", ticket["user_id"])
+                task = bot.send_message(**topic, text=text,
                                         reply_markup=admin_actions(ticket_id))
             elif action == "close":
                 task = bot.close_forum_topic(**topic)
@@ -317,6 +318,7 @@ def register_routes(app, login_required, get_common_template_data, controller, r
             "ticket.html", ticket=ticket, messages=messages, categories=CATEGORIES, reasons=REASONS,
             ticket_payment=_payment(ticket), catalogs=CATALOGS, profile=user_profile(user_id),
             can_invite_refund=smart_support.can_invite_refund(ticket),
+            activity=support_activity.recent(user_id),
             owner=db.get_user(user_id), history=history, queue_args=args,
             **extra, **get_common_template_data(),
         )

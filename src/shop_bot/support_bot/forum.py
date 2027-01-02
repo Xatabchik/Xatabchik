@@ -1,10 +1,11 @@
 """Доставка в форум только уже принятых обращений и ответов."""
+import asyncio
 import logging
 from html import escape
 
 from aiogram import types
 
-from shop_bot import smart_support
+from shop_bot import smart_support, support_activity
 from shop_bot.data_manager.remnawave_repository import (
     get_admin_ids,
     get_setting,
@@ -23,6 +24,23 @@ def topic_name(ticket, author):
     subject = ticket.get("subject") or "Обращение без темы"
     prefix = "🔴 Важно: " if subject.startswith("⭐") else ""
     return f"#{ticket['ticket_id']} {prefix}{subject.lstrip('⭐️ ')[:40]} • от {author}"[:128]
+
+
+def card_text(header_html, user_id):
+    """Только для темы поддержки: заголовок уже экранирован вызывающим кодом."""
+    activity = support_activity.recent(user_id)
+    if activity is None:
+        return header_html + "\n\nНе удалось загрузить ключ и транзакции."
+    key = activity["key"]
+    lines = [header_html, "", "🔑 <b>Последний ключ</b>"]
+    lines.append(escape(f"{key['label']}\n{key['period']}") if key else "Ключей нет")
+    lines.extend(["", "🧾 <b>Последние транзакции</b>"])
+    for tx in activity["transactions"]:
+        lines.append(f"<b>{escape(tx['amount'])}</b> · {escape(tx['status'])} · #{tx['id']}")
+        lines.append(escape(f"{tx['action']} · {tx['method']} · {tx['date']}"))
+    if not activity["transactions"]:
+        lines.append("Транзакций нет")
+    return "\n".join(lines)
 
 
 def admin_actions(ticket_id):
@@ -94,10 +112,11 @@ async def notify(bot, ticket, user, *, message=None, draft=None, files=None, med
                 except Exception:
                     logger.debug("Не удалось обновить заголовок темы %s", tid)
             dest = dict(chat_id=chat, message_thread_id=int(thread))
-            safe_header = escape(header[:3300])
+            safe_header = escape(header[:2100])
             if draft and ticket.get("provider_id"):
-                safe_header += f"\nID провайдера: <code>{escape(str(ticket['provider_id']))}</code>"
-            await bot.send_message(**dest, text=safe_header, reply_markup=admin_actions(tid))
+                safe_header += f"\nID провайдера: <code>{escape(str(ticket['provider_id'])[:256])}</code>"
+            card = await asyncio.to_thread(card_text, safe_header, ticket["user_id"])
+            await bot.send_message(**dest, text=card, reply_markup=admin_actions(tid))
             if message and (media or message.text):
                 await bot.copy_message(**dest, from_chat_id=message.chat.id, message_id=message.message_id)
             else:

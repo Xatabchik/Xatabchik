@@ -169,6 +169,29 @@
       </form>
     </div>
     <aside class="sp-stack">
+      <section class="sp-card sp-activity">
+        {% if activity %}
+          <h2><i class="ti ti-key me-1"></i>Последний ключ</h2>
+          {% if activity.key %}
+            <strong>{{ activity.key.label }}</strong>
+            <div class="sp-meta">{{ activity.key.period }}</div>
+          {% else %}
+            <div class="sp-meta">Ключей нет</div>
+          {% endif %}
+          <h2><i class="ti ti-receipt me-1"></i>Последние транзакции</h2>
+          {% for tx in activity.transactions %}
+            <div class="sp-operation">
+              <div class="sp-line"><strong>{{ tx.amount }}</strong><span class="sp-state">{{ tx.status }}</span></div>
+              <div>{{ tx.action }} · {{ tx.method }}</div>
+              <div class="sp-meta">#{{ tx.id }} · {{ tx.date }}</div>
+            </div>
+          {% else %}
+            <div class="sp-meta">Транзакций нет</div>
+          {% endfor %}
+        {% else %}
+          Не удалось загрузить ключ и транзакции.
+        {% endif %}
+      </section>
       <details class="sp-card" open>
         <summary>Пользователь</summary>
         <dl>

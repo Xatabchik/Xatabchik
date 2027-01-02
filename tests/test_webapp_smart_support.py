@@ -171,11 +171,18 @@ def test_web_ticket_gets_a_forum_card_with_refund_action(browser, temp_db, monke
     bot.get_chat.return_value = SimpleNamespace(username="web")
     bot.create_forum_topic.return_value = SimpleNamespace(message_thread_id=33)
     monkeypatch.setattr(handlers, "Bot", Mock(return_value=bot))
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("INSERT INTO vpn_keys(user_id,host_name) VALUES (?, 'EU-91')", (UID,))
+        conn.execute("""INSERT INTO transactions(user_id,payment_id,amount_rub,status,payment_method)
+                        VALUES (?, 'web-card', 603, 'paid', 'YooKassa')""", (UID,))
     result = browser.post("/api/support/create", data={"category": "missing"}, files={"receipt": PDF}).json()
     tid = result["ticket_id"]
     assert temp_db.get_ticket(tid)["message_thread_id"] == 33
     card = bot.send_message.await_args.kwargs
     assert card["chat_id"] == -100123 and card["message_thread_id"] == 33
+    assert "EU-91" in card["text"] and "603.00 ₽" in card["text"]
+    public = browser.post("/api/support/status", json={}).text
+    assert "EU-91" not in public and "603.00" not in public
     assert any(b.callback_data == f"admin_refund_{tid}" for row in card["reply_markup"].inline_keyboard for b in row)
     assert smart_support.invite_refund(temp_db.get_ticket(tid), "telegram:1")
     result = browser.post("/api/support/create", data={

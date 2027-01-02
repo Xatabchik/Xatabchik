@@ -87,6 +87,11 @@
   letter-spacing: -.02em;
 }
 .sp-card h2, .sp-card[open] > summary { margin-bottom: 14px; }
+.sp-activity h2 { margin-bottom: 8px; }
+.sp-activity h2:not(:first-child) { margin-top: 20px; }
+.sp-operation { font-size: 14px; font-variant-numeric: tabular-nums; }
+.sp-operation .sp-line { margin-bottom: 3px; gap: 4px 8px; }
+.sp-operation + .sp-operation { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-1); }
 .sp-card summary { cursor: pointer; }
 .sp-card dl { margin: 0; }
 .sp-card dt, .sp-history small { color: var(--text-1); font-size: 13px; font-weight: 400; }
@@ -147,6 +152,8 @@
   .sp-panel .settings-nav { display: none; }
   .sp-picker { display: block; }
   .sp-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sp-columns > aside.sp-stack { display: contents; }
+  .sp-activity { order: -1; }
   .sp-stack { gap: 10px; }
   .sp-panel :is(.form-control, .form-select) { min-height: 44px; font-size: 16px !important; }
   .sp-panel .btn { min-height: 42px; }

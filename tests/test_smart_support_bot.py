@@ -344,6 +344,27 @@ def test_refund_invite_requires_admin_in_matching_topic_and_expires(bot, temp_db
     assert not temp_db.get_ticket(tid)["refund_requested_at"]
 
 
+def test_forum_card_includes_staff_only_activity_and_user_button_refreshes_it(bot, temp_db):
+    tid = temp_db.create_support_ticket(USER, "Вопрос")
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        db.execute("""INSERT INTO vpn_keys(user_id,host_name,subscription_url,expire_at)
+                      VALUES (?, 'EU <1>', 'vless://hidden', '2035-12-31 22:05')""", (USER,))
+        db.execute("""INSERT INTO transactions(user_id,payment_id,amount_rub,status,payment_method)
+                      VALUES (?, 'private-id', 581, 'partially_refunded', 'Wallet & Co')""", (USER,))
+    bot.send("Подскажите")
+    card = next(m for m in bot.method("sendMessage") if m.chat_id == FORUM and m.reply_markup)
+    assert "EU &lt;1&gt;" in card.text and "01.01.2036 01:05 МСК" in card.text
+    assert "581.00 ₽" in card.text and "Частично возвращен" in card.text and "Wallet &amp; Co" in card.text
+    assert "private-id" not in card.text and "vless://" not in card.text
+    assert "581.00" not in bot.last.text and "Последний ключ" not in bot.last.text
+    assert [m["content"] for m in temp_db.get_ticket_messages(tid)] == ["Подскажите"]
+    with sqlite3.connect(temp_db.DB_FILE) as db:
+        db.execute("UPDATE transactions SET status='refunded' WHERE user_id=?", (USER,))
+    bot.send(callback=f"admin_user_{tid}", uid=ADMIN, forum=True)
+    refreshed = bot.method("sendMessage")[-1]
+    assert refreshed.chat_id == FORUM and "Возвращен" in refreshed.text
+
+
 def test_recent_internal_payment_and_refund_in_same_ticket(bot, temp_db):
     with sqlite3.connect(temp_db.DB_FILE) as db:
         for i in range(3):
@@ -367,6 +388,7 @@ def test_recent_internal_payment_and_refund_in_same_ticket(bot, temp_db):
     assert ticket["payment_id"] == "pay2"
     assert "Оформить возврат" not in bot.buttons
     card = next(m for m in bot.method("sendMessage") if m.chat_id == FORUM and m.reply_markup)
+    assert card.text.index("102.00") < card.text.index("101.00") < card.text.index("100.00")
     invite = next(b for row in card.reply_markup.inline_keyboard for b in row if b.text == "Пользователь хочет возврат")
     bot.send(callback=invite.callback_data, uid=ADMIN, forum=True)
     bot.click("Оформить возврат")
