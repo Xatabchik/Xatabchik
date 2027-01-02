@@ -92,6 +92,7 @@ def test_support_chat_event_binding_in_node():
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync('src/shop_bot/webapp/static/js/app.js', 'utf8');
+const draftSrc = fs.readFileSync('src/shop_bot/webapp/static/js/support.js', 'utf8');
 
 function classList(initial) {
   const set = new Set(String(initial || '').split(/\s+/).filter(Boolean));
@@ -136,6 +137,8 @@ function el(id, extra) {
     querySelectorAll() { return []; },
     closest() { return null; },
     contains() { return false; },
+    append(...nodes) { nodes.forEach(n => this.appendChild(n)); },
+    scrollIntoView() {},
     appendChild(child) {
       this.children.push(child);
       if (child) child.parent = this;
@@ -172,7 +175,10 @@ const resetBtn = el('support-reset-btn');
 const attachBtn = el('support-attach-btn');
 const fileInput = el('support-file-input');
 fileInput.click = function () { fileClicks.push(1); };
-const subjectInput = el('support-subject-input', { tagName: 'INPUT' });
+const ideaBtn = el('idea');
+ideaBtn.dataset = { supportCategory: 'idea' };
+ideaBtn.lastChild = { textContent: 'Предложить идею' };
+const fields = el('support-fields');
 const messageInput = el('support-message-input', { tagName: 'TEXTAREA' });
 const messages = el('support-messages-container');
 const ticketsList = el('support-tickets-list', { className: 'hidden' });
@@ -195,7 +201,7 @@ const byId = {
   'support-reset-btn': resetBtn,
   'support-attach-btn': attachBtn,
   'support-file-input': fileInput,
-  'support-subject-input': subjectInput,
+  'support-fields': fields,
   'support-message-input': messageInput,
   'support-messages-container': messages,
   'support-tickets-list': ticketsList,
@@ -239,8 +245,8 @@ const document = {
   documentElement: Object.assign(el('html'), { style: { setProperty() {} } }),
   readyState: 'complete',
   getElementById(id) { return byId[id] || el(id); },
-  querySelector() { return null; },
-  querySelectorAll() { return []; },
+  querySelector(q) { return q === '[data-support-category="idea"]' ? ideaBtn : null; },
+  querySelectorAll(q) { return q === '[data-support-category]' ? [ideaBtn] : []; },
   createElement(tag) { return el(tag || 'anon', { tagName: String(tag || 'DIV').toUpperCase() }); },
   addEventListener(type, fn) { (docListeners[type] || (docListeners[type] = [])).push(fn); },
   removeEventListener() {},
@@ -255,13 +261,19 @@ const sandbox = {
   clearInterval() {},
   URL,
   Event,
+  FormData,
+  confirm() { return true; },
   requestAnimationFrame: (fn) => fn(),
   fetch: async (url, opts) => {
-    const body = opts && opts.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
+    const body = opts?.body instanceof FormData ? Object.fromEntries(opts.body) :
+      opts?.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
     const u = String(url);
     fetches.push({ url: u, body });
     if (u.includes('/api/support/create')) {
-      ticket.subject = body.subject;
+      if (body.category !== 'idea' || 'subject' in body || opts.headers['X-Requested-With'] !== 'XMLHttpRequest') {
+        throw new Error('invalid support submission');
+      }
+      ticket.subject = ideaBtn.lastChild.textContent;
       ticket.status = 'open';
       ticket.messages = [];
       return { ok: true, json: async () => ({ ok: true, ticket_id: ticket.ticket_id }) };
@@ -326,6 +338,7 @@ sandbox.globalThis = sandbox;
 
 let threw = null;
 try {
+  vm.runInNewContext(draftSrc, sandbox, { filename: 'support.js' });
   vm.runInNewContext(src, sandbox, { filename: 'app.js' });
 } catch (e) {
   threw = e && e.stack ? e.stack : String(e);
@@ -352,12 +365,19 @@ const bindings = {
   keypress: (messageInput.listeners.keypress || []).length,
 };
 
-subjectInput.value = 'Не работает VPN';
+function submitIdea(text) {
+  click(ideaBtn);
+  const input = fields.children[0].children[0];
+  input.value = text;
+  input.dispatchEvent({ type: 'input' });
+  click(createBtn);
+}
+submitIdea('Новая идея');
 click(createBtn);
 
 waitUntil(() => fetches.some((f) => f.url.includes('/api/support/create')) && !chatView.classList.contains('hidden')).then(() => {
   const afterCreate = {
-    created: fetches.some((f) => f.url.includes('/api/support/create') && f.body.subject === 'Не работает VPN'),
+    created: fetches.some((f) => f.url.includes('/api/support/create') && f.body.text === 'Новая идея'),
     chatOpen: !chatView.classList.contains('hidden'),
     createHidden: createView.classList.contains('hidden'),
     title: headerTitle.textContent,
@@ -394,8 +414,7 @@ waitUntil(() => fetches.some((f) => f.url.includes('/api/support/create')) && !c
             createStillBound: (createBtn.listeners.click || []).length,
             sendStillBound: (sendBtn.listeners.click || []).length,
           };
-          subjectInput.value = 'Второй тикет';
-          click(createBtn);
+          submitIdea('Вторая идея');
           return waitUntil(() => fetches.filter((f) => f.url.includes('/api/support/create')).length >= 2 && !chatView.classList.contains('hidden')).then(() => {
             click(attachBtn);
             console.log(JSON.stringify({
@@ -407,7 +426,7 @@ waitUntil(() => fetches.some((f) => f.url.includes('/api/support/create')) && !c
               afterClose,
               afterReset,
               afterReopen: {
-                created: fetches.filter((f) => f.url.includes('/api/support/create')).map((f) => f.body.subject),
+                created: fetches.filter((f) => f.url.includes('/api/support/create')).map((f) => f.body.text),
                 chatOpen: !chatView.classList.contains('hidden'),
                 createStillBound: (createBtn.listeners.click || []).length,
               },
@@ -442,7 +461,7 @@ waitUntil(() => fetches.some((f) => f.url.includes('/api/support/create')) && !c
     assert result["bindings"]["attach"] >= 1
     assert result["afterCreate"]["created"] is True
     assert result["afterCreate"]["chatOpen"] is True
-    assert "VPN" in result["afterCreate"]["title"] or "Тикет" in result["afterCreate"]["title"]
+    assert result["afterCreate"]["title"] == "#7 · Предложить идею"
     assert "Первое сообщение" in result["afterFirstSend"]["sent"]
     assert "Первое сообщение" in result["afterFirstSend"]["history"]
     assert result["afterFirstSend"]["sendStillBound"] == 1
@@ -454,7 +473,7 @@ waitUntil(() => fetches.some((f) => f.url.includes('/api/support/create')) && !c
     assert result["afterReset"]["createVisible"] is True
     assert result["afterReset"]["chatHidden"] is True
     assert result["afterReset"]["createStillBound"] == 1
-    assert "Второй тикет" in result["afterReopen"]["created"]
+    assert result["afterReopen"]["created"] == ["Новая идея", "Вторая идея"]
     assert result["afterReopen"]["chatOpen"] is True
     assert result["afterReopen"]["createStillBound"] == 1
     assert result["attachOpenedFile"] is True

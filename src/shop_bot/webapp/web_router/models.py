@@ -5,35 +5,41 @@
 """
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SupportStatusRequest(BaseModel):
     user_id: int | None = None  # ignored; identity from token only
     token: str | None = None
     init_data: str | None = None
+    expected_user_id: int | None = None
 
 
-class SupportTicketCreateRequest(BaseModel):
-    user_id: int | None = None  # ignored; identity from token only
-    subject: str
-    token: str | None = None
-    init_data: str | None = None
+class SupportOptionsRequest(SupportStatusRequest):
+    offset: int = Field(0, ge=0, le=100_000)
+    existing_ticket_id: int | None = Field(None, gt=0, lt=2**63)
 
 
-class SupportMessageSendRequest(BaseModel):
-    user_id: int | None = None  # ignored; identity from token only
+class SupportTicketCreateRequest(SupportStatusRequest):
+    category: str = ""
+    existing_ticket_id: int | None = Field(None, gt=0, lt=2**63)
+    payment_id: str | None = Field(None, max_length=256)
+    key_id: int | None = Field(None, gt=0, lt=2**63)
+    region: str | None = Field(None, max_length=100)
+    operator: str | None = Field(None, max_length=100)
+    program: str | None = Field(None, max_length=100)
+    reason: str | None = Field(None, max_length=24)
+    text: str | None = Field(None, max_length=2000)
+    internal: bool = False
+    acknowledge_recent: bool = False
+
+
+class SupportTicketRequest(SupportStatusRequest):
     ticket_id: int
+
+
+class SupportMessageSendRequest(SupportTicketRequest):
     message: str
-    token: str | None = None
-    init_data: str | None = None
-
-
-class SupportTicketRequest(BaseModel):
-    user_id: int | None = None  # ignored; identity from token only
-    ticket_id: int
-    token: str | None = None
-    init_data: str | None = None
 
 
 class PaymentMethodsRequest(BaseModel):
@@ -246,6 +252,7 @@ class PendingActionCompleteRequest(BaseModel):
 # затенение импортом воспроизводится само.
 __all__ = [
     "SupportStatusRequest",
+    "SupportOptionsRequest",
     "SupportTicketCreateRequest",
     "SupportMessageSendRequest",
     "SupportTicketRequest",

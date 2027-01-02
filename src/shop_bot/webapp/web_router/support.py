@@ -1,8 +1,4 @@
-"""Поддержка: тикеты, сообщения, вложения, лимиты.
-
-Выделено из webapp/handlers.py: определения перенесены побайтово,
-порядок регистрации маршрутов сохранён.
-"""
+"""Поддержка кабинета и Mini App: создание, переписка и закрытые вложения."""
 
 
 # Импорт значением, а не через _link_namespace(): эти имена нужны уже в
@@ -14,15 +10,20 @@ from shop_bot.webapp.web_router._app import app
 from shop_bot.webapp.web_router._core import SUPPORT_RATE_LIMIT, limiter
 from shop_bot.webapp.web_router.models import (
     SupportMessageSendRequest,
+    SupportOptionsRequest,
     SupportStatusRequest,
-    SupportTicketCreateRequest,
     SupportTicketRequest,
 )
 
 
+import asyncio
+import sqlite3
+from contextlib import closing
 from fastapi import File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.datastructures import UploadFile as FormFile
 from shop_bot.data_manager.remnawave_repository import get_setting
+from shop_bot.support_bot.ticket_media import TICKET_MEDIA_MAX_BYTES
 import os
 from datetime import datetime
 import html
@@ -32,6 +33,58 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+
+def _support_request_guard(request: Request) -> JSONResponse | None:
+    """До разбора multipart: отклонить чужой origin и ограничить размер тела."""
+    headers = request.headers
+    origin = headers.get("origin")
+    scheme = "https" if _request_is_https(request) else "http"
+    if (
+        headers.get("sec-fetch-site", "same-origin") != "same-origin"
+        or (origin is not None and origin != f"{scheme}://{request.url.netloc}")
+        or (not origin and request.cookies.get("auth_token")
+            and request.url.path.rsplit("/", 1)[-1] in {"create", "send", "upload", "close"}
+            and headers.get("x-requested-with") != "XMLHttpRequest")
+    ):
+        return JSONResponse({"ok": False, "error": "Недопустимый источник запроса"}, status_code=403)
+
+    # FastAPI буферизует multipart ещё до вызова обработчика. Размер должен
+    # быть известен HTTP-серверу; отдельно проверяем каждый файл ниже.
+    path = request.url.path
+    if path in ("/api/support/create", "/api/support/upload"):
+        try:
+            length = int(headers.get("content-length", ""))
+        except ValueError:
+            length = -1
+        if length < 0 or "transfer-encoding" in headers:
+            return JSONResponse({"ok": False, "error": "Не указан размер запроса"}, status_code=411)
+        files = 2 if path.endswith("/create") else 1
+        if not headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            files = 0
+        if length > files * TICKET_MEDIA_MAX_BYTES + 64 * 1024:
+            return JSONResponse({"ok": False, "error": "Слишком большой запрос"}, status_code=413)
+    return None
+
+
+def _support_user(request: Request, req: SupportStatusRequest):
+    return _require_authenticated_user(
+        request, token=req.token, init_data=req.init_data,
+        data={"expected_user_id": req.expected_user_id},
+    )
+
+
+async def _read_support_files(files: dict[str, FormFile]) -> dict[str, bytes]:
+    # Не загружаем даже первый файл в память, если второй заведомо велик.
+    if any(f.size is not None and f.size > TICKET_MEDIA_MAX_BYTES for f in files.values()):
+        raise ValueError("Файл больше 10 МБ")
+    result = {}
+    for name, file in files.items():
+        payload = await file.read(TICKET_MEDIA_MAX_BYTES + 1)
+        if len(payload) > TICKET_MEDIA_MAX_BYTES:
+            raise ValueError("Файл больше 10 МБ")
+        result[name] = payload
+    return result
 
 
 def _support_rate_response() -> JSONResponse:
@@ -85,6 +138,7 @@ def _public_ticket_row(ticket: dict) -> dict:
     return {
         "ticket_id": ticket.get("ticket_id"),
         "subject": ticket.get("subject") or "Обращение без темы",
+        "category": ticket.get("category"),
         "status": ticket.get("status"),
         "updated_at": ticket.get("updated_at"),
     }
@@ -168,9 +222,7 @@ async def _notify_webapp_support(
 @app.post("/api/support/status")
 async def api_support_status(req: SupportStatusRequest, request: Request):
     try:
-        user = _require_authenticated_user(
-            request, token=req.token, init_data=req.init_data
-        )
+        user = _support_user(request, req)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -190,9 +242,7 @@ async def api_support_status(req: SupportStatusRequest, request: Request):
         ticket = max(open_tickets, key=lambda t: int(t["ticket_id"]))
         payload.update({
             "has_ticket": True,
-            "ticket_id": ticket["ticket_id"],
-            "subject": ticket.get("subject") or "Обращение без темы",
-            "status": ticket.get("status"),
+            **_public_ticket_row(ticket),
             "messages": _public_ticket_messages(get_ticket_messages(ticket["ticket_id"])),
         })
         return payload
@@ -201,45 +251,117 @@ async def api_support_status(req: SupportStatusRequest, request: Request):
         return {"ok": False, "error": "Не удалось выполнить запрос"}
 
 
+def _support_refund_ticket(ticket_id: int, user_id: int):
+    from shop_bot.data_manager.remnawave_repository import get_ticket
+
+    ticket = get_ticket(ticket_id)
+    if (not _ticket_owned_by(ticket, user_id) or ticket.get("status") != "open"
+            or ticket.get("category") in ("idea", "refund") or ticket.get("refund_requested_at")):
+        raise ValueError("Обращение недоступно для запроса возврата")
+    return ticket
+
+
+def _support_options(user_id: int, req: SupportOptionsRequest):
+    from shop_bot import smart_support, support_payments
+    from shop_bot.data_manager import database
+
+    ticket = _support_refund_ticket(req.existing_ticket_id, user_id) if req.existing_ticket_id else None
+    options = smart_support.options(user_id, offset=req.offset)
+    if ticket and ticket.get("payment_id"):
+        # The linked operation may be older than the last two. Re-check its
+        # owner instead of trusting cached metadata or a client-supplied ID.
+        with closing(sqlite3.connect(database.DB_FILE)) as conn:
+            conn.row_factory = sqlite3.Row
+            payment = support_payments.snapshot(conn, user_id, ticket["payment_id"])
+        options["selected_payment"] = {
+            key: payment[key] for key in (
+                "payment_id", "amount", "method", "date", "status", "action", "key_id", "internal", "verified_debit",
+            )
+        }
+        options["selected_payment"]["receipt_on_file"] = smart_support.reusable_receipt(
+            user_id, req.existing_ticket_id,
+        )
+    return options
+
+
+@app.post("/api/support/options")
+@limiter.limit(SUPPORT_RATE_LIMIT)
+async def api_support_options(req: SupportOptionsRequest, request: Request):
+    user = _support_user(request, req)
+    if not user:
+        return _unauthorized()
+    try:
+        options = await asyncio.to_thread(_support_options, int(user["telegram_id"]), req)
+        return {"ok": True, **options}
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception:
+        logger.exception("Error loading support options")
+        return {"ok": False, "error": "Не удалось загрузить данные обращения"}
+
+
 @app.post("/api/support/create")
 @limiter.limit(SUPPORT_RATE_LIMIT)
-async def api_support_create(req: SupportTicketCreateRequest, request: Request):
+async def api_support_create(request: Request):
+    from shop_bot import smart_support
+    from shop_bot.data_manager.remnawave_repository import get_ticket, get_user_tickets
+
     try:
-        user = _require_authenticated_user(
-            request, token=req.token, init_data=req.init_data
-        )
-        if not user:
-            return _unauthorized()
-        user_id = int(user["telegram_id"])
-        if _support_user_rate_limited(user_id, "create", SUPPORT_CREATE_PER_HOUR, 3600):
-            return _support_rate_response()
+        async with request.form(max_files=2, max_fields=20) as form:
+            if len(form) != len(form.multi_items()):
+                return {"ok": False, "error": "Поле указано несколько раз"}
+            uploads = {k: v for k, v in form.items() if isinstance(v, FormFile)}
+            fields = {k: v for k, v in form.items() if k not in uploads}
+            try:
+                if request.headers.get("content-type", "").startswith("application/json"):
+                    fields = await request.json()
+                req = SupportTicketCreateRequest.model_validate(fields)
+            except ValueError:
+                return {"ok": False, "error": "Проверьте поля обращения"}
+            user = _support_user(request, req)
+            if not user:
+                return _unauthorized()
+            user_id = int(user["telegram_id"])
+            if req.category not in smart_support.CATEGORIES:
+                return {"ok": False, "error": "Выберите категорию обращения"}
+            allowed = {"connection": {"ping", "settings"}, "idea": set()}.get(req.category, {"receipt"})
+            if uploads.keys() - allowed:
+                return {"ok": False, "error": "Проверьте типы вложений"}
 
-        from shop_bot.data_manager.remnawave_repository import get_or_create_open_ticket, get_user_tickets
+            existing = req.existing_ticket_id
+            if existing is not None:
+                if req.category != "refund":
+                    return {"ok": False, "error": "Обращение недоступно для запроса возврата"}
+                try:
+                    _support_refund_ticket(existing, user_id)
+                except ValueError as e:
+                    return {"ok": False, "error": str(e)}
+            elif _tickets_created_today_count(get_user_tickets(user_id)) >= SUPPORT_CREATE_DAILY_MAX:
+                return {"ok": False, "error": "Сегодня слишком много обращений. Напишите в открытый тикет или завтра."}
+            if _support_user_rate_limited(user_id, "create", SUPPORT_CREATE_PER_HOUR, 3600):
+                return _support_rate_response()
+            if uploads and _support_user_rate_limited(user_id, "upload", SUPPORT_UPLOAD_PER_MINUTE, 60):
+                return _support_rate_response()
 
-        if _tickets_created_today_count(get_user_tickets(user_id)) >= SUPPORT_CREATE_DAILY_MAX:
-            return {"ok": False, "error": "Сегодня слишком много обращений. Напишите в открытый тикет или завтра."}
+            data = req.model_dump(
+                exclude_none=True,
+                exclude={"token", "init_data", "user_id", "expected_user_id", "existing_ticket_id"},
+            )
+            try:
+                files = await _read_support_files(uploads)
+                ticket_id = await asyncio.to_thread(
+                    smart_support.submit, user_id, data, files, existing_ticket_id=existing,
+                )
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
 
-        subject_text = _clip_support_text(req.subject, 64)
-        if not subject_text:
-            return {"ok": False, "error": "Тема обращения не может быть пустой"}
-            
-        ticket_id, created_new = get_or_create_open_ticket(user_id, subject_text)
-        
-        if not ticket_id:
-            return {"ok": False, "error": "Не удалось создать тикет"}
-            
-        if not created_new:
-            return {"ok": False, "error": "У вас уже есть открытый тикет"}
-
-        from shop_bot.data_manager.remnawave_repository import get_ticket
-
-        ticket = get_ticket(ticket_id) or {"ticket_id": ticket_id, "subject": subject_text}
         try:
+            ticket = get_ticket(ticket_id) or {"ticket_id": ticket_id}
             await _notify_webapp_support(
                 user_id,
                 ticket,
-                title="🆕 <b>Новое обращение (WebApp)!</b>",
-                body="Тикет открыт через веб-приложение.",
+                title="📨 <b>Запрос возврата (WebApp)</b>" if existing else "🆕 <b>Новое обращение (WebApp)!</b>",
+                body=req.text or smart_support.CATEGORIES[req.category],
             )
         except Exception as e:
             logger.warning("WebApp support notify failed: %s", e)
@@ -254,9 +376,7 @@ async def api_support_create(req: SupportTicketCreateRequest, request: Request):
 @limiter.limit(SUPPORT_RATE_LIMIT)
 async def api_support_send(req: SupportMessageSendRequest, request: Request):
     try:
-        user = _require_authenticated_user(
-            request, token=req.token, init_data=req.init_data
-        )
+        user = _support_user(request, req)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -299,9 +419,7 @@ async def api_support_send(req: SupportMessageSendRequest, request: Request):
 @app.post("/api/support/ticket")
 async def api_support_ticket(req: SupportTicketRequest, request: Request):
     try:
-        user = _require_authenticated_user(
-            request, token=req.token, init_data=req.init_data
-        )
+        user = _support_user(request, req)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -313,9 +431,7 @@ async def api_support_ticket(req: SupportTicketRequest, request: Request):
         tickets = get_user_tickets(user_id) or []
         return {
             "ok": True,
-            "ticket_id": ticket["ticket_id"],
-            "subject": ticket.get("subject") or "Обращение без темы",
-            "status": ticket.get("status"),
+            **_public_ticket_row(ticket),
             "messages": _public_ticket_messages(get_ticket_messages(ticket["ticket_id"])),
             "tickets": [_public_ticket_row(t) for t in tickets],
         }
@@ -328,9 +444,7 @@ async def api_support_ticket(req: SupportTicketRequest, request: Request):
 @limiter.limit(SUPPORT_RATE_LIMIT)
 async def api_support_close(req: SupportTicketRequest, request: Request):
     try:
-        user = _require_authenticated_user(
-            request, token=req.token, init_data=req.init_data
-        )
+        user = _support_user(request, req)
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
@@ -369,7 +483,7 @@ async def api_support_ticket_file(message_id: int, request: Request):
     from shop_bot.support_bot.ticket_media import detect_image_kind, expire_ticket_media_if_closed_ttl
 
     msg = get_support_message(int(message_id))
-    if not msg or not msg.get("media"):
+    if not msg or msg.get("sender") == "note" or not msg.get("media"):
         return _hidden_not_found()
     ticket = get_ticket(int(msg["ticket_id"]))
     if not _ticket_owned_by(ticket, user_id):
@@ -382,8 +496,9 @@ async def api_support_ticket_file(message_id: int, request: Request):
         return _hidden_not_found()
 
     base = os.path.realpath(get_ticket_media_root())
+    ticket_dir = os.path.join(base, str(int(msg["ticket_id"])))
     full = os.path.realpath(os.path.join(base, str(msg["media"])))
-    if not full.startswith(base + os.sep) or not os.path.isfile(full):
+    if os.path.dirname(full) != ticket_dir or not os.path.isfile(full):
         return _hidden_not_found()
     kind = detect_image_kind(full)
     if kind is None:
@@ -392,6 +507,8 @@ async def api_support_ticket_file(message_id: int, request: Request):
     return FileResponse(
         full,
         media_type=mimetype,
+        filename=f"ticket-{message_id}.pdf" if mimetype == "application/pdf" else None,
+        content_disposition_type="attachment",
         headers={
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
@@ -410,14 +527,17 @@ async def api_support_upload(
     token: str | None = Form(None),
     caption: str = Form(""),
     init_data: str | None = Form(None),
+    expected_user_id: int | None = Form(None),
 ):
     try:
-        user = _require_authenticated_user(request, token=token, init_data=init_data)
+        user = _require_authenticated_user(
+            request, token=token, init_data=init_data, data={"expected_user_id": expected_user_id},
+        )
         if not user:
             return _unauthorized()
         user_id = int(user["telegram_id"])
         from shop_bot.data_manager.remnawave_repository import add_support_message, get_ticket
-        from shop_bot.support_bot.ticket_media import TICKET_MEDIA_MAX_BYTES, save_ticket_media_bytes
+        from shop_bot.support_bot.ticket_media import save_ticket_media_bytes
 
         ticket = get_ticket(int(ticket_id))
         if not _ticket_owned_by(ticket, user_id) or ticket.get("status") != "open":
@@ -431,17 +551,10 @@ async def api_support_upload(
         if len(get_ticket_messages(int(ticket_id)) or []) >= SUPPORT_MAX_MESSAGES_PER_TICKET:
             return {"ok": False, "error": "В тикете слишком много сообщений. Откройте новое обращение."}
 
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            piece = await file.read(64 * 1024)
-            if not piece:
-                break
-            total += len(piece)
-            if total > TICKET_MEDIA_MAX_BYTES:
-                return {"ok": False, "error": "Файл больше 10 МБ"}
-            chunks.append(piece)
-        payload = b"".join(chunks)
+        try:
+            payload = (await _read_support_files({"file": file}))["file"]
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         rel = save_ticket_media_bytes(payload, int(ticket_id))
         if not rel:
             return {"ok": False, "error": "Можно прикрепить jpeg, png, webp или PDF до 10 МБ"}
@@ -467,6 +580,7 @@ async def api_support_upload(
 # (см. __init__.py). Значение берётся из текущей привязки модуля, поэтому
 # затенение импортом воспроизводится само.
 __all__ = [
+    "_support_request_guard",
     "_support_rate_response",
     "_support_user_rate_limited",
     "_support_too_fast",
@@ -477,6 +591,7 @@ __all__ = [
     "_ticket_owned_by",
     "_notify_webapp_support",
     "api_support_status",
+    "api_support_options",
     "api_support_create",
     "api_support_send",
     "api_support_ticket",
