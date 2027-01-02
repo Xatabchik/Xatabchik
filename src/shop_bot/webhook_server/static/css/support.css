@@ -63,7 +63,24 @@
 .sp-waiting { color: var(--warning); background: var(--warning-bg); }
 .sp-meta { color: var(--text-1); font-size: 13px; margin-top: 5px; gap: 4px 16px; }
 .sp-preview { margin-top: 5px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.sp-panel .sp-bulk { margin-top: 20px; border: 0; }
+.sp-panel .sp-bulk { border-bottom: 1px solid var(--border-1); }
+.sp-pages, .sp-page-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sp-pages { justify-content: space-between; margin-top: 18px; gap: 12px; }
+.sp-pages .sp-meta { margin: 0; }
+.sp-page-links { justify-content: center; }
+.sp-page-links .btn { min-width: 36px; min-height: 38px; padding-inline: 8px; }
+.sp-page-links [aria-current] { cursor: default; }
+.sp-page-links [rel] { font-size: 22px; line-height: 1; }
+@media (max-width: 575px) {
+  .sp-pages { flex-direction: column; }
+  .sp-page-links { gap: 4px; }
+  .sp-page-links .btn { min-width: 32px; padding-inline: 5px; }
+}
 
 /* Ticket thread and context. */
 .sp-head { margin: 4px 0 18px; justify-content: space-between; }

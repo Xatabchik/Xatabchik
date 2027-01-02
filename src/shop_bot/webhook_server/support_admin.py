@@ -17,7 +17,7 @@ from shop_bot.support_bot.ticket_media import public_support_message
 
 log = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
-PER_PAGE = 20
+PER_PAGE = support_queue.PAGE_SIZE
 SECTIONS = {
     "all": ("Все", "inbox"),
     "waiting": ("Ожидают ответа", "clock"),
@@ -107,8 +107,10 @@ def user_profile(user_id):
     return {key: profile.get(key) for key in CATALOGS}
 
 
-def _navigation():
-    return dict(sections=SECTIONS, catalogs=CATALOGS, counts=support_queue.counts())
+def _navigation(counts=None):
+    if counts is None:
+        counts = support_queue.counts()
+    return dict(sections=SECTIONS, catalogs=CATALOGS, counts=counts, open_tickets_count=counts["open"])
 
 
 def _messages(ticket_id):
@@ -242,24 +244,30 @@ def register_routes(app, login_required, get_common_template_data, controller, r
     def queue():
         args = _queue_args()
         current = args.pop("page", 1)
-        tickets, total = support_queue.page(args, page=current, per_page=PER_PAGE)
+        partial = request.endpoint == "support_table_partial"
+        tickets, total, counts = support_queue.admin_page(args, current, partial=partial)
         pages = max(1, (total + PER_PAGE - 1) // PER_PAGE)
-        if current > pages:
-            current = pages
-            tickets, total = support_queue.page(args, page=current, per_page=PER_PAGE)
+        current = min(current, pages)
+        numbers = sorted({1, pages, *range(max(1, current - 1), min(pages, current + 1) + 1)})
         categories = {**CATEGORIES, "legacy": "Без категории"}
         context = dict(
             tickets=tickets, total=total, current_page=current, total_pages=pages,
+            page_numbers=numbers, per_page=PER_PAGE,
             filters=args, categories=categories, queue_args={**args, "page": current},
         )
-        if request.endpoint == "support_table_partial":
+        if partial:
             return render_template("partials/support_table.html", **context)
         category = args.get("category")
         section = category if category in ("refund", "idea") else args.get("status", "all")
         return render_template(
-            "support.html", section=section, sorts=SORTS, options=support_queue.filter_options(),
-            **context, **_navigation(), **get_common_template_data(),
+            "support.html", section=section, sorts=SORTS,
+            **context, **_navigation(counts), **get_common_template_data(),
         )
+
+    @app.get("/support/filter-options")
+    @login_required
+    def support_filter_options():
+        return jsonify(support_queue.filter_options()), 200, {"Cache-Control": "private, no-store"}
 
     @app.get("/support/problems")
     @login_required
@@ -324,7 +332,8 @@ def register_routes(app, login_required, get_common_template_data, controller, r
                 return redirect(url_for("support_ticket_page", ticket_id=ticket_id, **args))
 
         user_id = ticket["user_id"]
-        history = [t for t in db.get_user_tickets(user_id) if t["ticket_id"] != ticket_id]
+        history_page = max(1, min(1_000_000, request.args.get("history", 1, type=int)))
+        history, history_more = support_queue.history(user_id, ticket_id, history_page)
         messages = _messages(ticket_id)
         extra = {}
         if (ticket.get("category") == "refund" or ticket.get("refund_requested_at")) and refund_context:
@@ -337,6 +346,7 @@ def register_routes(app, login_required, get_common_template_data, controller, r
             can_invite_refund=smart_support.can_invite_refund(ticket),
             activity=support_activity.recent(user_id),
             owner=db.get_user(user_id), history=history, queue_args=args,
+            history_page=history_page, history_more=history_more,
             **extra, **get_common_template_data(),
         )
 

@@ -1,4 +1,4 @@
-<div class="sp-results">Найдено: {{ total }}{% if total_pages > 1 %} · Страница {{ current_page }} из {{ total_pages }}{% endif %}</div>
+<div class="sp-results">Найдено: {{ total }}{% if total %} · Показано {{ (current_page - 1) * per_page + 1 }}–{{ (current_page - 1) * per_page + tickets|length }}{% endif %}</div>
 {% for t in tickets %}
   <a class="sp-ticket" id="ticket-{{ t.ticket_id }}" href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id, **queue_args) }}">
     <div class="sp-line">
@@ -33,13 +33,24 @@
     {% endif %}
   </div>
 {% endfor %}
-{% if total_pages > 1 %}
-  <nav aria-label="Страницы очереди" class="sp-line mt-3">
-    {% if current_page > 1 %}
-      <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', page=current_page-1, **filters) }}">Назад</a>
-    {% endif %}
-    {% if current_page < total_pages %}
-      <a class="btn btn-outline-secondary ms-auto" href="{{ url_for('support_list_page', page=current_page+1, **filters) }}">Вперёд</a>
-    {% endif %}
+{% if total %}
+  <nav aria-label="Страницы очереди" class="sp-pages">
+    <span class="sp-meta">Страница {{ current_page }} из {{ total_pages }}</span>
+    <div class="sp-page-links">
+      {% if current_page > 1 %}
+        <a class="btn btn-outline-secondary" rel="prev" aria-label="Назад" href="{{ url_for('support_list_page', page=current_page-1, **filters) }}">‹</a>
+      {% endif %}
+      {% for number in page_numbers %}
+        {% if not loop.first and number > loop.previtem + 1 %}<span aria-hidden="true">…</span>{% endif %}
+        {% if number == current_page %}
+          <span class="btn btn-primary" aria-current="page">{{ number }}</span>
+        {% else %}
+          <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', page=number, **filters) }}">{{ number }}</a>
+        {% endif %}
+      {% endfor %}
+      {% if current_page < total_pages %}
+        <a class="btn btn-outline-secondary" rel="next" aria-label="Вперёд" href="{{ url_for('support_list_page', page=current_page+1, **filters) }}">›</a>
+      {% endif %}
+    </div>
   </nav>
 {% endif %}

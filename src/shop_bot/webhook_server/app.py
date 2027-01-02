@@ -66,7 +66,7 @@ from shop_bot.data_manager.remnawave_repository import (
     prepare_pending_for_fulfillment,
     get_open_tickets_count, get_ticket, delete_ticket,
     bulk_close_open_tickets, bulk_delete_all_tickets, cleanup_ticket_media_ids,
-    get_closed_tickets_count, get_all_tickets_count, update_host_subscription_url,
+    update_host_subscription_url,
     update_host_url, update_host_name, update_host_ssh_settings,
     get_all_keys, get_keys_for_user, delete_key_by_id, normalize_key_comment, update_key_comment, get_keys_paginated,
     get_balance, adjust_user_balance, get_referrals_for_user,
@@ -940,15 +940,6 @@ def create_webhook_app(bot_controller_instance):
         except Exception:
             admin_ids = set()
         support_settings_ok = all(settings.get(key) for key in required_support_for_start) and bool(admin_ids)
-        try:
-            open_tickets_count = get_open_tickets_count()
-            closed_tickets_count = get_closed_tickets_count()
-            all_tickets_count = get_all_tickets_count()
-        except Exception:
-            open_tickets_count = 0
-            closed_tickets_count = 0
-            all_tickets_count = 0
-        
         return {
             'current_year': datetime.utcnow().year,
             'csrf_token': generate_csrf,
@@ -956,9 +947,7 @@ def create_webhook_app(bot_controller_instance):
             "all_settings_ok": all_settings_ok,
             "support_bot_status": support_bot_status,
             "support_settings_ok": support_settings_ok,
-            "open_tickets_count": open_tickets_count,
-            "closed_tickets_count": closed_tickets_count,
-            "all_tickets_count": all_tickets_count,
+            "get_open_tickets_count": get_open_tickets_count,
             "brand_title": settings.get('panel_brand_title') or 'Xatabchik',
             "panel_login": (settings.get('panel_login') or '').strip(),
             "franchise_enabled": franchise_settings(),
@@ -1076,14 +1065,6 @@ def create_webhook_app(bot_controller_instance):
             admin_ids = set()
         support_settings_ok = all(settings.get(key) for key in required_support_for_start) and bool(admin_ids)
         try:
-            open_tickets_count = get_open_tickets_count()
-            closed_tickets_count = get_closed_tickets_count()
-            all_tickets_count = get_all_tickets_count()
-        except Exception:
-            open_tickets_count = 0
-            closed_tickets_count = 0
-            all_tickets_count = 0
-        try:
             referral_requests_stats = get_referral_withdrawable_stats()
         except Exception:
             referral_requests_stats = {}
@@ -1098,9 +1079,6 @@ def create_webhook_app(bot_controller_instance):
             "all_settings_ok": all_settings_ok,
             "support_bot_status": support_bot_status,
             "support_settings_ok": support_settings_ok,
-            "open_tickets_count": open_tickets_count,
-            "closed_tickets_count": closed_tickets_count,
-            "all_tickets_count": all_tickets_count,
             "brand_title": settings.get('panel_brand_title') or 'Xatabchik',
             "panel_login": (settings.get('panel_login') or '').strip(),
             "franchise_enabled": franchise_settings(),

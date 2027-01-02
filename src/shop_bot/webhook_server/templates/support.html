@@ -76,7 +76,8 @@
             <button class="btn btn-primary" type="submit">Найти</button>
           </div>
           <small class="text-secondary d-block mt-2" id="sp-query-help">Номер тикета, Telegram ID, имя, ID платежа или возврата</small>
-          <details class="settings-block sp-filters" {% if filters.region or filters.operator or filters.program
+          <details class="settings-block sp-filters" data-options="{{ url_for('support_filter_options') }}"
+               {% if filters.region or filters.operator or filters.program
                or filters.category and section != filters.category or filters.status and section != filters.status
                or filters.sort and filters.sort != 'queue' or filters.dir == 'desc' %}open{% endif %}>
             <summary><span><i class="ti ti-adjustments-horizontal me-1"></i> Фильтры и сортировка</span><i class="ti ti-chevron-down"></i></summary>
@@ -84,10 +85,11 @@
               <div class="sp-fields">
                 {{ select('status', 'Статус', {'waiting': 'Ожидают ответа', 'open': 'Открытые', 'closed': 'Закрытые'}) }}
                 {{ select('category', 'Категория', categories) }}
-                {% for key, item in catalogs.items() %}{{ select(key, item[1], options[key]) }}{% endfor %}
+                {% for key, item in catalogs.items() %}{{ select(key, item[1], []) }}{% endfor %}
                 {{ select('sort', 'Сортировка', sorts, 'queue') }}
                 {{ select('dir', 'Направление', {'asc': 'По возрастанию', 'desc': 'По убыванию'}, 'asc') }}
               </div>
+              <small class="sp-meta" role="status"></small>
               <div class="sp-line mt-3">
                 <button type="submit" class="btn btn-primary">Применить</button>
                 <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page') }}">Сбросить всё</a>
@@ -95,9 +97,6 @@
             </div>
           </details>
         </form>
-        <div id="support-tbody" data-fetch-url="{{ url_for('support_table_partial', **queue_args) }}" data-fetch-interval="10000">
-          {% include 'partials/support_table.html' %}
-        </div>
         <details class="settings-block sp-bulk">
           <summary>
             <span><strong>Массовые действия</strong><small>Для всех тикетов, независимо от фильтров и страницы</small></span>
@@ -116,6 +115,10 @@
             </form>
           </div>
         </details>
+        <div id="support-tbody">
+          {% include 'partials/support_table.html' %}
+        </div>
+        <script defer src="{{ url_for('static', filename='js/support-filters.js') }}"></script>
       {% endblock %}
     </div>
   </div>

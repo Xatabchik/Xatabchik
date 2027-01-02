@@ -219,8 +219,8 @@
           <dl>{% for key, item in catalogs.items() %}{{ field(item[1], profile[key]) }}{% endfor %}</dl>
         </details>
       {% endif %}
-      <details class="sp-card" open>
-        <summary>Другие обращения · {{ history|length }}</summary>
+      <details class="sp-card" id="other-tickets" open>
+        <summary>Другие обращения{% if history_page > 1 or history_more %} · стр. {{ history_page }}{% else %} · {{ history|length }}{% endif %}</summary>
         <div class="sp-history">
           {% for t in history %}
             <a href="{{ url_for('support_ticket_page', ticket_id=t.ticket_id, **queue_args) }}">
@@ -230,6 +230,14 @@
           {% else %}
             <span class="text-secondary">Других обращений нет</span>
           {% endfor %}
+        </div>
+        <div class="sp-line">
+          {% if history_page > 1 %}
+            <a href="{{ url_for('support_ticket_page', ticket_id=ticket.ticket_id, history=history_page-1, _anchor='other-tickets', **queue_args) }}">Назад</a>
+          {% endif %}
+          {% if history_more %}
+            <a class="ms-auto" href="{{ url_for('support_ticket_page', ticket_id=ticket.ticket_id, history=history_page+1, _anchor='other-tickets', **queue_args) }}">Вперёд</a>
+          {% endif %}
         </div>
       </details>
     </aside>

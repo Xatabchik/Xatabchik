@@ -1,4 +1,7 @@
 <!DOCTYPE html>
+{% if open_tickets_count is undefined and get_open_tickets_count is defined %}
+  {% set open_tickets_count = get_open_tickets_count() %}
+{% endif %}
 <html lang="ru" data-bs-theme="dark">
 	<head>
 		<meta charset="UTF-8" />
