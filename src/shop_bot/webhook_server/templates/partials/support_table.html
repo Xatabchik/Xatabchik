@@ -45,7 +45,7 @@
         {% if number == current_page %}
           <span class="btn btn-primary" aria-current="page">{{ number }}</span>
         {% else %}
-          <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', page=number, **filters) }}">{{ number }}</a>
+          <a class="btn btn-outline-secondary{% if not loop.first and not loop.last %} sp-neighbour{% endif %}" href="{{ url_for('support_list_page', page=number, **filters) }}">{{ number }}</a>
         {% endif %}
       {% endfor %}
       {% if current_page < total_pages %}

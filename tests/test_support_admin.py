@@ -64,7 +64,7 @@ def test_panel_authentication_and_csrf(client, temp_db):
     token = _csrf(client, card)
     with client.session_transaction() as session:
         session.pop("logged_in")
-    for url in ("/support", "/support/table.partial", card, f"{card}/messages.json", catalog,
+    for url in ("/support", "/support/table.partial", "/support/filter-options", card, f"{card}/messages.json", catalog,
                 "/support/problems", "/support/problems/data"):
         response = client.get(url)
         assert response.status_code == 302 and "/login" in response.location
@@ -176,6 +176,60 @@ def test_queue_preserves_filters_page_and_return_anchor(client, temp_db):
     assert result.location == card
     assert "Ещё заметка" in client.get(card).text
     assert f"#{tid}" in client.get("/support", query_string={"q": f"#{tid}"}).text
+
+
+def test_queue_is_bounded_and_reuses_counts(client, temp_db, monkeypatch):
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("""
+            INSERT INTO support_tickets(user_id, category, region, status)
+            VALUES (?, 'connection', 'Ручной регион', 'closed')
+        """, [(uid,) for uid in range(1000, 1233)])
+    queries = []
+    connect = sqlite3.connect
+
+    def trace(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_trace_callback(lambda sql: queries.append(sql) if "support_tickets" in sql else None)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", trace)
+    for path in ("/support", "/support/table.partial"):
+        queries.clear()
+        result = client.get(path + "?status=closed&page=12&per_page=9999").text
+        assert len(queries) == 2
+        assert "support_messages" not in queries[0] and "LIMIT 10 OFFSET 110" in queries[1]
+        assert result.count('class="sp-ticket"') == 10
+        assert result.index('class="sp-ticket"') < result.index('class="sp-pages"')
+        assert 'aria-current="page">12</span>' in result
+        assert "Страница 12 из 24" in result
+        if path == "/support":
+            assert "Ручной регион" not in result.split('id="support-tbody"')[0]
+            assert result.index("Массовые действия") < result.index('id="support-tbody"')
+        links = re.findall('href="([^"]+)"', result.split('class="sp-pages"')[1].split("</nav>")[0])
+        parsed = [parse_qs(urlsplit(html.unescape(link)).query) for link in links]
+        assert {q["page"][0] for q in parsed} == {"1", "11", "13", "24"}
+        assert all(q["status"] == ["closed"] for q in parsed)
+        queries.clear()
+        last = client.get(path + "?page=99999").text
+        assert len(queries) == 2 and last.count('class="sp-ticket"') == 3
+        assert "Страница 24 из 24" in last and 'rel="next"' not in last
+    queries.clear()
+    assert client.get("/support/filter-options").json["region"] == ["Ручной регион"]
+    assert len(queries) == 1
+
+
+def test_owner_ticket_history_is_paged_separately(client, temp_db):
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.executemany("INSERT INTO support_tickets(user_id,status,subject) VALUES (77,'closed',?)",
+                         [(f"Архив {i}",) for i in range(13)])
+    current = _ticket(temp_db, 77, "connection")
+    path = f"/support/{current}?page=3&status=open"
+    first = client.get(path).text
+    assert first.count("Архив ") == 10 and "Архив 12" in first
+    second_url = html.unescape(re.search('href="([^"]*history=2[^"]*)"', first).group(1))
+    assert parse_qs(urlsplit(second_url).query) == {"history": ["2"], "page": ["3"], "status": ["open"]}
+    second = client.get(second_url).text
+    assert second.count("Архив ") == 3 and "Архив 0" in second and "Архив 12" not in second
 
 
 def test_profile_and_diagnostic_snapshot_are_distinct(client, temp_db):

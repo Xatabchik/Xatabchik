@@ -192,6 +192,31 @@ def test_combined_filters_search_and_stable_sort(temp_db):
         assert [queue.page(args, i, 1)[0][0]["user_id"] for i in range(1, 4)] == expected
 
 
+def test_queue_page_limit_and_indexed_wait_after_reopen(temp_db):
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.executemany("INSERT INTO support_tickets(user_id, payment_snapshot) VALUES (?, 'private')",
+                         [(i,) for i in range(38)])
+        conn.execute("INSERT INTO support_messages(ticket_id,sender,content) VALUES(1,'admin','Ответ')")
+        conn.execute("""INSERT INTO support_messages(ticket_id,sender,content,created_at)
+                        VALUES(1,'user',?,'2025-01-01 00:00:00')""", ("а" * 4000,))
+        conn.execute("UPDATE support_tickets SET status='closed' WHERE ticket_id=1")
+        assert conn.execute("SELECT waiting_since FROM support_tickets WHERE ticket_id=1").fetchone() == (None,)
+        conn.execute("UPDATE support_tickets SET status='open' WHERE ticket_id=1")
+        plan = conn.execute("EXPLAIN QUERY PLAN SELECT q.ticket_id FROM support_tickets q ORDER BY "
+                            + queue._order({}) + " LIMIT 10").fetchall()
+        assert any("idx_support_queue" in row[3] for row in plan)
+        assert not any("TEMP B-TREE" in row[3] for row in plan)
+    temp_db.run_migration()
+    rows, total = queue.page({}, per_page=100000)
+    assert total == 38 and len(rows) == 10
+    assert rows[0]["ticket_id"] == 1 and rows[0]["waiting_since"] == "2025-01-01 00:00:00"
+    assert rows[0]["last_message"] == "а" * 256 and "payment_snapshot" not in rows[0]
+    assert len(database.get_ticket_messages(1)[-1]["content"]) == 4000
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute("DELETE FROM support_messages WHERE ticket_id=1 AND sender='user'")
+    assert queue.ticket(1)["waiting_since"] is None
+
+
 def test_catalog_defaults_and_replay(temp_db):
     from shop_bot.smart_support import options
 

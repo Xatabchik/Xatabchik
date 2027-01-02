@@ -81,6 +81,9 @@
   .sp-page-links { gap: 4px; }
   .sp-page-links .btn { min-width: 32px; padding-inline: 5px; }
 }
+@container settings (max-width: 320px) {
+  .sp-page-links .sp-neighbour { display: none; }
+}
 
 /* Ticket thread and context. */
 .sp-head { margin: 4px 0 18px; justify-content: space-between; }
