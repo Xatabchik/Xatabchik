@@ -8,6 +8,7 @@ from shop_bot.data_manager import database
 
 
 _KINDS = ("region", "operator", "program")
+PAGE_SIZE = 10
 
 
 def _clean(value) -> str:
@@ -28,34 +29,6 @@ def _db(*, write=False):
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
 
-
-# Источник очереди — сама переписка, в том числе до миграции. Время SQLite
-# имеет точность в секунду, поэтому порядок реплик определяет message_id.
-# До первого ответа поддержки ждём с подачи, далее — с первой реплики
-# пользователя после последнего ответа. Заметки и следующие файлы не участвуют.
-_QUEUE = """
-WITH queue AS (
-    SELECT t.*, u.username,
-           CASE
-             WHEN t.status != 'open' THEN NULL
-             WHEN a.message_id IS NULL THEN t.created_at
-             ELSE (
-                SELECT m.created_at
-                FROM support_messages m
-                WHERE m.ticket_id = t.ticket_id AND m.sender = 'user'
-                  AND m.message_id > a.message_id
-                ORDER BY m.message_id LIMIT 1
-             )
-           END AS waiting_since
-    FROM support_tickets t
-    LEFT JOIN users u ON u.telegram_id = t.user_id
-    LEFT JOIN support_messages a ON a.message_id = (
-        SELECT m.message_id FROM support_messages m
-        WHERE m.ticket_id = t.ticket_id AND m.sender = 'admin'
-        ORDER BY m.message_id DESC LIMIT 1
-    )
-)
-"""
 
 # Запрос в существующем обращении может сохранить исходную категорию.
 _REFUND = "(category = 'refund' OR refund_requested_at IS NOT NULL)"
@@ -86,21 +59,40 @@ CASE WHEN {_REFUND} THEN (
 def ticket(ticket_id: int) -> dict | None:
     """В карточке и списке один и тот же таймер ожидания."""
     with _db() as conn:
-        row = conn.execute(_QUEUE + "SELECT * FROM queue WHERE ticket_id = ?", (ticket_id,)).fetchone()
+        row = conn.execute("""
+            SELECT t.*, u.username FROM support_tickets t
+            LEFT JOIN users u ON u.telegram_id = t.user_id WHERE t.ticket_id = ?
+        """, (ticket_id,)).fetchone()
         return dict(row) if row else None
+
+
+def _counts(conn) -> dict:
+    # Отдельные индексные подсчёты в одном запросе. Из закрытого архива
+    # не нужны ни строки тикетов, ни пользователи, ни история переписки.
+    result = dict(conn.execute(f"""
+        SELECT (SELECT count(*) FROM support_tickets) AS "all",
+               (SELECT count(*) FROM support_tickets WHERE status = 'open') AS open,
+               (SELECT count(*) FROM support_tickets WHERE status = 'open' AND waiting_since IS NOT NULL) AS waiting,
+               (SELECT count(*) FROM support_tickets WHERE category = 'idea') AS idea,
+               (SELECT count(*) FROM support_tickets WHERE {_REFUND}) AS refund
+    """).fetchone())
+    result["closed"] = result["all"] - result["open"]
+    return result
 
 
 def counts() -> dict:
     with _db() as conn:
-        return dict(conn.execute(_QUEUE + f"""
-            SELECT count(*) AS "all",
-                   count(*) FILTER (WHERE status = 'open') AS open,
-                   count(*) FILTER (WHERE status = 'closed') AS closed,
-                   count(waiting_since) AS waiting,
-                   count(*) FILTER (WHERE category = 'idea') AS idea,
-                   count(*) FILTER (WHERE {_REFUND}) AS refund
-            FROM queue
-        """).fetchone())
+        return _counts(conn)
+
+
+def history(user_id: int, ticket_id: int, page: int) -> tuple[list[dict], bool]:
+    with _db() as conn:
+        rows = conn.execute("""
+            SELECT ticket_id, category, subject, status, created_at FROM support_tickets
+            WHERE user_id = ? AND ticket_id != ?
+            ORDER BY updated_at DESC, ticket_id DESC LIMIT ? OFFSET ?
+        """, (user_id, ticket_id, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE)).fetchall()
+        return [dict(row) for row in rows[:PAGE_SIZE]], len(rows) > PAGE_SIZE
 
 
 def _where(filters: Mapping) -> tuple[str, list]:
@@ -111,17 +103,19 @@ def _where(filters: Mapping) -> tuple[str, list]:
         clauses.append("status = ?")
         params.append(status)
     elif status == "waiting":
-        clauses.append("waiting_since IS NOT NULL")
+        clauses.append("status = 'open' AND waiting_since IS NOT NULL")
     category = filters.get("category")
     if category == "refund":
         clauses.append(_REFUND)
+    elif category == "legacy":
+        clauses.append("COALESCE(NULLIF(category, ''), 'legacy') = 'legacy'")
     elif category and category != "all":
-        clauses.append("COALESCE(NULLIF(category, ''), 'legacy') = ?")
+        clauses.append("category = ?")
         params.append(category)
     for kind in _KINDS:
         value = _fold(filters.get(kind))
         if value:
-            clauses.append(f"fold({kind}) = ?")
+            clauses.append(f"{kind} IS NOT NULL AND fold({kind}) = ?")
             params.append(value)
 
     q = _fold(filters.get("q"))
@@ -129,12 +123,13 @@ def _where(filters: Mapping) -> tuple[str, list]:
         clauses.append("ticket_id = ?")
         params.append(q[1:].strip())
     elif q.startswith("@") and len(q) > 1:
-        clauses.append("instr(fold(username), ?) > 0")
+        clauses.append("EXISTS (SELECT 1 FROM users WHERE telegram_id = q.user_id AND instr(fold(username), ?) > 0)")
         params.append(q[1:])
     elif q:
         # IN, а не JOIN: несколько возвратов не должны размножить строку.
         clauses.append("""(
-            ticket_id = ? OR user_id = ? OR instr(fold(username), ?) > 0
+            ticket_id = ? OR user_id = ?
+            OR EXISTS (SELECT 1 FROM users WHERE telegram_id = q.user_id AND instr(fold(username), ?) > 0)
             OR instr(fold(payment_id), ?) > 0 OR instr(fold(provider_id), ?) > 0
             OR (ticket_id, user_id) IN (
                 SELECT ticket_id, user_id FROM support_refund_operations
@@ -149,62 +144,92 @@ def _order(filters: Mapping) -> str:
     sort = filters.get("sort")
     direction = "DESC" if filters.get("dir") == "desc" else "ASC"
     if sort in ("region", "operator", "category"):
-        return f"NULLIF(fold({sort}), '') {direction} NULLS LAST, q.ticket_id"
+        return f"NULLIF(fold(q.{sort}), '') {direction} NULLS LAST, q.ticket_id"
     if sort == "updated_at":
-        return f"updated_at {direction}, q.ticket_id"
+        return f"q.updated_at {direction}, q.ticket_id"
     # Направление меняет порядок внутри групп, не перемешивая открытые с
     # закрытыми. При одинаковом времени подачи дописывание не меняет порядок.
     return f"""
-        status != 'open', waiting_since {direction} NULLS LAST,
-        CASE WHEN waiting_since IS NULL THEN updated_at END DESC, q.ticket_id
+        q.status DESC, q.waiting_since IS NULL, q.waiting_since {direction},
+        CASE WHEN q.waiting_since IS NULL THEN q.updated_at END DESC, q.ticket_id
     """
 
 
-def page(filters: Mapping, page: int = 1, per_page: int = 20) -> tuple[list[dict], int]:
-    """Отбор и сортировка по всей базе; в превью только публичные сообщения."""
-    per_page = max(1, int(per_page))
+def _page(conn, filters, page, per_page, *, navigation=None, clamp=False):
+    where, params = _where(filters)
+    section = {k: v for k, v in filters.items() if k not in ("sort", "dir") and v}
+    total = None
+    if navigation:
+        if not section:
+            total = navigation["all"]
+        elif len(section) == 1:
+            if section.get("status") in ("open", "closed", "waiting"):
+                total = navigation[section["status"]]
+            elif section.get("category") in ("idea", "refund"):
+                total = navigation[section["category"]]
+    if total is None:
+        total = conn.execute("SELECT count(*) FROM support_tickets q" + where, params).fetchone()[0]
+    per_page = min(PAGE_SIZE, max(1, int(per_page)))
     offset = (max(1, int(page)) - 1) * per_page
-    with _db() as conn:
-        where, params = _where(filters)
-        total = conn.execute(_QUEUE + "SELECT count(*) FROM queue" + where, params).fetchone()[0]
-        if offset >= total:
+    if offset >= total:
+        if not clamp or not total:
             return [], total
-        order = _order(filters)
-        rows = conn.execute(_QUEUE + f"""
-            , visible AS (
-                SELECT * FROM queue q {where}
-                ORDER BY {order} LIMIT ? OFFSET ?
-            )
-            SELECT q.*, {_REFUND_STATUS} AS refund_status,
-                   (SELECT m.content FROM support_messages m
-                    WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
-                    ORDER BY m.message_id DESC LIMIT 1) AS last_message,
-                   EXISTS (SELECT 1 FROM support_messages m
-                           WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
-                             AND m.media IS NOT NULL AND m.media != '') AS has_media
-            FROM visible q
-            LEFT JOIN support_refund_decisions d ON d.id = (
-                SELECT r.id FROM support_refund_decisions r
-                WHERE {_REFUND} AND r.ticket_id = q.ticket_id
-                ORDER BY r.id DESC LIMIT 1
-            )
-            ORDER BY {order}
-        """, (*params, per_page, offset))
-        return [dict(row) for row in rows], total
+        offset = ((total - 1) // per_page) * per_page
+    # Только идентификаторы до LIMIT: ни снимки платежа, ни текст сообщений
+    # не участвуют в сортировке. Связанные данные — только для этой страницы.
+    order = _order(filters)
+    rows = conn.execute(f"""
+        WITH visible AS (
+            SELECT q.ticket_id FROM support_tickets q {where}
+            ORDER BY {order} LIMIT ? OFFSET ?
+        )
+        SELECT q.ticket_id, q.user_id, q.status, q.category, q.subject, q.updated_at,
+               q.waiting_since, q.region, q.operator, q.refund_requested_at, u.username,
+               {_REFUND_STATUS} AS refund_status,
+               (SELECT substr(m.content, 1, 256) FROM support_messages m
+                WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
+                ORDER BY m.message_id DESC LIMIT 1) AS last_message,
+               EXISTS (SELECT 1 FROM support_messages m
+                       WHERE m.ticket_id = q.ticket_id AND m.sender IN ('user', 'admin')
+                         AND m.media IS NOT NULL AND m.media != '') AS has_media
+        FROM visible v JOIN support_tickets q ON q.ticket_id = v.ticket_id
+        LEFT JOIN users u ON u.telegram_id = q.user_id
+        LEFT JOIN support_refund_decisions d ON d.id = (
+            SELECT r.id FROM support_refund_decisions r
+            WHERE {_REFUND} AND r.ticket_id = q.ticket_id
+            ORDER BY r.id DESC LIMIT 1
+        )
+        ORDER BY {order}
+    """, (*params, per_page, offset))
+    return [dict(row) for row in rows], total
+
+
+def page(filters: Mapping, page: int = 1, per_page: int = PAGE_SIZE) -> tuple[list[dict], int]:
+    with _db() as conn:
+        return _page(conn, filters, page, per_page)
+
+
+def admin_page(filters: Mapping, page: int, *, partial=False):
+    """Счётчики, границы страницы и список из одного снимка БД."""
+    with _db() as conn:
+        navigation = None if partial else _counts(conn)
+        rows, total = _page(conn, filters, page, PAGE_SIZE, navigation=navigation, clamp=True)
+        return rows, total, navigation
 
 
 def filter_options() -> dict:
     """Только снимки из тикетов, включая ручные и уже удалённые из справочников."""
+    query = " UNION ALL ".join(
+        f"SELECT DISTINCT '{kind}', {kind} FROM support_tickets WHERE {kind} IS NOT NULL"
+        for kind in _KINDS
+    )
+    values = {kind: {} for kind in _KINDS}
     with _db() as conn:
-        return {
-            kind: [
-                row[0] for row in conn.execute(f"""
-                    SELECT min({kind}) FROM support_tickets
-                    WHERE fold({kind}) != '' GROUP BY fold({kind}) ORDER BY fold({kind})
-                """)
-            ]
-            for kind in _KINDS
-        }
+        for kind, value in conn.execute(query):
+            key = _fold(value)
+            if key:
+                values[kind][key] = min(value, values[kind].get(key, value))
+    return {kind: [items[key] for key in sorted(items)] for kind, items in values.items()}
 
 
 def profile(user_id: int) -> dict:
