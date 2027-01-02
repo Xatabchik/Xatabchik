@@ -24,12 +24,15 @@ def test_profile_is_private_and_does_not_rewrite_history(temp_db):
     with sqlite3.connect(temp_db.DB_FILE) as conn:
         conn.executemany("INSERT INTO support_catalog(kind,name,enabled) VALUES ('region',?,?)",
                          [("Иркутск", 1), ("Архив", 0)])
+    catalogs = intake.options(UID)["catalogs"]
+    assert "Иркутск" in catalogs["region"] and "Архив" not in catalogs["region"]
     files = {"ping": PNG, "settings": PNG}
     tid = intake.submit(UID, DIAG, files)
     assert intake.options(UID)["profile"]["operator"] == "Мой оператор"
     other = intake.options(102)
     assert not other["profile"]
-    assert other["catalogs"] == {"region": ["Иркутск"], "operator": [], "program": []}
+    assert other["catalogs"] == catalogs
+    assert "Мой оператор" not in other["catalogs"]["operator"]
     assert temp_db.set_ticket_status(tid, "closed")
     intake.submit(UID, dict(DIAG, region="Другой"), files)
     assert temp_db.get_ticket(tid)["region"] == "Иркутск"

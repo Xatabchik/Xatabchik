@@ -31,7 +31,7 @@ from shop_bot.data_manager.remnawave_repository import (
 )
 from shop_bot.support_bot.ticket_media import save_ticket_media
 from . import forum
-from .draft import Draft, FILES
+from .draft import Draft, FIELDS, FILES
 from .draft_media import read_attachment, validate_attachment
 from .draft_view import screen
 from .ticket_view import actions, button, can_request_refund, keyboard, menu, ticket_history, ticket_list
@@ -345,6 +345,10 @@ def get_support_router() -> Router:
                 draft.use_file(draft.step, media=_media, caption=(message.caption or "").strip())
             elif draft.step == "custom":
                 draft.set_field(draft.history[-1][0], text)
+            elif draft.step in FIELDS:
+                if not text or len(text) > 100 or text.startswith("/"):
+                    raise ValueError("Выберите вариант или напишите часть названия до 100 символов.")
+                draft.search, draft.offset = " ".join(text.split()), 0
             elif draft.step in ("idea", "review"):
                 if not text or len(text) > 3500 or text.startswith("/"):
                     raise ValueError("Пришлите непустое текстовое сообщение до 3500 символов.")

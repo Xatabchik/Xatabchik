@@ -22,6 +22,7 @@ class Draft:
     payments_only: bool = False
     step: str = "category"
     offset: int = 0
+    search: str = ""
     data: dict = field(default_factory=dict)
     payment: dict = field(default_factory=dict)
     key_label: str = ""
@@ -56,6 +57,7 @@ class Draft:
         return token
 
     def go(self, step):
+        self.search = ""
         # Повторные правки профиля не раздувают историю переходов.
         if step == "profile":
             for i, (name, _) in enumerate(self.history):
@@ -67,6 +69,7 @@ class Draft:
         self.step, self.offset = step, 0
 
     def back(self):
+        self.search = ""
         self.step, self.offset = self.history.pop()
 
     def choose_category(self, category):
@@ -137,6 +140,8 @@ class Draft:
             self.back()
         elif action == "page":
             self.offset = value
+        elif action == "reset_search":
+            self.search, self.offset = "", 0
         elif action == "category":
             self.choose_category(value)
         elif action == "go":

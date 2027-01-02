@@ -186,9 +186,37 @@ def test_admin_callbacks_require_matching_forum_topic_and_role(bot, temp_db):
     assert bot.method("pinChatMessage")
 
 
+def test_connection_catalog_paging(bot):
+    bot.send(callback="support_new_ticket")
+    bot.click("Проблема с подключением")
+    assert "Алтайский край" in bot.buttons
+    for _ in range(11):
+        bot.click("Далее →")
+    assert "Далее →" not in bot.buttons
+    bot.click("Ярославская область")
+    bot.click("Ростелеком")
+    assert bot.draft()["data"]["region"] == "Ярославская область"
+    assert bot.draft()["data"]["operator"] == "Ростелеком"
+
+
+def test_connection_search_requires_explicit_choice(bot):
+    bot.send(callback="support_new_ticket")
+    bot.click("Проблема с подключением")
+    bot.send("татар")
+    assert "Республика Татарстан" in bot.buttons and "Москва" not in bot.buttons
+    assert "region" not in bot.draft()["data"]
+    bot.click("Сбросить поиск")
+    assert "Алтайский край" in bot.buttons
+    bot.send("мОск")
+    bot.click("Московская область")
+    assert "МТС" in bot.buttons
+    bot.send("tele2")
+    bot.click("T2 (Tele2)")
+    assert bot.draft()["data"]["region"] == "Московская область"
+    assert bot.draft()["data"]["operator"] == "T2 (Tele2)"
+
+
 def test_connection_attachments_retry_replace_and_profile(bot, temp_db):
-    with sqlite3.connect(temp_db.DB_FILE) as db:
-        db.execute("INSERT INTO support_catalog(kind,name) VALUES ('operator','МТС')")
     bot.send(callback="support_new_ticket")
     bot.click("Проблема с подключением")
     bot.click("Свой вариант")

@@ -1087,6 +1087,8 @@ def _ensure_support_tickets_columns(cursor: sqlite3.Cursor) -> None:
             UNIQUE(kind,name)
         )
     """)
+    from shop_bot.data_manager.db.support_catalog import seed_catalog
+    seed_catalog(cursor)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_user_status ON support_tickets(user_id,status)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id,message_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_support_category ON support_tickets(category,status)")

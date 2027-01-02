@@ -211,6 +211,10 @@ def test_catalog_search_order_state_and_validation(client, temp_db):
     from shop_bot import support_queue
 
     path = "/support/catalog/region"
+    assert "Москва" in client.get(path).text
+    assert "МегаФон" in client.get("/support/catalog/operator").text
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("DELETE FROM support_catalog WHERE kind = 'region'")
     token = _csrf(client, path)
 
     def edit(action, **params):
@@ -223,7 +227,7 @@ def test_catalog_search_order_state_and_validation(client, temp_db):
         assert edit("add", name=name).status_code == 302
     entries = support_queue.catalog("region")
     assert [entry["name"] for entry in entries] == ["Север", "Юг"]
-    assert not support_queue.catalog("operator")
+    assert all(entry["name"] != "Север" for entry in support_queue.catalog("operator"))
     key = entries[0]["id"]
     edit("down", entry_id=key)
     assert support_queue.catalog("region")[1]["id"] == key

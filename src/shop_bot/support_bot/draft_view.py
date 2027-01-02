@@ -131,9 +131,21 @@ def screen(draft: Draft) -> tuple[str, types.InlineKeyboardMarkup]:
     elif step in FIELDS:
         values = smart_support.options(draft.user_id)["catalogs"][step]
         lines.append(f"{FIELDS[step]}: выберите из списка или укажите свой вариант.")
+        if draft.search:
+            query = draft.search.casefold()
+            values = [item for item in values if query in item.casefold()]
+            lines.append(f"Поиск: {escape(draft.search)}" if values else "Ничего не найдено. Попробуйте другое название.")
+        elif len(values) > PAGE:
+            lines.append("Для поиска напишите часть названия.")
+        if draft.offset >= len(values):
+            draft.offset = 0
+        if len(values) > PAGE:
+            lines.append(f"Страница {draft.offset // PAGE + 1} из {(len(values) + PAGE - 1) // PAGE}")
         for item in values[draft.offset:draft.offset + PAGE]:
             add(item, "field", item)
         pages(values)
+        if draft.search:
+            add("Сбросить поиск", "reset_search")
         add("Свой вариант", "go", "custom")
     elif step == "custom":
         lines.append(f"{FIELDS[draft.history[-1][0]]}: напишите свой вариант одним сообщением.")

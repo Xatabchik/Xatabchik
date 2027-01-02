@@ -192,8 +192,48 @@ def test_combined_filters_search_and_stable_sort(temp_db):
         assert [queue.page(args, i, 1)[0][0]["user_id"] for i in range(1, 4)] == expected
 
 
+def test_catalog_defaults_and_replay(temp_db):
+    from shop_bot.smart_support import options
+
+    catalogs = options(100)["catalogs"]
+    regions = catalogs["region"]
+    assert len(regions) == len(set(regions)) == 89
+    assert regions == sorted(regions, key=str.casefold)
+    assert {"Москва", "Московская область", "Санкт-Петербург", "Чеченская Республика",
+            "Республика Дагестан", "Республика Саха (Якутия)", "Ямало-Ненецкий автономный округ"} <= set(regions)
+    assert {"МТС", "МегаФон", "Билайн", "T2 (Tele2)", "Yota", "Ростелеком", "Дом.ру"} <= set(catalogs["operator"])
+    assert not catalogs["program"]
+
+    first, second, third = queue.catalog("region")[:3]
+    queue.edit_catalog("region", "delete", first["id"])
+    queue.edit_catalog("region", "toggle", second["id"])
+    queue.edit_catalog("region", "rename", third["id"], "Свой регион")
+    before = queue.catalog("region")
+    temp_db.run_migration()
+    assert queue.catalog("region") == before
+    assert options(100)["catalogs"]["region"] == ["Свой регион", *regions[3:]]
+
+
+def test_catalog_upgrade_preserves_custom_order_and_disabled_names(temp_db):
+    with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute("DROP TABLE support_catalog_migrations")
+        conn.execute("DELETE FROM support_catalog")
+        conn.executemany("INSERT INTO support_catalog(kind,name,position,enabled) VALUES(?,?,?,?)", [
+            ("operator", "мтс", 7, 0), ("operator", "Своя сеть", 2, 1),
+            ("region", "Московская   область", 5, 1), ("program", "Клиент", 1, 1),
+        ])
+    temp_db.run_migration()
+    temp_db.run_migration()
+    operators = queue.catalog("operator")
+    assert [(row["name"], row["enabled"]) for row in operators[:2]] == [("Своя сеть", 1), ("мтс", 0)]
+    assert not any(row["name"] == "МТС" for row in operators)
+    assert len(queue.catalog("region")) == 89
+    assert [r["name"] for r in queue.catalog("program")] == ["Клиент"]
+
+
 def test_catalog_order_normalization_and_history(temp_db):
     with sqlite3.connect(database.DB_FILE) as conn:
+        conn.execute("DELETE FROM support_catalog")
         conn.execute("""INSERT INTO support_tickets(user_id,region,operator,program)
                         VALUES (100,'Новый город','Ручной ввод','Клиент')""")
         conn.execute("""INSERT INTO support_profiles(user_id,region,operator,program)
@@ -290,6 +330,8 @@ def test_refund_status_for_current_page_in_one_query(temp_db, monkeypatch):
 
 
 def test_catalog_parallel_add(temp_db):
+    initial = len(queue.catalog("operator"))
+
     def add(name):
         def submit():
             try:
@@ -300,4 +342,4 @@ def test_catalog_parallel_add(temp_db):
         return submit
 
     assert sum(_concurrent(add("Моя  сеть"), add("моя СЕТЬ"), add("Моя\tсеть"))) == 1
-    assert len(queue.catalog("operator")) == 1
+    assert len(queue.catalog("operator")) == initial + 1
