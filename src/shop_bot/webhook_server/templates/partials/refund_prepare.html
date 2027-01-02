@@ -35,6 +35,10 @@
         <div class="sp-meta">{{ r.method }} · пользователь {{ r.user_id }} · оплачено {{ r.total|refund_money(r.currency) }}
           {% if r.returned %} · возвращено {{ r.returned|refund_money(r.currency) }}{% endif %}
         </div>
+        {% if r.ticket_id %}
+          <div class="sp-meta">Платёж: {{ r.provider_id or r.payment_id }}</div>
+          {% if r.reason %}<div>Причина: {{ reasons.get(r.reason, r.reason) }}</div>{% endif %}
+        {% endif %}
         {% if r.attachments %}
           {% for id in r.attachments %}
             <a href="{{ url_for('support_ticket_file', message_id=id) }}" target="_blank" rel="noopener">Открыть чек{% if r.attachments|length > 1 %} №{{ loop.index }}{% endif %}</a>
@@ -50,14 +54,14 @@
       <div class="sp-reasons">
         {% if r.subscription and not r.automatic and not r.disputed and not r.awaiting_delivery and r.window.eligible %}
           <label><input type="radio" name="ground" value="4.3" required>
-            <span>Доступ предоставлен, одобряю исключение в пределах 24 часов (§ 4.3)</span>
+            <span>Доступ был. Одобряю исключение в первые 24 часа (§ 4.3)</span>
           </label>
         {% elif r.subscription %}
           <div class="sp-meta">Исключение за первые 24 часа недоступно: {{ 'нужна проверка доступа' if r.disputed or r.awaiting_delivery else r.window.label }}.</div>
         {% endif %}
         {% if r.subscription %}
           <label><input type="radio" name="ground" value="4.2" required>
-            <span>Доступ не предоставлен по нашей вине и не может быть предоставлен в разумный срок. Вернуть весь остаток (§ 4.2)</span>
+            <span>По нашей вине доступа нет и дать его в разумный срок нельзя. Полный возврат (§ 4.2)</span>
           </label>
         {% endif %}
         <label><input type="radio" name="ground" value="law" required><span>Возврат по закону</span></label>
@@ -75,5 +79,18 @@
       </label>
       <button type="submit" class="btn btn-primary">{{ 'Перейти к записи возврата' if r.mode == 'manual' else 'Одобрить и проверить у провайдера' }}</button>
     </form>
+    <script>
+      (() => {
+        const form = document.querySelector('.sp-prepare');
+        const {ground, amount, reason} = form.elements;
+        const update = () => {
+          amount.readOnly = ground.value === '4.2';
+          if (amount.readOnly) amount.value = amount.defaultValue;
+          reason.required = ground.value === 'law';
+        };
+        form.addEventListener('change', update);
+        update();
+      })();
+    </script>
   {% endif %}
 {% endif %}

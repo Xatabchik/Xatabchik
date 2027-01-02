@@ -1067,6 +1067,7 @@ def _ensure_support_tickets_columns(cursor: sqlite3.Cursor) -> None:
         "key_id": "INTEGER",
         "refund_reason": "TEXT",
         "refund_requested_at": "TIMESTAMP",
+        "created_by_admin": "INTEGER NOT NULL DEFAULT 0",
     }
     for column, definition in extras.items():
         _ensure_table_column(cursor, "support_tickets", column, definition)

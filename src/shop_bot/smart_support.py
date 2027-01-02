@@ -225,7 +225,7 @@ def _save_ticket(conn, params, existing):
     counts = conn.execute("""
         SELECT count(*) FILTER (WHERE created_at>=date('now')) AS today,
                count(*) FILTER (WHERE created_at>=datetime('now','-1 hour')) AS recent
-        FROM support_tickets WHERE user_id=? AND created_at>=datetime('now','-1 day')
+        FROM support_tickets WHERE user_id=? AND created_by_admin=0 AND created_at>=datetime('now','-1 day')
     """, (uid,)).fetchone()
     if counts["today"] >= 8:
         raise ValueError("Слишком много обращений за сегодня. Попробуйте завтра.")

@@ -14,7 +14,7 @@ def can_refund(tx):
         and isinstance(tx.get("amount_rub"), (int, float)) and tx["amount_rub"] > 0
         and str(tx.get("status")).strip().lower() in database._PAID_TX_STATUSES
         and _method(tx.get("payment_method")) in (PROVIDERS.keys() | INTERNAL)
-        and tx.get("action") not in ("referral_transfer", "referral_payout", "transfer", "payout")
+        and str(tx.get("action")).strip().lower() not in ("referral_transfer", "referral_payout", "transfer", "payout")
     )
 
 
@@ -51,9 +51,23 @@ def fingerprint(case):
     return hashlib.sha256(refunds._json(facts).encode()).hexdigest()
 
 
+def _eligible_row(row):
+    return row and can_refund({**row, "action": database._tx_meta_dict(row["metadata"]).get("action")})
+
+
+def linked_transaction(ticket):
+    """В тикете без запроса возврата показываем действие только для точной привязки."""
+    with refunds._db() as db:
+        row = db.execute(
+            "SELECT * FROM transactions WHERE payment_id=? AND user_id=?",
+            (ticket["payment_id"], ticket["user_id"]),
+        ).fetchone()
+        return row["transaction_id"] if _eligible_row(row) else None
+
+
 def _transaction(db, transaction_id):
     row = db.execute("SELECT * FROM transactions WHERE transaction_id=?", (transaction_id,)).fetchone()
-    if not row or not can_refund({**row, "action": database._tx_meta_dict(row["metadata"]).get("action")}):
+    if not _eligible_row(row):
         raise RefundError("Операция не найдена или не является оплаченной покупкой.")
     uid, pid = row["user_id"], row["payment_id"]
     ticket = db.execute(
@@ -96,8 +110,8 @@ def _register(db, case):
     item = case["payment"]
     return db.execute(
         """INSERT INTO support_tickets(user_id,category,status,subject,payment_id,provider_id,
-            payment_snapshot,key_id,refund_reason,refund_requested_at)
-           VALUES(?,'refund','closed','Возврат по оплате',?,?,?,?,'По инициативе администратора',CURRENT_TIMESTAMP)""",
+            payment_snapshot,key_id,refund_reason,refund_requested_at,created_by_admin)
+           VALUES(?,'refund','closed','Возврат по оплате',?,?,?,?,'По инициативе администратора',CURRENT_TIMESTAMP,1)""",
         (case["user_id"], case["payment_id"], case["provider_id"], refunds._json(item), item["key_id"]),
     ).lastrowid
 

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 
-from shop_bot import support_queue
+from shop_bot import support_queue, support_refund_intake
 from shop_bot.data_manager import database as db
 from shop_bot.smart_support import CATEGORIES, REASONS
 from shop_bot.support_bot.ticket_media import public_support_message
@@ -295,6 +295,8 @@ def register_routes(app, login_required, get_common_template_data, controller, r
         extra = {}
         if (ticket.get("category") == "refund" or ticket.get("refund_requested_at")) and refund_context:
             extra = refund_context(ticket)
+        elif ticket.get("payment_id") and ticket.get("category") != "idea":
+            extra["refund_transaction"] = support_refund_intake.linked_transaction(ticket)
         return render_template(
             "ticket.html", ticket=ticket, messages=messages, categories=CATEGORIES, reasons=REASONS,
             ticket_payment=_payment(ticket), catalogs=CATALOGS, profile=user_profile(user_id),

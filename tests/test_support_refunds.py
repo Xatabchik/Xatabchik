@@ -196,8 +196,8 @@ def test_transaction_buttons_and_direct_refund_without_opening_another_ticket(sh
     refund_providers.preview.assert_called_once()
     refund_providers.issue.assert_not_called()
     with sqlite3.connect(shop.DB_FILE) as db:
-        assert db.execute("SELECT payment_id,status FROM support_tickets ORDER BY ticket_id").fetchall() == [
-            ("other", "open"), ("p1", "closed")]
+        assert db.execute("SELECT payment_id,status,created_by_admin FROM support_tickets ORDER BY ticket_id").fetchall() == [
+            ("other", "open", 0), ("p1", "closed", 1)]
         assert db.execute("SELECT payment_id,actor,reference FROM support_refund_proofs").fetchall() == [
             ("p1", LOGIN, "Выписка №123")]
     with finance.session_transaction() as session:
@@ -237,6 +237,7 @@ def test_refund_from_related_open_ticket_uses_debit_and_rechecks_changes(shop, f
     with sqlite3.connect(shop.DB_FILE) as db:
         db.execute("UPDATE support_tickets SET category='renewal', refund_requested_at=NULL")
     url = "/support/transactions/1/refund"
+    assert url in finance.get(f"/support/{tid}").text
     page = finance.get(url).text
     assert 'name="receipt_reference"' not in page
     form = _quick(page)
