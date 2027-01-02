@@ -291,7 +291,7 @@ curl -sSL https://raw.githubusercontent.com/Xatabchik/Xatabchik/main/install.sh 
 
 ## 🆘 Настройки поддержки (Support)
 
-Подробности тикетов, вложений и автозакрытия: [SUPPORT_BOT_DOCUMENTATION.md](SUPPORT_BOT_DOCUMENTATION.md).
+В панели `/support` — очередь по времени ожидания ответа, справочники подключения, идеи и запросы возврата. Подробности настройки, правил и защиты финансовых действий: [SUPPORT_BOT_DOCUMENTATION.md](SUPPORT_BOT_DOCUMENTATION.md). Отправка возвратов выключена по умолчанию.
 
 Доступны режимы:
 
@@ -300,8 +300,8 @@ curl -sSL https://raw.githubusercontent.com/Xatabchik/Xatabchik/main/install.sh 
    - Пользователь пишет боту; админы отвечают в форум-топике. Те же тикеты видны в панели (`/support`) и Mini App.
    - Автозапуск: `auto_start_support_bot`.
 
-2) Тикеты в основном боте
-   - Раздел «Помощь» создаёт записи в тех же таблицах `support_tickets` / `support_messages`.
+2) Встроенная поддержка кабинета и Mini App
+   - Все шесть сценариев и переписка доступны без перехода в Telegram. В основном боте «Помощь» и `/paysupport` открывают настроенный контакт поддержки.
 
 3) Внешний контакт
    - Поле: `support_user` (например, `@username`).
