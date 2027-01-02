@@ -422,7 +422,7 @@ function showSupportChat(data) {
     document.getElementById('support-chat-view').classList.remove('hidden');
     document.getElementById('support-header-title').textContent = `#${data.ticket_id} · ${data.subject || 'Обращение'}`;
     document.getElementById('support-refund').classList.toggle('hidden',
-        data.status !== 'open' || ['refund', 'idea'].includes(data.category));
+        data.status !== 'open' || data.can_request_refund !== true);
     const badge = document.getElementById('support-status-badge');
     const closeBtn = document.getElementById('support-close-btn');
     badge.classList.remove('hidden');
@@ -463,6 +463,7 @@ async function fetchSupportStatus() {
 
 async function openSupportTicket(ticketId) {
     lastMessageCount = 0;
+    document.getElementById('support-refund').classList.add('hidden');
     currentTicketId = ticketId;
     viewingTicket = true;
     document.getElementById('support-page').scrollTop = 0;
@@ -479,7 +480,7 @@ function discardSupportDraft() {
 }
 
 function beginSupportDraft(category, existing = null) {
-    if (supportDraft) return;
+    if (supportDraft || (category === 'refund' && !existing)) return;
     supportVersion++;
     document.getElementById('support-create-view').classList.add('hidden');
     document.getElementById('support-chat-view').classList.add('hidden');

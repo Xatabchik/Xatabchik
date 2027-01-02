@@ -84,7 +84,7 @@ def _transaction(db, transaction_id):
     except ValueError:
         raise RefundError("Не удалось сопоставить операцию с оплатой пользователя.") from None
     draft = dict(ticket) if ticket else dict(user_id=uid, payment_id=pid, provider_id=item["provider_id"])
-    draft["refund_requested_at"] = db.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+    draft["refund_requested_at"] = draft.get("refund_invited_at") or db.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
     case = refunds._case(db, None, draft=draft)
     case.update(transaction_id=transaction_id, payment=item, source_ticket=draft.get("ticket_id"))
     return case
@@ -100,7 +100,7 @@ def _register(db, case):
         raise RefundError(case["blocked"])
     if case["source_ticket"]:
         db.execute(
-            """UPDATE support_tickets SET refund_requested_at=CURRENT_TIMESTAMP,
+            """UPDATE support_tickets SET refund_requested_at=coalesce(refund_invited_at,CURRENT_TIMESTAMP),
                refund_reason='По инициативе администратора', category='refund', updated_at=CURRENT_TIMESTAMP
                WHERE ticket_id=? AND refund_requested_at IS NULL""",
             (case["source_ticket"],),

@@ -114,17 +114,40 @@ def test_refund_conversion_cannot_change_owner_payment_or_reset_clock(temp_db):
     files = {"receipt": PDF}
     tid = intake.submit(UID, dict(category="renewal", payment_id="one", acknowledge_recent=True), files)
     req = dict(category="refund", payment_id="one", reason="mistake")
+    with pytest.raises(ValueError):
+        intake.submit(UID, req, {}, existing_ticket_id=tid)
+    assert intake.invite_refund(temp_db.get_ticket(tid), "panel:test")
+    with sqlite3.connect(temp_db.DB_FILE) as conn:
+        conn.execute("UPDATE support_tickets SET refund_invited_at='2026-01-01 12:00:00' WHERE ticket_id=?", (tid,))
     for user, pid in [(UID, "two"), (UID, ""), (UID+1, "")]:
         with pytest.raises(ValueError):
             intake.submit(user, dict(req, payment_id=pid), files, existing_ticket_id=tid)
     assert intake.reusable_receipt(UID, tid)
     assert not intake.reusable_receipt(UID+1, tid)
     assert intake.submit(UID, req, {}, existing_ticket_id=tid) == tid
-    assert temp_db.get_ticket(tid)["refund_requested_at"]
+    assert temp_db.get_ticket(tid)["refund_requested_at"] == "2026-01-01 12:00:00"
     with pytest.raises(ValueError):
         intake.submit(UID, req, files, existing_ticket_id=tid)
     assert len(temp_db.get_user_tickets(UID)) == 1
-    assert len(temp_db.get_ticket_messages(tid)) == 3
+    assert len(temp_db.get_ticket_messages(tid)) == 4
+
+
+def test_refund_needs_an_invitation_even_if_client_supplies_a_flag(temp_db):
+    req = dict(category="refund", reason="other", refund_invited_at="now", can_request_refund=True)
+    with pytest.raises(ValueError):
+        intake.submit(UID, req, {"receipt": PDF})
+    assert not temp_db.get_user_tickets(UID)
+    tid = temp_db.create_support_ticket(UID, "Вопрос")
+    old = temp_db.get_ticket(tid)
+    assert intake.invite_refund(old, "panel:test")
+    assert not intake.invite_refund(old, "telegram:1")
+    assert not temp_db.get_ticket(tid)["refund_requested_at"]
+    assert temp_db.set_ticket_status(tid, "closed")
+    assert not intake.invite_refund(old, "panel:test")
+    assert temp_db.set_ticket_status(tid, "open")
+    assert not intake.can_request_refund(temp_db.get_ticket(tid))
+    with pytest.raises(ValueError):
+        intake.submit(UID, req, {"receipt": PDF}, existing_ticket_id=tid)
 
 
 def test_ownership_ban_and_internal_proof_are_server_side(temp_db):

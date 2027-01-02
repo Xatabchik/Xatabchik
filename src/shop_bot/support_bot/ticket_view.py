@@ -4,6 +4,7 @@ from html import escape
 
 from aiogram import types
 
+from shop_bot.smart_support import can_request_refund
 from .draft import FILES
 
 
@@ -24,9 +25,14 @@ def menu():
     )
 
 
-def can_request_refund(ticket):
-    return (ticket.get("status") == "open" and ticket.get("category") not in ("idea", "refund")
-            and not ticket.get("refund_requested_at"))
+def refund_button(ticket_id):
+    return button("Оформить возврат", f"support_refund_{ticket_id}")
+
+
+def refund_invitation(ticket_id):
+    from shop_bot.smart_support import REFUND_INVITATION
+
+    return dict(text=f"Тикет #{ticket_id}\n{REFUND_INVITATION}", reply_markup=keyboard(refund_button(ticket_id)))
 
 
 def actions(ticket):
@@ -35,7 +41,7 @@ def actions(ticket):
     if ticket["status"] == "open":
         buttons.append(button("💬 Ответить", f"support_reply_{tid}"))
         if can_request_refund(ticket):
-            buttons.append(button("Запросить возврат по этому обращению", f"support_refund_{tid}"))
+            buttons.append(refund_button(tid))
         buttons.append(button("✅ Закрыть", f"support_close_{tid}"))
     buttons.append(button("⬅️ К списку", "support_my_tickets"))
     return buttons

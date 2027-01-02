@@ -14,6 +14,7 @@ from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramBadRequest
 
 from shop_bot import smart_support
+from shop_bot.data_manager import database
 from shop_bot.data_manager.remnawave_repository import (
     get_setting,
     add_support_message,
@@ -34,7 +35,7 @@ from . import forum
 from .draft import Draft, FIELDS, FILES
 from .draft_media import read_attachment, validate_attachment
 from .draft_view import screen
-from .ticket_view import actions, button, can_request_refund, keyboard, menu, ticket_history, ticket_list
+from .ticket_view import actions, button, can_request_refund, keyboard, menu, refund_invitation, ticket_history, ticket_list
 
 logger = logging.getLogger(__name__)
 
@@ -95,49 +96,6 @@ def get_support_router() -> Router:
         except Exception:
             return None
 
-    def _admin_actions_kb(ticket_id: int) -> types.InlineKeyboardMarkup:
-        try:
-            t = get_ticket(ticket_id)
-            status = (t and t.get('status')) or 'open'
-        except Exception:
-            status = 'open'
-        try:
-            user_id = int((t or {}).get('user_id')) if t else None
-        except Exception:
-            user_id = None
-        is_banned = None
-        if user_id:
-            try:
-                user_info = get_user(user_id) or {}
-                is_banned = bool(user_info.get('is_banned'))
-            except Exception:
-                is_banned = None
-        first_row: list[types.InlineKeyboardButton] = []
-        if status == 'open':
-            first_row.append(types.InlineKeyboardButton(text="✅ Закрыть", callback_data=f"admin_close_{ticket_id}"))
-        else:
-            first_row.append(types.InlineKeyboardButton(text="🔓 Переоткрыть", callback_data=f"admin_reopen_{ticket_id}"))
-        inline_kb = [
-            first_row,
-            [types.InlineKeyboardButton(text="🗑 Удалить", callback_data=f"admin_delete_{ticket_id}")],
-            [
-                types.InlineKeyboardButton(text="⭐ Важно", callback_data=f"admin_star_{ticket_id}"),
-                types.InlineKeyboardButton(text="👤 Пользователь", callback_data=f"admin_user_{ticket_id}"),
-                types.InlineKeyboardButton(text="📝 Заметка", callback_data=f"admin_note_{ticket_id}"),
-            ],
-            [types.InlineKeyboardButton(text="🗒 Заметки", callback_data=f"admin_notes_{ticket_id}")],
-        ]
-        if user_id:
-            if is_banned:
-                inline_kb.append([
-                    types.InlineKeyboardButton(text="✅ Разбанить", callback_data=f"admin_unban_user_{ticket_id}")
-                ])
-            else:
-                inline_kb.append([
-                    types.InlineKeyboardButton(text="🚫 Забанить", callback_data=f"admin_ban_user_{ticket_id}")
-                ])
-        return types.InlineKeyboardMarkup(inline_keyboard=inline_kb)
-
     async def _is_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
         if is_admin(user_id):
             return True
@@ -196,7 +154,11 @@ def get_support_router() -> Router:
         if raw["expires"] <= time():
             await state.clear()
             return None
-        return Draft(**raw)
+        draft = Draft(**raw)
+        if draft.category == "refund" and not can_request_refund(_owned(uid, draft.existing_ticket_id)):
+            await state.clear()
+            return None
+        return draft
 
     @router.message(CommandStart(), F.chat.type == "private")
     async def start_handler(message: types.Message, state: FSMContext):
@@ -305,7 +267,7 @@ def get_support_router() -> Router:
             text, markup = ticket_history(ticket, get_ticket_messages(tid))
             await message.answer(text, reply_markup=markup)
         finally:
-            await forum.notify(bot, ticket, user, _admin_actions_kb, draft=draft, files=files)
+            await forum.notify(bot, ticket, user, draft=draft, files=files)
 
     @router.callback_query(F.data.startswith("draft:"), F.message.chat.type == "private")
     async def draft_button(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
@@ -426,7 +388,7 @@ def get_support_router() -> Router:
         try:
             await message.answer(text, reply_markup=keyboard(*actions(ticket)))
         finally:
-            await forum.notify(bot, ticket, message.from_user, _admin_actions_kb, message=message, media=media)
+            await forum.notify(bot, ticket, message.from_user, message=message, media=media)
 
     @router.message(F.is_topic_message == True)
     async def forum_thread_message_handler(message: types.Message, bot: Bot, state: FSMContext):
@@ -532,7 +494,7 @@ def get_support_router() -> Router:
                             chat_id=int(forum_chat_id),
                             text="Панель управления тикетом:",
                             message_thread_id=int(thread_id),
-                            reply_markup=_admin_actions_kb(ticket_id)
+                            reply_markup=forum.admin_actions(ticket_id)
                         )
                     except Exception:
                         pass
@@ -549,6 +511,26 @@ def get_support_router() -> Router:
                 pass
         else:
             await callback.message.edit_text("❌ Не удалось закрыть тикет.")
+
+    @router.callback_query(F.data.regexp(r"^admin_refund_\d{1,19}$"))
+    async def admin_invite_refund(callback: types.CallbackQuery, bot: Bot):
+        ticket = await _admin_ticket(callback, bot)
+        if not smart_support.can_invite_refund(ticket):
+            await callback.answer("Действие недоступно.", show_alert=True)
+            return
+        tid = ticket["ticket_id"]
+        changed = await asyncio.to_thread(smart_support.invite_refund, ticket, f"telegram:{callback.from_user.id}")
+        await callback.answer("Форма возврата открыта." if changed else "Уже отмечено или тикет изменился.")
+        try:
+            await callback.message.edit_reply_markup(reply_markup=forum.admin_actions(tid))
+        except Exception:
+            logger.debug("Не удалось обновить карточку тикета #%s", tid, exc_info=True)
+        if changed and not database.is_email_only_user(ticket["user_id"]):
+            try:
+                await bot.send_message(chat_id=ticket["user_id"], **refund_invitation(tid))
+            except Exception:
+                logger.warning("Не удалось отправить приглашение по тикету #%s", tid)
+                await callback.message.answer("Форма открыта в обращении. Личное сообщение не доставлено.")
 
     @router.callback_query(F.data.startswith("admin_close_"))
     async def admin_close_ticket(callback: types.CallbackQuery, bot: Bot):
@@ -567,7 +549,7 @@ def get_support_router() -> Router:
             try:
                 await callback.message.edit_text(
                     f"✅ Тикет #{ticket_id} закрыт.",
-                    reply_markup=_admin_actions_kb(ticket_id)
+                    reply_markup=forum.admin_actions(ticket_id)
                 )
             except TelegramBadRequest as e:
                 if "message is not modified" in str(e):
@@ -602,7 +584,7 @@ def get_support_router() -> Router:
             try:
                 await callback.message.edit_text(
                     f"🔓 Тикет #{ticket_id} переоткрыт.",
-                    reply_markup=_admin_actions_kb(ticket_id)
+                    reply_markup=forum.admin_actions(ticket_id)
                 )
             except TelegramBadRequest as e:
                 if "message is not modified" in str(e):
@@ -801,7 +783,7 @@ def get_support_router() -> Router:
 
         await _notify_user_about_ban(bot, user_id, "🚫 Ваш аккаунт был заблокирован администратором. Если это ошибка — свяжитесь с поддержкой.")
         try:
-            await callback.message.edit_reply_markup(reply_markup=_admin_actions_kb(ticket_id))
+            await callback.message.edit_reply_markup(reply_markup=forum.admin_actions(ticket_id))
         except TelegramBadRequest:
             pass
 
@@ -829,7 +811,7 @@ def get_support_router() -> Router:
         except Exception:
             pass
         try:
-            await callback.message.edit_reply_markup(reply_markup=_admin_actions_kb(ticket_id))
+            await callback.message.edit_reply_markup(reply_markup=forum.admin_actions(ticket_id))
         except TelegramBadRequest:
             pass
 

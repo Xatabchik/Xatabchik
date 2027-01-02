@@ -1067,11 +1067,24 @@ def _ensure_support_tickets_columns(cursor: sqlite3.Cursor) -> None:
         "key_id": "INTEGER",
         "refund_reason": "TEXT",
         "refund_requested_at": "TIMESTAMP",
+        "refund_invited_at": "TIMESTAMP",
+        "refund_invited_by": "TEXT",
         "created_by_admin": "INTEGER NOT NULL DEFAULT 0",
     }
     for column, definition in extras.items():
         _ensure_table_column(cursor, "support_tickets", column, definition)
     _ensure_table_column(cursor, "support_messages", "attachment_kind", "TEXT")
+    # Закрытие из любого канала (включая массовое и автоматическое) гасит
+    # неиспользованное приглашение. После открытия нужна новая отметка.
+    cursor.execute("""
+        CREATE TRIGGER IF NOT EXISTS support_expire_refund_invite
+        AFTER UPDATE OF status ON support_tickets
+        WHEN NEW.status='closed' AND NEW.refund_invited_at IS NOT NULL AND NEW.refund_requested_at IS NULL
+        BEGIN
+            UPDATE support_tickets SET refund_invited_at=NULL,refund_invited_by=NULL
+            WHERE ticket_id=NEW.ticket_id;
+        END
+    """)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS support_profiles (
             user_id INTEGER PRIMARY KEY,

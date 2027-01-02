@@ -4,6 +4,7 @@ import sqlite3
 import pytest
 
 from conftest import insert_user, issue_auth_token, make_telegram_init_data
+from shop_bot import smart_support
 
 
 PNG = ("screen.png", b"\x89PNG\r\n\x1a\n" + bytes(20), "image/png")
@@ -38,11 +39,12 @@ def test_native_support_entry_points(browser, temp_db):
     page = html.split('id="support-page"', 1)[1].split('id="bottom-nav"', 1)[0]
     assert "t.me" not in page and "support-subject-input" not in page
     assert "support-history" in page and "support-refund" in page
-    assert page.count("data-support-category=") == 6
+    assert page.count("data-support-category=") == 5
+    assert 'data-support-category="refund"' not in page and "Запросить возврат" not in page
     response = browser.post("/api/support/options", json={})
     assert "no-store" in response.headers["cache-control"]
     data = response.json()
-    assert data["ok"] and len(data["categories"]) == len(data["reasons"]) == 6
+    assert data["ok"] and len(data["categories"]) == 5 and "reasons" not in data
     for category in data["categories"]:
         assert f'data-support-category="{category}"' in page
 
@@ -54,9 +56,8 @@ def test_native_support_entry_points(browser, temp_db):
     ("connection", {"region": "<Москва>", "operator": "Мой", "program": "Своя"},
      {"ping": PNG, "settings": PNG}),
     ("idea", {"text": "<b>Идея</b>"}, {}),
-    ("refund", {"reason": "auto"}, {"receipt": PDF}),
 ])
-def test_six_categories(browser, temp_db, category, fields, files):
+def test_public_categories(browser, temp_db, category, fields, files):
     result = browser.post("/api/support/create", data={"user_id": OTHER, "category": category, **fields},
                           files=files).json()
     assert result["ok"], result
@@ -116,7 +117,7 @@ def test_validation_leaves_no_ticket_or_files(browser, temp_db, tmp_path):
     assert not browser.post("/api/support/create", json={"subject": "Legacy"}).json()["ok"]
     assert not browser.post("/api/support/create", data={"category": "idea", "text": "  "}).json()["ok"]
     assert not browser.post("/api/support/create", data={"category": "missing"}).json()["ok"]
-    assert not browser.post("/api/support/create", data={"category": "refund"},
+    assert not browser.post("/api/support/create", data={"category": "refund", "reason": "auto"},
                             files={"receipt": PDF}).json()["ok"]
     connection = {"category": "connection", "region": "Москва", "operator": "А", "program": "Б"}
     assert not browser.post("/api/support/create", data=connection, files={"ping": PNG, "settings": PDF}).json()["ok"]
@@ -149,6 +150,7 @@ def test_payment_options_and_ownership(browser, temp_db):
     valid = browser.post("/api/support/create", data={"category": "missing", "payment_id": "debit"}).json()
     assert valid["ok"] and temp_db.get_ticket(valid["ticket_id"])["payment_id"] == "debit"
     linked = {"existing_ticket_id": valid["ticket_id"]}
+    assert smart_support.invite_refund(temp_db.get_ticket(valid["ticket_id"]), "panel:test")
     selected = browser.post("/api/support/options", json=linked).json()
     assert selected["selected_payment"]["payment_id"] == "debit"
     assert "provider_id" not in str(selected)
@@ -161,8 +163,17 @@ def test_payment_options_and_ownership(browser, temp_db):
 def test_request_refund_inside_own_ticket_only(browser, temp_db):
     own = temp_db.create_support_ticket(UID, "Старый тикет")
     other = temp_db.create_support_ticket(OTHER, "Чужой тикет")
+    assert smart_support.invite_refund(temp_db.get_ticket(other), "panel:test")
     assert not browser.post("/api/support/options", json={"existing_ticket_id": other}).json()["ok"]
     data = {"category": "refund", "reason": "no_access"}
+    linked = {"existing_ticket_id": own}
+    assert not browser.post("/api/support/status", json={}).json()["can_request_refund"]
+    assert not browser.post("/api/support/options", json=linked).json()["ok"]
+    assert not browser.post("/api/support/create", data={**data, **linked}, files={"receipt": PDF}).json()["ok"]
+    assert smart_support.invite_refund(temp_db.get_ticket(own), "panel:test")
+    assert browser.post("/api/support/status", json={}).json()["can_request_refund"]
+    assert browser.post("/api/support/ticket", json={"ticket_id": own}).json()["can_request_refund"]
+    assert browser.post("/api/support/options", json=linked).json()["reasons"] == smart_support.REASONS
     for tid, expected in [(other, False), (own, True), (own, False)]:
         result = browser.post("/api/support/create", data={**data, "existing_ticket_id": tid},
                               files={"receipt": PDF}).json()
@@ -171,6 +182,7 @@ def test_request_refund_inside_own_ticket_only(browser, temp_db):
             assert result["ticket_id"] == own
     assert len(temp_db.get_user_tickets(UID)) == 1
     assert temp_db.get_ticket(own)["category"] == "refund"
+    assert not browser.post("/api/support/status", json={}).json()["can_request_refund"]
     assert temp_db.get_ticket(other)["category"] != "refund"
 
 
@@ -184,6 +196,7 @@ def test_reuse_receipt_only_for_same_payment_in_same_open_ticket(browser, temp_d
                           files={"receipt": PDF}).json()
     tid = result["ticket_id"]
     linked = {"existing_ticket_id": tid}
+    assert smart_support.invite_refund(temp_db.get_ticket(tid), "panel:test")
     options = browser.post("/api/support/options", json=linked).json()
     assert options["selected_payment"]["receipt_on_file"] is True
     assert "receipt_on_file" not in options["payments"][0]

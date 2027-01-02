@@ -135,11 +135,14 @@ def _tickets_created_today_count(tickets) -> int:
 
 
 def _public_ticket_row(ticket: dict) -> dict:
+    from shop_bot.smart_support import can_request_refund
+
     return {
         "ticket_id": ticket.get("ticket_id"),
         "subject": ticket.get("subject") or "Обращение без темы",
         "category": ticket.get("category"),
         "status": ticket.get("status"),
+        "can_request_refund": can_request_refund(ticket),
         "updated_at": ticket.get("updated_at"),
     }
 
@@ -170,6 +173,7 @@ async def _notify_webapp_support(
     *,
     title: str,
     body: str,
+    new_ticket: bool = False,
 ) -> None:
     token = get_setting("support_bot_token")
     if not token:
@@ -190,14 +194,19 @@ async def _notify_webapp_support(
             f"💌 Сообщения:\n"
             f"<blockquote>{safe_body}</blockquote>"
         )
-        forum_chat_id = ticket.get("forum_chat_id")
+        forum_chat_id = ticket.get("forum_chat_id") or (new_ticket and get_setting("support_forum_chat_id"))
         thread_id = ticket.get("message_thread_id")
-        if forum_chat_id and thread_id:
+        if forum_chat_id and (thread_id or new_ticket):
             try:
+                from shop_bot.support_bot import forum
+
+                if not thread_id:
+                    thread_id = await forum.create_topic(bot, forum_chat_id, ticket, username_display)
                 await bot.send_message(
                     chat_id=int(forum_chat_id),
                     message_thread_id=int(thread_id),
                     text=notification_text,
+                    reply_markup=forum.admin_actions(ticket["ticket_id"]),
                 )
                 return
             except Exception as e:
@@ -253,10 +262,10 @@ async def api_support_status(req: SupportStatusRequest, request: Request):
 
 def _support_refund_ticket(ticket_id: int, user_id: int):
     from shop_bot.data_manager.remnawave_repository import get_ticket
+    from shop_bot.smart_support import can_request_refund
 
     ticket = get_ticket(ticket_id)
-    if (not _ticket_owned_by(ticket, user_id) or ticket.get("status") != "open"
-            or ticket.get("category") in ("idea", "refund") or ticket.get("refund_requested_at")):
+    if not _ticket_owned_by(ticket, user_id) or not can_request_refund(ticket):
         raise ValueError("Обращение недоступно для запроса возврата")
     return ticket
 
@@ -267,6 +276,8 @@ def _support_options(user_id: int, req: SupportOptionsRequest):
 
     ticket = _support_refund_ticket(req.existing_ticket_id, user_id) if req.existing_ticket_id else None
     options = smart_support.options(user_id, offset=req.offset)
+    if ticket:
+        options["reasons"] = smart_support.REASONS.copy()
     if ticket and ticket.get("payment_id"):
         # The linked operation may be older than the last two. Re-check its
         # owner instead of trusting cached metadata or a client-supplied ID.
@@ -329,6 +340,8 @@ async def api_support_create(request: Request):
                 return {"ok": False, "error": "Проверьте типы вложений"}
 
             existing = req.existing_ticket_id
+            if req.category == "refund" and existing is None:
+                return {"ok": False, "error": "Форму возврата открывает поддержка в вашем обращении."}
             if existing is not None:
                 if req.category != "refund":
                     return {"ok": False, "error": "Обращение недоступно для запроса возврата"}
@@ -365,6 +378,7 @@ async def api_support_create(request: Request):
                 ticket,
                 title="📨 <b>Запрос возврата (WebApp)</b>" if existing else "🆕 <b>Новое обращение (WebApp)!</b>",
                 body=body,
+                new_ticket=existing is None,
             )
         except Exception as e:
             logger.warning("WebApp support notify failed: %s", e)

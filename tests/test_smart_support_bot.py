@@ -90,6 +90,7 @@ def bot(temp_db, monkeypatch, tmp_path):
 def test_no_free_ticket_and_no_stale_callbacks(bot, temp_db):
     bot.send("Привет")
     assert "Выберите категорию" in bot.last.text
+    assert not any("возврат" in label.lower() for label in bot.buttons)
     stale = bot.buttons["Предложить идею"]
     bot.send(attachment="ping")
     assert not bot.downloads
@@ -103,7 +104,7 @@ def test_no_free_ticket_and_no_stale_callbacks(bot, temp_db):
     ticket, = temp_db.get_user_tickets(USER)
     assert ticket["category"] == "idea" and ticket["message_thread_id"] == 88
     assert "&lt;i&gt; &amp; тест" in bot.last.text
-    assert "Запросить возврат по этому обращению" not in bot.buttons
+    assert "Оформить возврат" not in bot.buttons
     bot.send("/start new")
     assert "уже есть" in bot.last.text
     bot.send("💡 Предложить идею")
@@ -295,19 +296,17 @@ def test_connection_attachments_retry_replace_and_profile(bot, temp_db):
 
 @pytest.mark.parametrize("label,category", [
     ("Не выдан ключ", "missing"), ("Баланс не пополнен", "balance"),
-    ("Ключ не продлён", "renewal"), ("Запросить возврат средств", "refund"),
+    ("Ключ не продлён", "renewal"),
 ])
 def test_payment_without_reference(bot, temp_db, label, category):
     bot.send("/start paysupport")
     assert "Предложить идею" not in bot.buttons
+    assert not any("возврат" in label.lower() for label in bot.buttons)
     bot.click(label)
     bot.click("Другой платёж")
     bot.click("Внешняя оплата, в том числе Stars")
-    if category in ("renewal", "refund"):
+    if category == "renewal":
         bot.click("Нет в списке")
-    if category == "refund":
-        bot.click("Спорное автопродление")
-        assert "не отменяет автопродление" in bot.last.text
     assert bot.draft()["step"] == "receipt"
     bot.send(attachment="pdf")
     bot.send("Комментарий <a>")
@@ -319,6 +318,30 @@ def test_payment_without_reference(bot, temp_db, label, category):
     assert "Комментарий &lt;a&gt;" in bot.last.text
     assert len(bot.method("createForumTopic")) == 1
     assert len(temp_db.get_ticket_messages(ticket["ticket_id"])) == 2
+
+
+def test_refund_invite_requires_admin_in_matching_topic_and_expires(bot, temp_db):
+    tid = temp_db.create_support_ticket(USER, "Вопрос")
+    temp_db.update_ticket_thread_info(tid, str(FORUM), 88)
+    action = f"admin_refund_{tid}"
+    for uid, chat, thread in [(USER, FORUM, 88), (ADMIN, FORUM, 99), (ADMIN, FORUM-1, 88)]:
+        bot.send(callback=action, uid=uid, forum=True, chat_id=chat, thread=thread)
+    bot.send(callback=f"support_refund_{tid}")
+    assert not bot.draft() and not temp_db.get_ticket(tid)["refund_invited_at"]
+    bot.send(callback=action, uid=ADMIN, forum=True)
+    bot.send(callback=action, uid=ADMIN, forum=True)
+    assert len(temp_db.get_ticket_messages(tid)) == 1
+    assert temp_db.get_ticket(tid)["refund_invited_by"] == f"telegram:{ADMIN}"
+    bot.click("Оформить возврат")
+    bot.click("Другой платёж")
+    bot.click("Внешняя оплата, в том числе Stars")
+    bot.click("Нет в списке")
+    bot.click("Спорное автопродление")
+    assert "не отменяет автопродление" in bot.last.text
+    temp_db.set_ticket_status(tid, "closed")
+    bot.send(attachment="pdf")
+    assert not bot.downloads
+    assert not temp_db.get_ticket(tid)["refund_requested_at"]
 
 
 def test_recent_internal_payment_and_refund_in_same_ticket(bot, temp_db):
@@ -342,12 +365,17 @@ def test_recent_internal_payment_and_refund_in_same_ticket(bot, temp_db):
     bot.click("Отправить")
     ticket, = temp_db.get_user_tickets(USER)
     assert ticket["payment_id"] == "pay2"
-    bot.click("Запросить возврат по этому обращению")
+    assert "Оформить возврат" not in bot.buttons
+    card = next(m for m in bot.method("sendMessage") if m.chat_id == FORUM and m.reply_markup)
+    invite = next(b for row in card.reply_markup.inline_keyboard for b in row if b.text == "Пользователь хочет возврат")
+    bot.send(callback=invite.callback_data, uid=ADMIN, forum=True)
+    bot.click("Оформить возврат")
     bot.click("Нет в списке")
     bot.click("Доступ не предоставлен")
     bot.click("Отправить")
     updated, = temp_db.get_user_tickets(USER)
     assert updated["ticket_id"] == ticket["ticket_id"] and updated["refund_reason"] == "no_access"
+    assert "Оформить возврат" not in bot.buttons
     assert len(bot.method("createForumTopic")) == 1
 
 
@@ -388,7 +416,9 @@ def test_linked_key_and_actual_period_not_invoice_date(bot, temp_db):
     assert bot.draft()["step"] == "review"
     assert f"#{key_id}" in bot.last.text
     bot.click("Отправить")
-    bot.click("Запросить возврат по этому обращению")
+    ticket, = temp_db.get_user_tickets(USER)
+    bot.send(callback=f"admin_refund_{ticket['ticket_id']}", uid=ADMIN, forum=True)
+    bot.click("Оформить возврат")
     bot.click("Услуга больше не нужна")
     assert "16.01.2026 14:30:00 МСК" in bot.last.text
     assert "10.01.2026" in bot.last.text
@@ -406,8 +436,9 @@ def test_refund_uses_receipt_of_bound_payment_without_upload(bot, temp_db):
     tid = smart_support.submit(
         USER, {"category": "missing", "payment_id": "one", "acknowledge_recent": True}, {"receipt": PDF}
     )
+    assert smart_support.invite_refund(temp_db.get_ticket(tid), "panel:test")
     bot.send("/paysupport")
-    bot.click("Запросить возврат по этому обращению")
+    bot.click("Оформить возврат")
     bot.click("Нет в списке")
     bot.click("Доступ не предоставлен")
     assert f"чек из обращения #{tid}" in bot.last.text

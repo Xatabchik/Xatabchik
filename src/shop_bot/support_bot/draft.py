@@ -8,7 +8,7 @@ from shop_bot import smart_support
 
 FIELDS = {"region": "Регион", "operator": "Оператор", "program": "Программа"}
 FILES = {"ping": "Скриншот пинга", "settings": "Настройки программы", "receipt": "Подтверждение оплаты"}
-PAYMENT_CATEGORIES = {"missing", "renewal", "balance", "refund"}
+PAYMENT_CATEGORIES = {"missing", "renewal", "balance"}
 TTL = 60 * 60
 PAGE = 8
 
@@ -73,6 +73,8 @@ class Draft:
         self.step, self.offset = self.history.pop()
 
     def choose_category(self, category):
+        if category not in smart_support.PUBLIC_CATEGORIES:
+            raise ValueError("Откройте актуальное меню поддержки.")
         self.data = {"category": category}
         self.payment, self.files, self.key_label = {}, {}, ""
         if category == "connection":

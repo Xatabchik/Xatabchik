@@ -37,10 +37,23 @@
       {% endif %}
     </div>
     <div class="sp-line">
+      {% if can_invite_refund %}
+        {% if ticket.refund_invited_at %}
+          <span class="sp-state">Форма возврата открыта · ждём данные</span>
+        {% else %}
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-primary" name="action" value="invite_refund"
+                    title="Открыть пользователю форму в этом тикете без одобрения выплаты">
+              <i class="ti ti-message-circle me-1"></i>Пользователь хочет возврат
+            </button>
+          </form>
+        {% endif %}
+      {% endif %}
       {% if has_refund %}
         <a class="btn btn-primary" href="#refund"><i class="ti ti-receipt-refund me-1"></i>Возврат средств</a>
       {% elif refund_transaction %}
-        <a class="btn btn-primary" href="{{ url_for('transaction_refund', transaction_id=refund_transaction) }}"><i class="ti ti-receipt-refund me-1"></i>Возврат средств</a>
+        <a class="btn btn-outline-secondary" href="{{ url_for('transaction_refund', transaction_id=refund_transaction) }}"><i class="ti ti-receipt-refund me-1"></i>Вернуть по платежу</a>
       {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('support_list_page', _anchor='ticket-' ~ ticket.ticket_id, **queue_args) }}">
         <i class="ti ti-arrow-left me-1"></i>К списку

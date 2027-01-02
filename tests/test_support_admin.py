@@ -154,6 +154,39 @@ def test_refund_context_precedes_chat_and_preserves_queue_filter(client, temp_db
     assert "Деньги:" in client.get("/support?category=refund").text
 
 
+def test_panel_invites_once_without_approving_a_refund(client, temp_db, monkeypatch):
+    from shop_bot.webhook_server import support_admin
+
+    tid = _ticket(temp_db, 7488, "connection")
+    temp_db.update_ticket_thread_info(tid, "-112233", 36)
+    bot, loop = Mock(), Mock()
+    monkeypatch.setattr(_Panel, "get_bot_instance", lambda self: bot)
+    monkeypatch.setattr(_Panel, "get_loop", lambda self: loop)
+    delivered = Future()
+    delivered.set_result(True)
+    monkeypatch.setattr(support_admin.asyncio, "run_coroutine_threadsafe", Mock(return_value=delivered))
+    card = f"/support/{tid}"
+    assert "Пользователь хочет возврат" in client.get(card).text
+    data = {"action": "invite_refund"}
+    assert client.post(card, data=data).status_code == 400
+    data["csrf_token"] = _csrf(client, card)
+    for _ in range(2):
+        assert client.post(card, data=data).status_code == 302
+    updated = temp_db.get_ticket(tid)
+    assert updated["refund_invited_by"] == "panel:admin" and updated["refund_invited_at"]
+    assert not updated["refund_requested_at"] and updated["category"] == "connection"
+    assert len(temp_db.get_ticket_messages(tid)) == 1
+    public, forum = bot.send_message.call_args_list
+    assert public.kwargs["chat_id"] == 7488
+    assert public.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == f"support_refund_{tid}"
+    assert forum.kwargs["message_thread_id"] == 36
+    assert "Форма возврата открыта" in client.get(card).text
+    assert "Пользователь хочет возврат" not in client.get(card).text
+    idea = _ticket(temp_db, 7489, "idea")
+    client.post(f"/support/{idea}", data=data)
+    assert not temp_db.get_ticket(idea)["refund_invited_at"]
+
+
 def test_telegram_reply_is_mirrored_and_partial_failure_is_reported(client, temp_db, monkeypatch):
     from shop_bot.webhook_server import support_admin
 

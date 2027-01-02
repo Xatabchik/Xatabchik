@@ -11,14 +11,18 @@ from shop_bot import support_payments
 from shop_bot.data_manager import database
 from shop_bot.support_bot import ticket_media as media
 
-CATEGORIES = {
+PUBLIC_CATEGORIES = {
     "missing": "Не выдан ключ",
     "renewal": "Ключ не продлён",
     "balance": "Баланс не пополнен",
     "connection": "Проблема с подключением",
     "idea": "Предложить идею",
-    "refund": "Запросить возврат средств",
 }
+CATEGORIES = {**PUBLIC_CATEGORIES, "refund": "Возврат средств"}
+REFUND_INVITATION = (
+    "Поддержка открыла форму возврата. Нажмите «Оформить возврат» и укажите данные оплаты. "
+    "После этого мы проверим заявку и сообщим решение."
+)
 REASONS = {
     "no_access": "Доступ не предоставлен",
     "connection": "Проблемы с подключением или качеством связи",
@@ -56,6 +60,35 @@ def _check_access(conn, uid):
         raise ValueError("Аккаунт заблокирован.")
 
 
+def can_invite_refund(ticket):
+    return bool(ticket and ticket.get("status") == "open"
+                and ticket.get("category") not in ("idea", "refund")
+                and not ticket.get("refund_requested_at"))
+
+
+def can_request_refund(ticket):
+    return can_invite_refund(ticket) and bool(ticket.get("refund_invited_at"))
+
+
+def invite_refund(ticket, actor: str) -> bool:
+    """После проверки администратора в панели/форуме. Отметка не является одобрением."""
+    with closing(sqlite3.connect(database.DB_FILE, timeout=10)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM support_tickets WHERE ticket_id=?", (ticket["ticket_id"],)).fetchone()
+        current = dict(row) if row else {}
+        if (not can_invite_refund(current) or current["refund_invited_at"]
+                or any(current[key] != ticket.get(key) for key in ("user_id", "forum_chat_id", "message_thread_id"))):
+            return False
+        conn.execute("""
+            UPDATE support_tickets SET refund_invited_at=CURRENT_TIMESTAMP,
+                refund_invited_by=?, updated_at=CURRENT_TIMESTAMP WHERE ticket_id=?
+        """, (actor, ticket["ticket_id"]))
+        conn.execute("INSERT INTO support_messages(ticket_id,sender,content) VALUES(?,'admin',?)",
+                     (ticket["ticket_id"], REFUND_INVITATION))
+    return True
+
+
 def options(user_id: int, *, offset: int = 0) -> dict:
     if type(offset) is not int or not 0 <= offset <= 100_000:
         raise ValueError("Некорректная страница платежей.")
@@ -77,7 +110,7 @@ def options(user_id: int, *, offset: int = 0) -> dict:
             """, (user_id,))
         ]
         return {
-            "categories": CATEGORIES.copy(), "reasons": REASONS.copy(),
+            "categories": PUBLIC_CATEGORIES.copy(),
             "profile": dict(profile) if profile else {}, "catalogs": catalogs,
             "ping_guides": PING_GUIDES.copy(), "ping_result": PING_RESULT,
             "payments": payments, "has_more": more, "keys": keys,
@@ -205,17 +238,17 @@ def _details(conn, uid, data, files, existing_ticket_id):
 def _save_ticket(conn, params, existing):
     uid = params["uid"]
     opened = conn.execute("""
-        SELECT ticket_id,category,payment_id FROM support_tickets
+        SELECT ticket_id,category,payment_id,status,refund_invited_at,refund_requested_at FROM support_tickets
         WHERE user_id=? AND status='open' ORDER BY ticket_id DESC LIMIT 1
     """, (uid,)).fetchone()
-    if existing is not None:
+    if existing is not None or params["category"] == "refund":
         if (type(existing) is not int or not opened or opened["ticket_id"] != existing
-                or params["category"] != "refund" or opened["category"] in ("idea", "refund")
+                or params["category"] != "refund" or not can_request_refund(dict(opened))
                 or opened["payment_id"] not in (None, params["payment_id"])):
             raise ValueError("Запрос возврата недоступен для этого обращения.")
         conn.execute("""
             UPDATE support_tickets SET category='refund', subject=:subject,
-                refund_requested_at=CURRENT_TIMESTAMP, refund_reason=:reason,
+                refund_requested_at=refund_invited_at, refund_reason=:reason,
                 payment_id=:payment_id, provider_id=:provider_id, payment_snapshot=:snapshot,
                 key_id=:key_id, updated_at=CURRENT_TIMESTAMP WHERE ticket_id=:ticket
         """, {**params, "ticket": existing})
@@ -233,9 +266,9 @@ def _save_ticket(conn, params, existing):
         raise ValueError("Слишком много обращений за час. Попробуйте позже.")
     ticket_id = conn.execute("""
         INSERT INTO support_tickets(user_id,subject,category,region,operator,program,
-            payment_id,provider_id,payment_snapshot,key_id,refund_reason,refund_requested_at)
+            payment_id,provider_id,payment_snapshot,key_id)
         VALUES(:uid,:subject,:category,:region,:operator,:program,:payment_id,:provider_id,
-            :snapshot,:key_id,:reason,CASE WHEN :category='refund' THEN CURRENT_TIMESTAMP END)
+            :snapshot,:key_id)
     """, params).lastrowid
     if params["category"] == "connection":
         conn.execute("""

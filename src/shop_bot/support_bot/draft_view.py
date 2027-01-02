@@ -115,7 +115,7 @@ def screen(draft: Draft) -> tuple[str, types.InlineKeyboardMarkup]:
 
     if step == "category":
         lines.append("Помощь с оплатой, включая Telegram Stars." if draft.payments_only else "Выберите категорию обращения.")
-        for category, label in smart_support.CATEGORIES.items():
+        for category, label in smart_support.PUBLIC_CATEGORIES.items():
             if not draft.payments_only or category in PAYMENT_CATEGORIES:
                 add(label, "category", category)
     elif step == "idea":

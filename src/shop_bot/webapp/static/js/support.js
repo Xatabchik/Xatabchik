@@ -85,8 +85,9 @@ class SupportDraft {
     async start() {
         const category = this.data.category;
         document.getElementById('support-draft-view').classList.remove('hidden');
-        document.getElementById('support-draft-title').textContent =
-            document.querySelector(`[data-support-category="${category}"]`).lastChild.textContent;
+        document.getElementById('support-draft-title').textContent = category === 'refund'
+            ? `Возврат по обращению #${this.data.existing_ticket_id}`
+            : document.querySelector(`[data-support-category="${category}"]`).lastChild.textContent;
         this.submitButton.textContent = category === 'idea' ? 'Отправить идею'
             : category === 'refund' ? 'Подать запрос на возврат' : 'Отправить обращение';
         if (category === 'idea') {
